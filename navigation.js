@@ -303,13 +303,15 @@
     });
     window.addEventListener('resize', () => { closeFlyout(false); syncActiveNav(); });
     window.addEventListener('storage', event => { if (event.key === storageKey) { editing = false; restore(); syncActiveNav(); } });
-    window.addEventListener('xwork-download-access-change', () => {
+    function refreshVisibleTools() {
         closeFlyout(false);
         if (document.querySelector('.tab-content.active')?.hidden) {
             const first = [...tools.values()].find(button => !button.hidden);
             window.switchTab(first.dataset.toolId, first);
         } else render();
         syncActiveNav();
-    });
+    }
+    window.addEventListener('xwork-download-access-change', refreshVisibleTools);
+    window.addEventListener('xwork-auth-change', refreshVisibleTools);
     window.XworkNavigation = { restore, render, syncActiveNav };
 })();

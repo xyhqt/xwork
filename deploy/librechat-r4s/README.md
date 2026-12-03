@@ -1,0 +1,214 @@
+# R4S 4GB / OpenWrt：Xwork AI 聊天部署
+
+这是独立 LibreChat 服务的部署模板，不包含后端源码、真实密钥或数据库数据，也不会发布到 GitHub Pages。Xwork 前端仍在现有仓库中维护。
+
+## 本次部署结构
+
+- Xwork：继续运行在 GitHub Pages，沿用当前 Supabase 受邀邮箱验证码登录。
+- R4S：通过 Docker 运行一个 LibreChat 容器。使用现有 TF 卡，不要求外接 SSD。
+- MongoDB Atlas：外部数据库，保存 LibreChat 用户映射和聊天记录。Supabase 不代替它。
+- OpenAI：在远端生成回答，R4S 不运行本地大模型。
+- 统一登录：Supabase 作为身份提供方，LibreChat 验证用户后自动关联内部账号。用户无需单独注册或再输入一遍验证码；首次需确认授权。
+
+本模板固定 `v0.8.9` 发布版本及镜像摘要（上游将该发布标记为 prerelease），已确认有 `linux/arm64` 镜像。只启动聊天服务，关闭文件上传、知识库、全文搜索和自动生成会话标题。容器内存上限 1536 MiB，Node 堆上限 1024 MiB，CPU 上限 2 核。实际负载、固件内核和联网情况仍需在设备上验证。
+
+## 1. 复制模板并检查设备
+
+将本目录复制到 R4S 的一个持久目录，例如 `/root/xwork-chat`。它不需要整个 LibreChat 源码仓库。
+
+在 OpenWrt 终端进入该目录：
+
+```sh
+cd /root/xwork-chat
+sh check.sh
+```
+
+检查脚本只读取 ARM64 架构、Docker 状态、Compose 版本和 Docker 数据目录的可用空间，不安装软件、不格式化磁盘、不改变路由或防火墙。如果当前固件没有 Docker 或 Compose，需要先按该固件的包管理方式安装支持的版本。不要直接执行面向普通 Ubuntu 的 Docker 安装脚本。
+
+模板预留至少 **6 GiB 可用空间**用于镜像解压、更新和容器数据；这是此模板采用的保守余量，不是 LibreChat 官方的最低磁盘规格。请看 Docker 实际数据目录所在分区，不要把 `/tmp` 的内存盘容量当作 TF 卡空间。
+
+### OpenWrt 的存储与网络
+
+这台 R4S 使用独立 ext4 分区挂载 `/overlay`。Docker 数据目录配置为 `/overlay/xwork-docker`，存储驱动为 `overlay2`，可直接使用 TF 卡上的 ext4 文件系统。OpenWrt 的 `/var` 指向 `/tmp`，不要将 Docker 数据放到 `/var/lib/docker` 等内存盘路径。Docker 管理接口仅使用本机 Unix socket。
+
+Compose 的网桥名称固定为 `br-xwork-chat`，便于 OpenWrt 防火墙识别。当前设备的 Docker 区域包含 `docker0` 与这个网桥：只允许容器向 WAN 发起连接、使用路由器的 DNS，并允许相关返回流量；不添加到 LAN 的转发或从 WAN 发起的访问。Docker 的 WAN 阻断规则保留 `RELATED,ESTABLISHED` 返回流量。修改防火墙后应先重载防火墙，再启动 Docker，并实际验证容器 DNS 和 HTTPS 出网。
+
+这些是宿主机配置，复制 Compose 文件本身不会自动设置它们。聊天服务仍只绑定 `127.0.0.1:3080`，之后再接入固定 HTTPS 代理。
+
+本次已在 OpenWrt 25.12.6 / Linux 6.12.112、Docker 29.6.1、Compose 5.1.4 上验证固定 ARM64 镜像：以 UID 1000 运行、数据卷可写、1536 MiB 内存及 2 核 CPU 限制生效，容器可通过 HTTPS 访问 Supabase、Atlas 和 OpenAI。OpenAI 在未提供密钥时返回 401；这项测试只验证容器和网络，不代表数据库认证、统一登录或实际模型调用已完成。
+
+## 2. 准备 MongoDB Atlas
+
+1. 创建 Atlas Free（M0）集群，用于初期文字聊天。
+2. 创建只供这个 LibreChat 数据库使用的数据库用户，并配置集群网络访问规则。
+3. 获取 `mongodb+srv://...` 连接串，数据库名填写 `LibreChat`。
+4. 按 MongoDB 的 URI 规则编码密码里的特殊字符。把连接串只保存到 R4S 的 `.env`。
+
+R4S 的 RK3399 不满足 MongoDB 5.0+ 官方 ARM64 软件包的 ARMv8.2-A 要求，本模板不启动本地 MongoDB，也不降级到过时版本。先确认家庭网络能连接 Atlas，不能连接时需要调整数据库位置或网络方案。
+
+本次已从 R4S 的实际 Docker 网络验证 Atlas 的认证、ping、临时数据写入和读取，并清理测试集合。数据库账号仅有 `LibreChat` 数据库的 `readWrite` 权限，且限定到本次集群。
+
+如果 OpenClash 等代理改变出网路径，应从实际容器确认数据库连接使用的出口，再登记精确的 IPv4 `/32`。本次排查发现 HTTPS 测得的出口会变化；更新 Atlas 白名单后还需要等待状态变为 `ACTIVE`。不要把临时 TLS 握手错误直接当作证书问题，也不要关闭证书校验。家庭公网或代理出口变化后，需要重新核对白名单；当前没有自动更新白名单的服务。
+
+## 3. 准备聊天服务的固定 HTTPS 地址
+
+统一登录使用固定回调地址，例如：
+
+```text
+聊天地址：https://chat.example.com
+回调地址：https://chat.example.com/oauth/openid/callback
+```
+
+这里的地址需要替换成你实际可控制的域名。可以用支持流式响应的 HTTPS 反向代理，或固定域名的 Cloudflare Tunnel。模板默认只绑定 R4S 本机 `127.0.0.1:3080`，代理连接这个地址。
+
+- 仅测试设备时，可先完成容器启动和本机健康检查；完整登录需要 HTTPS 地址和正确的 Supabase OAuth 配置。
+- 如果代理运行在另一个容器中，`127.0.0.1` 指的是代理容器自身；应接入同一个 Docker 网络，转发至 `librechat:3080`。
+- 如果代理在其他设备，可将 `.env` 的 `LIBRECHAT_BIND_ADDRESS` 设置成 R4S 的固定局域网地址，并仅允许代理访问。
+- 代理需支持流式返回，关闭响应缓冲，并设置足够的读取超时。
+- `TRUST_PROXY=1` 假定只有一层受信任代理，必须与实际网络拓扑相符。
+
+### 没有自己的域名：先用 ngrok 免费固定地址
+
+现有 `https://xyhqt.github.io/xwork/` 继续作为用户首页和登录入口。GitHub Pages 只托管静态前端，LibreChat 使用 ngrok 分配的固定 HTTPS origin。首页的聊天按钮指向该服务。
+
+ngrok Free 提供账号固定的开发域名，重启 agent 后不变；当前免费额度为每月 20,000 次 HTTP 请求、1 GB 出站流量，浏览器访问会显示 ngrok 提示页。适合初期试用，额度用尽会影响访问。统一登录由 LibreChat 与 Supabase 完成，本方案不使用 ngrok 的 OAuth/OIDC 流量策略。
+
+本次采用官方 Linux ARM64 agent `3.39.13`，下载归档 SHA256 为 `fb41ee8f251969f6e399ef03122f791ae537155dfd9ac4c0baf108aca95c17d7`，应核对官方 release archive 后放到 `/root/xwork-chat/bin/ngrok`。该二进制不提交仓库。
+
+1. 在 ngrok Free 账号的 Domains 页面获取分配的域名，将完整 HTTPS origin 写入 `LIBRECHAT_PUBLIC_URL`。
+2. 在设备上执行 `sh configure-ngrok.sh`，按提示隐藏输入 ngrok authtoken。不要把含有 token 的完整命令粘贴到终端历史中。
+3. 完成下节 Supabase 配置后，再安装启动服务：
+
+   ```sh
+   cp xwork-chat-tunnel.init /etc/init.d/xwork-chat-tunnel
+   chmod 700 /etc/init.d/xwork-chat-tunnel
+   /etc/init.d/xwork-chat-tunnel enable
+   /etc/init.d/xwork-chat-tunnel start
+   ```
+
+`start-tunnel.sh` 只接受分配的 `ngrok-free.dev` 或 `ngrok-free.app` HTTPS origin；必填应用配置不完整时拒绝启动。它将 authtoken 写入权限 `600` 的 `.ngrok.yml`，关闭 agent 的检查界面、请求检查、远程管理和自动更新检查，只转发 R4S 本机 `http://127.0.0.1:3080`。该方案无需在 WAN 上新增入站端口。配置不为空的检查不能代替实际统一登录与账号隔离测试。
+
+停止公网入口可执行 `/etc/init.d/xwork-chat-tunnel stop`；需要阻止开机启动时再执行 `disable`。这不会删除聊天数据库或 LibreChat 数据卷。
+
+## 4. 开启现有 Supabase 项目的统一登录
+
+这一步需要在现有 Supabase 项目的后台配置，不能只修改前端文件。
+
+1. 确认 Supabase 的全局用户注册关闭，继续由管理员邀请/预建用户；同时保持匿名登录关闭。前端的 `shouldCreateUser: false` 只是额外限制，不替代后台策略。
+2. 检查项目使用非对称 JWT 签名密钥（ES256 或 RS256）。OIDC ID token 不能使用 HS256；如需迁移，要同时确认现有私有图片后端支持新的公钥验证方式。
+3. 开启 **Authentication → OAuth Server**，关闭动态客户端注册。
+4. 配置 Site URL 和 Authorization Path，使最终授权页地址**精确等于**：
+
+   ```text
+   https://xyhqt.github.io/xwork/chat-authorize.html
+   ```
+
+   本次保留现有首页路径：Site URL 为 `https://xyhqt.github.io/xwork`（无末尾斜杠），Authorization Path 为 `/chat-authorize.html`。检查预览中没有重复斜杠，并在调整后验证现有邮箱验证码登录仍正常。
+
+5. 在 OAuth Apps 创建名为 `Xwork LibreChat` 的 **Confidential** 客户端。
+6. Redirect URI 只登记你真实的 `https://聊天域名/oauth/openid/callback`，不要使用通配符。
+7. 客户端 token endpoint authentication method 设为 **`client_secret_post`**，与本模板的 LibreChat 配置保持一致。此项可在支持的后台客户端设置或受信任的管理端配置；不要在公开网页中使用管理员密钥。
+8. 保存 Client ID 和 Client Secret。Client ID 是公开标识，Secret 仅放在 R4S。
+
+创建客户端后，可在 R4S 上执行 `sh configure-login.sh`，依次隐藏输入 Client ID 和 Client Secret。两个值都填写完成后，再验证统一登录回调。
+
+OAuth Server 当前为 Supabase beta 功能。以上是标准 OIDC 接法，仍需完成一次真实回调联调后才能视为上线就绪。
+
+## 5. 生成 R4S 本地配置
+
+```sh
+sh prepare.sh
+```
+
+它创建权限为仅当前用户可读写的 `.env`，生成并保留五项随机密钥；再次执行不会覆盖已有文件。编辑 `.env`，补齐：
+
+| 配置项 | 值 |
+| --- | --- |
+| `LIBRECHAT_PUBLIC_URL` | 真实聊天 HTTPS origin，无末尾斜杠或路径 |
+| `SUPABASE_URL` | 当前项目的 Supabase origin，模板已预填公开地址 |
+| `OPENID_CLIENT_ID` | 上一步的 Client ID |
+| `OPENID_CLIENT_SECRET` | 上一步的 Client Secret |
+| `MONGO_URI` | Atlas 的 `LibreChat` 数据库连接串 |
+| `OPENAI_API_KEY` | 开发者的 OpenAI API Key |
+| `OPENAI_MODELS` | 你的 API 账号实际可用、兼容 Chat Completions 的文字模型 ID；多个模型用逗号分隔。本模板使用 LibreChat 的 `openAI` 端点 |
+
+值含 `$` 时用单引号包住整个值；密码中的 URI 保留字符需要先编码。真实 `.env` 不要提交到任何公开仓库。不要运行或转发会完整打印密钥的 `docker compose config` 输出；校验使用下面的 `--quiet`。
+
+也可用隐藏输入脚本填写 API Key，避免把密钥写进终端命令历史：
+
+```sh
+sh configure.sh
+```
+
+看到 `Paste OPENAI_API_KEY (hidden)` 后粘贴完整密钥并回车，输入不会显示。脚本会检查格式、以权限 `600` 原子更新 `.env`，并保留其他值。再次运行可更换该密钥。OpenWrt 若缺少 `stty`，先安装 `apk add coreutils-stty`；本次设备已安装。
+
+其他可填写的项为 `OPENAI_MODELS`、`OPENID_CLIENT_ID`、`OPENID_CLIENT_SECRET` 和 `LIBRECHAT_PUBLIC_URL`，例如 `sh configure.sh OPENID_CLIENT_SECRET`。此脚本只接受不含空白、引号、反斜杠或 `$` 的单行值；遇到其他字符会拒绝保存，应在设备上的受信任编辑器中按 Compose 的 `.env` 规则配置，不要删除密钥中的字符。
+
+## 6. 启动并验证服务
+
+在模板目录执行：
+
+```sh
+docker compose config --quiet
+docker compose pull
+docker compose up -d
+docker compose ps
+```
+
+健康检查在 R4S 本机执行：
+
+```sh
+curl -fsS http://127.0.0.1:3080/health
+docker compose logs --tail 60 librechat
+```
+
+没有 `curl` 的固件可用 `wget -qO- http://127.0.0.1:3080/health`。`/health` 返回 `OK` 只说明 HTTP 进程在运行，**不证明** Atlas、OpenAI 或统一登录均可用；还需按后面的验收步骤完成一次实际聊天。
+
+配置已关闭 LibreChat 的邮箱登录、公开注册、密码重置和公开匿名分享，只保留 Xwork OpenID 登录。`ALLOW_SOCIAL_REGISTRATION=false` 不阻止已验证 OIDC 身份在 LibreChat 内自动关联/创建用户记录；这是内部数据映射，不向用户开放独立注册。
+
+容器日志按 5 MiB × 2 轮转。LibreChat 自身日志和用户头像等应用数据仍在 Docker volumes 中，应定期检查其占用；不要把轮转限制理解成整个服务的磁盘上限。停止服务使用 `docker compose stop`，保留数据。删除 volumes 会丢失对应应用数据。
+
+## 7. 开通 Xwork 入口
+
+服务和 OAuth 客户端就绪后，编辑 Xwork 仓库中的 `chat-config.js`：
+
+```js
+window.XWORK_CHAT = {
+    url: 'https://你的聊天域名',
+    oauthClientId: '你的Client-ID'
+};
+```
+
+仅填公开地址和公开 Client ID。前端默认留空，登录后显示“暂未开放”，不会跳转到示例域名。
+
+发布前端后，验证 `chat-authorize.html` 在上述精确地址可访问。Pages workflow 只复制前端白名单文件，不上传本目录、数据库或 `.env`。
+
+## 8. 联调验收
+
+1. 退出 Xwork：桌面和手机的功能列表均不显示 AI 聊天入口。
+2. 用受邀邮箱登录：即使没有图片下载权限，也能显示 AI 聊天入口。
+3. 点击“进入聊天”：新窗口经 LibreChat → Supabase → Xwork 授权页，显示当前邮箱和请求的身份信息。
+4. 首次确认授权后进入聊天；后续在会话有效期内，无需再输邮箱验证码。
+5. 发送一条消息并继续追问，刷新后能看到已保存的会话。
+6. 用第二个受邀账号在独立浏览器中测试，不能读取第一个账号的会话。
+7. 未受邀邮箱不能注册；直接访问聊天服务也必须通过 Supabase 验证。
+8. 验证 R4S 的可用内存、存储和路由功能在聊天时仍正常，再逐步增加使用人数。
+
+当前 Xwork 与 LibreChat 的退出登录各自管理：退出 Xwork 会隐藏主站聊天入口，但不会自动销毁已打开的 LibreChat 会话。共享设备上需要在两个应用中分别退出。本模板没有实现跨应用单点退出，也没有把多个用户映射到一个共享聊天账号。
+
+## 更新与备份
+
+更新前保存 `.env` 和本模板配置，并按 Atlas 能力备份聊天数据库。升级时核对 LibreChat 配置 schema、OIDC 行为与 ARM64 镜像，再修改镜像版本/摘要；不要只切换到浮动 `latest`。同版本重启或更新不要重新生成持久密钥。
+
+## 官方参考
+
+- [R4S 硬件、企业版差异与 FriendlyWrt Docker 支持](https://wiki.friendlyelec.com/wiki/index.php/NanoPi_R4S)
+- [LibreChat Docker 部署](https://www.librechat.ai/docs/local/docker)
+- [LibreChat Atlas 配置](https://www.librechat.ai/docs/configuration/mongodb/mongodb_atlas)
+- [LibreChat OAuth / OIDC 配置](https://www.librechat.ai/docs/configuration/authentication/OAuth2-OIDC)
+- [Supabase OAuth Server 设置与授权页](https://supabase.com/docs/guides/auth/oauth-server/getting-started)
+- [MongoDB ARM64 要求](https://www.mongodb.com/docs/manual/administration/production-notes/)
+- [Atlas 连接问题排查](https://www.mongodb.com/docs/atlas/troubleshoot-connection/)
+- [ngrok 固定开发域名](https://ngrok.com/docs/gateway/domains/index)
+- [ngrok 免费额度](https://ngrok.com/docs/pricing-limits)
+- [ngrok 官方发布归档](https://dl.equinox.io/ngrok/ngrok-v3/stable/archive)

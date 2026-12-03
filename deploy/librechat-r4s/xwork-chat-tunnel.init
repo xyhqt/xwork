@@ -1,0 +1,20 @@
+#!/bin/sh /etc/rc.common
+# Install as /etc/init.d/xwork-chat-tunnel; enable after SSO is configured.
+USE_PROCD=1
+START=99
+STOP=10
+
+start_service() {
+    procd_open_instance
+    procd_set_param command /bin/sh /root/xwork-chat/start-tunnel.sh
+    procd_set_param respawn 300 5 5
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_set_param file /root/xwork-chat/.env
+    procd_close_instance
+}
+
+reload_service() {
+    stop
+    start
+}

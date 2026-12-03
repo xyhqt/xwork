@@ -1,0 +1,3 @@
+# Generated agent credentials and downloaded runtime binaries stay on the host.
+.ngrok.*
+bin/

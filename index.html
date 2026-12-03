@@ -8,7 +8,8 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
     <link rel="stylesheet" href="image-downloader.css?v=4">
-    <link rel="stylesheet" href="image-auth.css?v=2">
+    <link rel="stylesheet" href="image-auth.css?v=3">
+    <link rel="stylesheet" href="chat.css?v=1">
     <style>
         body {
             font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
@@ -554,6 +555,10 @@
             <button type="button" class="tab-button" data-tool-id="timestamp-converter" onclick="switchTab('timestamp-converter', this)">
                 <i class="fa fa-code mr-2"></i>
                 <span>时间戳转换</span>
+            </button>
+            <button type="button" class="tab-button" data-tool-id="ai-chat" data-requires-login hidden onclick="switchTab('ai-chat', this)">
+                <i class="fa fa-comments-o mr-2" aria-hidden="true"></i>
+                <span>AI 聊天</span>
             </button>
             <button type="button" class="tab-button" data-tool-id="image-downloader" data-requires-download-access hidden onclick="switchTab('image-downloader', this)">
                 <i class="fa fa-picture-o mr-2" aria-hidden="true"></i>
@@ -1115,6 +1120,15 @@
             </div>
         </section>
 
+        <section id="ai-chat" class="tab-content" aria-label="AI 聊天" data-requires-login hidden>
+            <div class="tool-card chat-card">
+                <div class="tool-header"><div><h2 class="tool-title">AI 聊天</h2><p class="tool-subtitle">使用当前账号，开始或继续你的对话</p></div></div>
+                <p class="chat-intro">聊天将在新窗口打开，保留当前工具页面。你的历史会话会保存在自己的账号下。</p>
+                <p id="chat-status" class="chat-status" role="status" aria-live="polite">聊天服务暂未开放，请稍后再试。</p>
+                <div class="chat-actions"><a id="chat-launch" class="btn-primary" target="_blank" rel="noopener noreferrer" hidden>进入聊天 <i class="fa fa-external-link" aria-hidden="true"></i></a></div>
+            </div>
+        </section>
+
         <section id="image-downloader" class="tab-content" aria-label="图片下载器" data-requires-download-access hidden>
             <div class="image-heading">
                 <div class="tool-header"><div><h2 class="tool-title">图片下载器</h2><p class="tool-subtitle">导入 HTML 或粘贴图片链接，选择后保存原图</p></div></div>
@@ -1165,11 +1179,11 @@
         <!-- 页脚 -->
         <footer class="mt-12 text-center text-gray-500 text-sm">
             <p class="mb-2">© 2024 实用工具集合 | 包含邮箱生成、日期计算、时间戳转换等多种实用工具</p>
-            <p>文本与计算在浏览器本地处理；登录邮箱由身份服务验证。图片下载会将所选链接发送给下载服务并记录账号下载次数</p>
+            <p>文本与计算在浏览器本地处理；登录邮箱由身份服务验证。图片下载会将所选链接发送给下载服务并记录账号下载次数；AI 聊天内容会发送给聊天服务和所选模型提供方</p>
         </footer>
     </div>
 
-    <script src="navigation.js?v=2"></script>
+    <script src="navigation.js?v=3"></script>
     <script>
         // ==================== 标签页切换功能 ====================
         const toolNav = document.querySelector('.tool-nav');
@@ -1925,7 +1939,10 @@
     </dialog>
     <script src="tools.js"></script>
     <script src="image-config.js"></script>
-    <script src="image-auth.js?v=3"></script>
+    <script src="chat-config.js"></script>
+    <script src="chat-shared.js?v=1"></script>
+    <script src="image-auth.js?v=4"></script>
+    <script src="chat.js?v=1"></script>
     <script src="image-downloader.js?v=9"></script>
 </body>
 </html>

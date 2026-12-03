@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="no-referrer">
+    <title>连接 AI 聊天 · Xwork</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="chat.css?v=1">
+    <link rel="stylesheet" href="image-auth.css?v=3">
+</head>
+<body class="chat-authorization-page">
+    <main class="chat-authorization-card">
+        <header class="chat-authorization-heading"><a href="./">返回 Xwork</a><button type="button" id="auth-open" class="account-toggle">登录</button></header>
+        <h1>连接 AI 聊天</h1>
+        <p class="chat-intro">使用你的 Xwork 账号，继续自己的对话。</p>
+        <p id="chat-authorization-status" class="chat-status" role="status" aria-live="polite">正在确认账号和授权请求…</p>
+        <button type="button" id="chat-authorization-login" class="btn-primary" hidden>登录并继续</button>
+        <section id="chat-consent" class="chat-consent" aria-label="聊天账号授权" hidden>
+            <p>当前账号：<strong id="chat-consent-email"></strong></p>
+            <p>聊天服务将获得以下信息：</p>
+            <ul id="chat-consent-scopes"></ul>
+            <div class="chat-actions"><button type="button" id="chat-approve" class="btn-primary" disabled>同意并进入聊天</button><button type="button" id="chat-deny" class="copy-btn" disabled>取消</button></div>
+        </section>
+        <div class="chat-actions"><button type="button" id="chat-authorization-retry" class="copy-btn">重新检查</button></div>
+    </main>
+    <dialog id="auth-dialog" aria-labelledby="auth-title" aria-describedby="auth-hint">
+        <div class="auth-heading"><h2 id="auth-title">登录账号</h2><button type="button" id="auth-close" class="header-icon" aria-label="关闭登录"><span aria-hidden="true">×</span></button></div>
+        <p id="auth-hint">仅限受邀邮箱登录。</p>
+        <p id="auth-account" hidden></p>
+        <form id="auth-form">
+            <div id="auth-email-field"><label for="auth-email">邮箱</label><input id="auth-email" class="input-field" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required></div>
+            <div id="auth-code-field" hidden><label for="auth-code">邮件验证码</label><input id="auth-code" class="input-field" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" placeholder="输入邮件中的验证码"></div>
+            <div class="auth-actions"><button id="auth-submit" class="btn-primary" type="submit">发送验证码</button><button id="auth-resend" class="copy-btn" type="button" hidden>重新发送</button><button id="auth-signout" class="copy-btn" type="button" hidden>退出登录</button></div>
+        </form>
+        <p id="auth-message" role="status" aria-live="polite"></p>
+    </dialog>
+    <script src="image-config.js"></script>
+    <script src="chat-config.js"></script>
+    <script src="chat-shared.js?v=1"></script>
+    <script src="image-auth.js?v=4"></script>
+    <script src="chat-authorize.js?v=1"></script>
+</body>
+</html>

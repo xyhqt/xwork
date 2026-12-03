@@ -3,6 +3,7 @@
     const $ = id => document.getElementById(id);
     const dialog = $('auth-dialog'), form = $('auth-form');
     const email = $('auth-email'), code = $('auth-code');
+    const hasDownloadUI = !!$('image-account-label');
     let clientPromise, session = null, access = null, revision = 0, busy = false, sentTo = '', nextSend = 0;
     let downloadAccessUser = '';
     const settings = window.XWORK_AUTH || {};
@@ -21,6 +22,7 @@
         return `今日剩余 ${quota.remaining} / ${quota.limit} 次${quota.available ? '' : ' · 今日额度已用完'}`;
     }
     function quotaHint() {
+        if (!hasDownloadUI) return '已登录，可以继续使用当前账号。';
         return access?.quota?.unlimited ? '当前下载次数不限。' : '额度每天日本时间 00:00 重置，下载失败的请求也计入次数。';
     }
     function canDownload() {
@@ -28,7 +30,7 @@
     }
     function render() {
         $('auth-open').textContent = session ? '账号' : '登录';
-        $('auth-title').textContent = session ? '账号与额度' : '登录账号';
+        $('auth-title').textContent = session ? hasDownloadUI ? '账号与额度' : '当前账号' : '登录账号';
         $('auth-email-field').hidden = !!session;
         $('auth-signout').hidden = !session;
         $('auth-signout').disabled = busy;
@@ -44,11 +46,14 @@
         $('auth-submit').disabled = busy;
         $('auth-resend').disabled = busy || Date.now() < nextSend;
         const label = session ? session.user.email : '登录后可下载图片 · 仅限受邀账号';
-        $('image-account-label').textContent = label;
-        $('image-account-quota').textContent = session ? access?.quota
-            ? quotaText(access.quota)
-            : access?.error || '正在确认下载权限…' : '';
-        $('image-account-quota').classList.toggle('error', !!access?.error);
+        if (hasDownloadUI) {
+            $('image-account-label').textContent = label;
+            $('image-account-quota').textContent = session ? access?.quota
+                ? quotaText(access.quota)
+                : access?.error || '正在确认下载权限…' : '';
+            $('image-account-quota').classList.toggle('error', !!access?.error);
+        }
+        document.querySelectorAll('[data-requires-login]').forEach(element => { element.hidden = !session; });
         const allowed = canDownload(), userId = allowed ? session.user.id : '';
         document.querySelectorAll('[data-requires-download-access]').forEach(element => { element.hidden = !allowed; });
         if (userId !== downloadAccessUser) {
@@ -86,7 +91,7 @@
             sdk.auth.onAuthStateChange((_event, next) => {
                 // Do not await SDK methods inside its auth callback (it holds a lock).
                 changed(next);
-                if (next) setTimeout(() => refreshAccess().catch(() => {}), 0);
+                if (next && hasDownloadUI) setTimeout(() => refreshAccess().catch(() => {}), 0);
             });
             const { data, error } = await sdk.auth.getSession();
             if (error) throw error;
@@ -98,7 +103,7 @@
     async function getToken() {
         const sdk = await client();
         const { data, error } = await sdk.auth.getSession();
-        if (error || !data.session) throw errorFor('请先登录后再下载图片', 401, 'LOGIN_REQUIRED');
+        if (error || !data.session) throw errorFor('请先登录账号', 401, 'LOGIN_REQUIRED');
         return data.session.access_token;
     }
     async function refreshAccess() {
@@ -125,7 +130,8 @@
         try {
             await client();
             if (session) {
-                email.value = session.user.email; await refreshAccess();
+                email.value = session.user.email;
+                if (hasDownloadUI) await refreshAccess();
                 if (!text) message(quotaHint());
             }
             else email.focus();
@@ -145,7 +151,7 @@
     async function expire() {
         const sdk = await client();
         await sdk.auth.signOut({ scope: 'local' });
-        await open('登录已过期，请重新登录后再下载。');
+        await open('登录已过期，请重新登录。');
     }
     async function sendCode() {
         const sdk = await client();
@@ -166,8 +172,9 @@
             const { error } = await sdk.auth.verifyOtp({ email: sentTo, token: code.value.trim(), type: 'email' });
             if (error) { message('验证码无效或已过期，请检查后重试，或重新发送。', true); return; }
             code.value = ''; code.required = false;
-            await refreshAccess();
-            message('登录成功，可以下载图片了。');
+            // Authentication succeeds independently of permission to use the image service.
+            // Its auth-state listener refreshes download permissions separately.
+            message('登录成功。');
             dialog.close();
         } catch (error) {
             message(error.status === 429 ? '验证码发送过于频繁，请稍后重试。' :
@@ -196,10 +203,11 @@
         finally { busy = false; render(); }
     });
     $('auth-open').addEventListener('click', () => open());
-    $('image-account-open').addEventListener('click', () => open());
+    $('image-account-open')?.addEventListener('click', () => open());
     $('auth-close').addEventListener('click', () => dialog.close());
-    window.XworkAuth = { open, getToken, requireAccess, refreshAccess, expire, canDownload };
+    window.XworkAuth = { open, getToken, requireAccess, refreshAccess, expire, canDownload,
+        getClient: client, isSignedIn: () => !!session };
     render();
     // Load the SDK only for returning users or when the login dialog is opened.
-    try { if (storageKey && localStorage.getItem(storageKey)) client().then(() => session && refreshAccess()).catch(() => {}); } catch { /* Storage may be blocked; SDK supports in-memory sessions. */ }
+    try { if (storageKey && localStorage.getItem(storageKey)) client().then(() => session && hasDownloadUI && refreshAccess()).catch(() => {}); } catch { /* Storage may be blocked; SDK supports in-memory sessions. */ }
 })();

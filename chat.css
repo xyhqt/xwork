@@ -1,0 +1,23 @@
+.chat-card { max-width: 760px; }
+.chat-intro { color: var(--muted, #64748b); line-height: 1.8; margin: 0 0 20px; }
+.chat-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 20px; }
+.chat-actions a { text-decoration: none; }
+.chat-status { color: var(--muted, #64748b); font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; }
+.chat-status.error { color: #b42318; }
+.chat-card [hidden], .chat-authorization-card [hidden], #chat-launch[hidden] { display: none !important; }
+.chat-authorization-page { --ink: #172235; --muted: #64748b; --line: #dce3ed; --surface: #fff; --soft: #f5f7fb; box-sizing: border-box; margin: 0; background: var(--soft); color: var(--ink); font-family: system-ui, -apple-system, sans-serif; min-height: 100dvh; padding: 28px 16px; }
+.chat-authorization-page * { box-sizing: border-box; }
+.chat-authorization-card { width: min(100%, 520px); margin: 8vh auto 0; padding: 28px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+.chat-authorization-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.chat-authorization-heading a { color: #475569; text-decoration: none; font-weight: 600; }
+.chat-authorization-card h1 { font-size: 25px; line-height: 1.4; margin: 28px 0 12px; }
+.chat-authorization-page .btn-primary, .chat-authorization-page .copy-btn, .chat-authorization-page .account-toggle { display: inline-block; border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; min-height: 42px; background: white; color: var(--ink); font: inherit; cursor: pointer; }
+.chat-authorization-page .btn-primary { background: #2563eb; border-color: #2563eb; color: white; }
+.chat-authorization-page button:disabled { opacity: .5; cursor: default; }
+.chat-authorization-page .input-field { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.chat-authorization-page .header-icon { border: 0; background: none; font-size: 26px; cursor: pointer; color: var(--muted); }
+.chat-consent { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 8px; font-size: 14px; line-height: 1.8; }
+#chat-consent-email { overflow-wrap: anywhere; }
+.chat-consent ul { padding-left: 24px; }
+.chat-authorization-page button:focus-visible, .chat-authorization-page a:focus-visible { outline: 3px solid #93c5fd; outline-offset: 3px; }
+@media (max-width: 560px) { .chat-authorization-card { padding: 22px; margin-top: 4vh; } }

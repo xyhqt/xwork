@@ -26,3 +26,11 @@ npm run vendor:auth
 ```
 
 `image-config.js` 只允许包含公开的项目 URL、publishable key 和接口地址。SMTP 密码、管理员密钥、账号白名单和其他私密配置应保存在平台后台或私有本地配置中，不能写入前端或提交到本仓库。
+
+## AI 聊天与 R4S 部署
+
+前端已提供登录后可见的 AI 聊天入口，以及复用现有 Supabase 登录会话的 `chat-authorize.html` 授权页。聊天入口与图片下载权限分开管理，不增加公开注册。`chat-config.js` 默认留空，服务未配置时显示暂未开放。
+
+独立 LibreChat 服务的配置模板与操作步骤位于 [`deploy/librechat-r4s/README.md`](deploy/librechat-r4s/README.md)，面向 R4S 4GB / OpenWrt / 现有 TF 卡，数据库使用外部 MongoDB Atlas。该目录只保存无密钥的部署模板，不包含后端源码，也不会发布到 Pages。
+
+需要完成 R4S 的 Docker/存储检查、HTTPS 地址、Atlas 和 Supabase OAuth 客户端配置，再填写 `chat-config.js` 的公开服务地址和 Client ID。OpenAI Key、数据库连接串和 Client Secret 只保存在 R4S 的 `.env`；真实 `.env` 已被 Git 忽略。线上统一登录、实际聊天和设备负载需在配置完成后验证。

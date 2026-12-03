@@ -1,0 +1,94 @@
+# Deployment templates only; this directory is excluded from the Pages artifact.
+# Runs no local MongoDB, search service, vector database or model runtime.
+name: xwork-chat
+services:
+  librechat:
+    image: ${LIBRECHAT_IMAGE:-ghcr.io/librechat-ai/librechat:v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b}
+    platform: linux/arm64
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${LIBRECHAT_BIND_ADDRESS:-127.0.0.1}:3080:3080"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3080"
+      NODE_OPTIONS: --max-old-space-size=1024
+      MONGO_URI: ${MONGO_URI:?Fill MONGO_URI with your MongoDB Atlas connection string}
+      DOMAIN_CLIENT: ${LIBRECHAT_PUBLIC_URL:?Fill LIBRECHAT_PUBLIC_URL with the chat HTTPS origin}
+      DOMAIN_SERVER: ${LIBRECHAT_PUBLIC_URL:?Fill LIBRECHAT_PUBLIC_URL with the chat HTTPS origin}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?Fill OPENAI_API_KEY on the R4S only}
+      OPENAI_MODELS: ${OPENAI_MODELS:?Fill OPENAI_MODELS with an available text model ID}
+      JWT_SECRET: ${JWT_SECRET:?Run prepare.sh to create persistent secrets}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Run prepare.sh to create persistent secrets}
+      CREDS_KEY: ${CREDS_KEY:?Run prepare.sh to create persistent secrets}
+      CREDS_IV: ${CREDS_IV:?Run prepare.sh to create persistent secrets}
+      ENDPOINTS: openAI
+      TITLE_CONVO: "false"
+      SEARCH: "false"
+      USE_REDIS: "false"
+      DEBUG_LOGGING: "false"
+      AGENT_DEBUG_LOGGING: "false"
+      DEBUG_OPENAI: "false"
+      CONSOLE_LOG_LEVEL: warn
+      ALLOW_EMAIL_LOGIN: "false"
+      ALLOW_REGISTRATION: "false"
+      ALLOW_SOCIAL_LOGIN: "true"
+      ALLOW_SOCIAL_REGISTRATION: "false"
+      ALLOW_PASSWORD_RESET: "false"
+      ALLOW_PASSKEY_LOGIN: "false"
+      ALLOW_SHARED_LINKS_PUBLIC: "false"
+      OPENID_ISSUER: ${SUPABASE_URL:?Fill SUPABASE_URL with the existing Xwork Supabase origin}/auth/v1
+      OPENID_CLIENT_ID: ${OPENID_CLIENT_ID:?Register the LibreChat OAuth app in Supabase}
+      OPENID_CLIENT_SECRET: ${OPENID_CLIENT_SECRET:?Fill the confidential OAuth client secret on the R4S only}
+      OPENID_SESSION_SECRET: ${OPENID_SESSION_SECRET:?Run prepare.sh to create persistent secrets}
+      OPENID_SCOPE: openid email profile
+      OPENID_CALLBACK_URL: /oauth/openid/callback
+      OPENID_BUTTON_LABEL: 使用 Xwork 账号继续
+      OPENID_AUTO_REDIRECT: "true"
+      OPENID_USE_PKCE: "true"
+      # LibreChat v0.8.9 explicitly selects client_secret_post with this option.
+      OPENID_GENERATE_NONCE: "true"
+      OPENID_REUSE_TOKENS: "false"
+      SESSION_COOKIE_SECURE: "true"
+      SESSION_EXPIRY: "900000"
+      REFRESH_TOKEN_EXPIRY: "86400000"
+      TRUST_PROXY: "1"
+    volumes:
+      - ./librechat.yaml:/app/librechat.yaml:ro
+      - chat-data:/app/data
+      - chat-images:/app/client/public/images
+      - chat-uploads:/app/uploads
+      - chat-logs:/app/logs
+    mem_limit: 1536m
+    mem_reservation: 256m
+    cpus: 2.0
+    pids_limit: 256
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 60s
+      timeout: 10s
+      start_period: 120s
+      retries: 3
+
+volumes:
+  chat-data:
+  chat-images:
+  chat-uploads:
+  chat-logs:
+
+networks:
+  default:
+    driver: bridge
+    driver_opts:
+      # A predictable interface lets OpenWrt apply rules to this service only.
+      com.docker.network.bridge.name: br-xwork-chat

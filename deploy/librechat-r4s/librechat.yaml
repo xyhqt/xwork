@@ -1,0 +1,17 @@
+version: 1.3.19
+cache: true
+interface:
+  customWelcome: 欢迎使用 Xwork AI 聊天
+  fileSearch: false
+  modelSelect: true
+  parameters: false
+  presets: false
+  bookmarks: false
+  multiConvo: false
+registration:
+  socialLogins:
+    - openid
+fileConfig:
+  endpoints:
+    openAI:
+      disabled: true
