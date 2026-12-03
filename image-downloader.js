@@ -2,6 +2,8 @@
     'use strict';
     const $ = id => document.getElementById(id);
     const section = $('image-downloader'), dialog = $('image-source-dialog');
+    const initialSource = $('image-source').textContent;
+    const hasAccess = () => window.XworkAuth?.canDownload?.() === true;
     let items = [], busy = false, cancelled = false, activeRequest, sourceVersion = 0, dragDepth = 0;
     let downloadUrl = '', downloadFile, failedItems = [], pendingDownloads = [], resumeDownloads = null;
     const MAX_IMAGES = 1000, MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -58,6 +60,7 @@
         }))];
     }
     function replaceImages(urls, source) {
+        if (!hasAccess()) return;
         if (!urls.length) throw new Error('没有找到有效图片地址，请粘贴完整的 HTTP / HTTPS 图片链接。');
         if (urls.length > MAX_IMAGES) throw new Error(`一次最多载入 ${MAX_IMAGES} 张图片，请分批导入。`);
         clearDownload(); failedItems = []; renderFailedItems();
@@ -91,7 +94,7 @@
         $('image-input-error').hidden = false;
     }
     async function loadFile(file) {
-        if (busy) return;
+        if (busy || !hasAccess()) return;
         if (!file || !/\.html?$/i.test(file.name)) { say('请选择 HTML 文件。', true); return; }
         if (file.size > 10 * 1024 * 1024) { say('HTML 文件不能超过 10 MB。', true); return; }
         const version = ++sourceVersion;
@@ -182,15 +185,29 @@
     function cancelDownload() {
         cancelled = true; activeRequest?.abort(); resumeDownloads?.(); update();
     }
+    function resetImages() {
+        sourceVersion++;
+        if (busy) cancelDownload();
+        for (const popup of [dialog, $('image-api-dialog')]) if (popup.open) popup.close();
+        items = []; failedItems = []; pendingDownloads = []; dragDepth = 0;
+        clearDownload(); renderFailedItems();
+        $('image-grid').replaceChildren();
+        $('image-links').value = ''; $('image-file-input').value = '';
+        $('image-input-error').hidden = true;
+        $('image-source').textContent = initialSource;
+        section.classList.remove('is-dragging');
+        say(''); update();
+    }
     function requestDownload(list) {
-        if (busy || !list.length) return;
+        if (busy || !hasAccess() || !list.length) return;
         pendingDownloads = [...list];
         $('image-api-count').textContent = list.length;
         $('image-api-confirm').textContent = `确认下载（${list.length}）`;
         $('image-api-dialog').showModal();
     }
     async function download(list) {
-        if (busy || !list.length) return;
+        if (busy || !hasAccess() || !list.length) return;
+        const version = sourceVersion;
         const api = String(window.XWORK_IMAGE_API || '').replace(/\/$/, '');
         if (!api) { say('下载服务尚未配置，请打开原图手动保存。', true); return; }
         busy = true; cancelled = false; update();
@@ -222,6 +239,7 @@
                 // the browser starts it, without buffering the whole selection.
                 if (!cancelled && index < list.length - 1) await pauseBetweenFiles();
             }
+            if (version !== sourceVersion) return;
             renderFailedItems();
             const parts = [];
             if (cancelled) parts.push('已取消。');
@@ -235,14 +253,16 @@
             if (started > 1) parts.push('请在浏览器下载列表中确认保存结果；如只保存一张，请允许此网站下载多个文件。');
             else if (started) parts.push('如未自动保存，请点击保存按钮。');
             say(parts.join(''), !!failedItems.length || !!stopReason);
-        } catch (error) { say(`下载未开始：${error.message}`, true); }
+        } catch (error) { if (version === sourceVersion) say(`下载未开始：${error.message}`, true); }
         finally {
             busy = false; cancelled = false; update();
-            try { await window.XworkAuth?.refreshAccess?.(); } catch { /* A refresh must not hide downloaded files. */ }
+            if (version === sourceVersion && hasAccess()) {
+                try { await window.XworkAuth?.refreshAccess?.(); } catch { /* The account UI reports permission refresh errors. */ }
+            }
         }
     }
     function openDialog() {
-        if (busy) return;
+        if (busy || !hasAccess()) return;
         $('image-input-error').hidden = true;
         dialog.showModal(); $('image-links').focus();
     }
@@ -284,14 +304,9 @@
         $('image-api-dialog').close(); download(selected);
     });
     $('image-retry').addEventListener('click', () => requestDownload(failedItems));
-    window.addEventListener('xwork-auth-change', event => {
-        if (event.detail.signedIn) {
-            if (event.detail.justSignedIn && !busy) say('已登录，可选择图片后下载。');
-        } else {
-            if (busy) cancelDownload();
-            if ($('image-api-dialog').open) $('image-api-dialog').close();
-            clearDownload();
-        }
+    window.addEventListener('xwork-download-access-change', event => {
+        if (event.detail.allowed) say('已登录，可选择图片后下载。');
+        else resetImages();
     });
     $('image-share').addEventListener('click', async () => {
         try { await navigator.share({ files: [downloadFile] }); }

@@ -13,6 +13,7 @@
     const toolName = id => tools.get(id).querySelector('span').textContent;
     const folderById = id => state.roots.find(item => item.type === 'folder' && item.id === id);
     const orderedTools = () => state.roots.flatMap(item => item.type === 'folder' ? item.items : [item.id]);
+    const visibleTools = folder => folder.items.filter(id => !tools.get(id).hidden);
     const announce = message => { $('navigation-status').textContent = message; };
 
     function read(key) {
@@ -116,7 +117,7 @@
             label.append(toolIcon(id), text);
             const select = document.createElement('select'); select.className = 'feature-move';
             select.setAttribute('aria-label', `将${name}移动到`); select.dataset.focusKey = `${id}-move`;
-            for (const folder of [{ id: '', name: '主目录' }, ...state.roots.filter(item => item.type === 'folder')]) {
+            for (const folder of [{ id: '', name: '主目录' }, ...state.roots.filter(item => item.type === 'folder' && (!item.items.length || visibleTools(item).length))]) {
                 const option = document.createElement('option'); option.value = folder.id; option.textContent = folder.name;
                 select.appendChild(option);
             }
@@ -149,7 +150,8 @@
         toggle.setAttribute('aria-expanded', String(compact ? openFolderId === folder.id : !folder.collapsed));
         toggle.classList.toggle('contains-active', folder.items.includes(document.querySelector('.tab-content.active')?.id));
         const text = document.createElement('span'); text.className = 'feature-name'; text.textContent = folder.name;
-        const count = document.createElement('span'); count.className = 'folder-count'; count.textContent = folder.items.length;
+        const available = visibleTools(folder);
+        const count = document.createElement('span'); count.className = 'folder-count'; count.textContent = available.length;
         const chevron = icon(`fa fa-angle-${folder.collapsed ? 'right' : 'down'} folder-chevron`);
         toggle.append(icon(`fa fa-folder${!compact && !folder.collapsed ? '-open' : ''}-o`), text, count, chevron);
         const children = document.createElement('div'); children.className = 'folder-tools'; children.id = `${toggle.id}-items`;
@@ -168,8 +170,8 @@
             actions.append(orderControls(state.roots, folder, folder.id, folder.name), rename, remove);
             group.appendChild(actions);
         }
-        folder.items.forEach(id => children.appendChild(toolRow(id, folder.items, id, folder.id, onMobile)));
-        if (!folder.items.length) {
+        available.forEach(id => children.appendChild(toolRow(id, folder.items, id, folder.id, onMobile)));
+        if (!available.length) {
             const empty = document.createElement('p'); empty.className = 'folder-empty'; empty.textContent = '暂无功能，可在编辑状态下移入。';
             children.appendChild(empty);
         }
@@ -188,7 +190,11 @@
         applySidebar();
         for (const [listId, onMobile] of [['desktop-feature-list', false], ['mobile-feature-list', true]]) {
             const list = $(listId); list.replaceChildren();
-            for (const entry of state.roots) list.appendChild(entry.type === 'folder' ? folderRow(entry, onMobile, listId) : toolRow(entry.id, state.roots, entry, '', onMobile));
+            for (const entry of state.roots) {
+                if (entry.type === 'tool' && tools.get(entry.id).hidden) continue;
+                if (entry.type === 'folder' && entry.items.length && !visibleTools(entry).length) continue;
+                list.appendChild(entry.type === 'folder' ? folderRow(entry, onMobile, listId) : toolRow(entry.id, state.roots, entry, '', onMobile));
+            }
         }
         $('desktop-feature-edit').querySelector('span').textContent = editing ? '完成' : '编辑';
         $('desktop-feature-edit').setAttribute('aria-label', editing ? '完成编辑' : '编辑功能');
@@ -226,8 +232,9 @@
         closeFlyout(false); openFolderId = folder.id; flyoutAnchor = anchor;
         $('folder-flyout-title').textContent = folder.name;
         const list = $('folder-flyout-items'); list.replaceChildren();
-        folder.items.forEach(id => list.appendChild(toolRow(id, folder.items, id, folder.id, false, true)));
-        if (!folder.items.length) {
+        const available = visibleTools(folder);
+        available.forEach(id => list.appendChild(toolRow(id, folder.items, id, folder.id, false, true)));
+        if (!available.length) {
             const empty = document.createElement('p'); empty.className = 'folder-empty'; empty.textContent = '文件夹内暂无功能';
             const edit = document.createElement('button'); edit.className = 'feature-select'; edit.textContent = '展开侧栏并编辑';
             edit.addEventListener('click', () => { closeFlyout(false); folder.collapsed = false; setEditing(true); changed(); });
@@ -296,5 +303,13 @@
     });
     window.addEventListener('resize', () => { closeFlyout(false); syncActiveNav(); });
     window.addEventListener('storage', event => { if (event.key === storageKey) { editing = false; restore(); syncActiveNav(); } });
+    window.addEventListener('xwork-download-access-change', () => {
+        closeFlyout(false);
+        if (document.querySelector('.tab-content.active')?.hidden) {
+            const first = [...tools.values()].find(button => !button.hidden);
+            window.switchTab(first.dataset.toolId, first);
+        } else render();
+        syncActiveNav();
+    });
     window.XworkNavigation = { restore, render, syncActiveNav };
 })();

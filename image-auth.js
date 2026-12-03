@@ -4,6 +4,7 @@
     const dialog = $('auth-dialog'), form = $('auth-form');
     const email = $('auth-email'), code = $('auth-code');
     let clientPromise, session = null, access = null, revision = 0, busy = false, sentTo = '', nextSend = 0;
+    let downloadAccessUser = '';
     const settings = window.XWORK_AUTH || {};
     let authHost = '';
     try { const url = new URL(settings.url); if (url.protocol === 'https:' && !url.username && !url.password) authHost = url.hostname; } catch { /* Unconfigured projects keep local tools usable. */ }
@@ -21,6 +22,9 @@
     }
     function quotaHint() {
         return access?.quota?.unlimited ? '当前下载次数不限。' : '额度每天日本时间 00:00 重置，下载失败的请求也计入次数。';
+    }
+    function canDownload() {
+        return !!session && !!access?.quota && !access.error;
     }
     function render() {
         $('auth-open').textContent = session ? '账号' : '登录';
@@ -45,11 +49,20 @@
             ? quotaText(access.quota)
             : access?.error || '正在确认下载权限…' : '';
         $('image-account-quota').classList.toggle('error', !!access?.error);
+        const allowed = canDownload(), userId = allowed ? session.user.id : '';
+        document.querySelectorAll('[data-requires-download-access]').forEach(element => { element.hidden = !allowed; });
+        if (userId !== downloadAccessUser) {
+            downloadAccessUser = userId;
+            window.dispatchEvent(new CustomEvent('xwork-download-access-change', { detail: { allowed, userId } }));
+        }
     }
     function changed(next) {
         const justSignedIn = !session && !!next;
+        const accountChanged = session?.user.id !== next?.user.id;
         revision++;
-        session = next; access = null;
+        session = next;
+        // A routine token refresh keeps the current tool and imported images intact.
+        if (accountChanged || !session) access = null;
         if (!session) { sentTo = ''; code.value = ''; }
         render();
         window.dispatchEvent(new CustomEvent('xwork-auth-change', { detail: { signedIn: !!session, justSignedIn } }));
@@ -185,7 +198,7 @@
     $('auth-open').addEventListener('click', () => open());
     $('image-account-open').addEventListener('click', () => open());
     $('auth-close').addEventListener('click', () => dialog.close());
-    window.XworkAuth = { open, getToken, requireAccess, refreshAccess, expire };
+    window.XworkAuth = { open, getToken, requireAccess, refreshAccess, expire, canDownload };
     render();
     // Load the SDK only for returning users or when the login dialog is opened.
     try { if (storageKey && localStorage.getItem(storageKey)) client().then(() => session && refreshAccess()).catch(() => {}); } catch { /* Storage may be blocked; SDK supports in-memory sessions. */ }
