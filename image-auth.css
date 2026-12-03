@@ -1,0 +1,23 @@
+.header-actions .account-toggle { padding: 8px 14px; min-height: 40px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); font-size: 14px; white-space: nowrap; }
+.image-account { display: flex; gap: 10px 16px; align-items: center; flex-wrap: wrap; padding: 12px 16px; margin: 16px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); font-size: 14px; }
+.image-account-details { flex: 1; min-width: 0; }
+#image-account-label, #image-account-quota { display: block; overflow-wrap: anywhere; }
+#image-account-quota { color: var(--muted); margin-top: 3px; }
+#image-account-quota:empty { display: none; }
+#auth-dialog { box-sizing: border-box; width: min(420px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 24px; border: 1px solid var(--line); border-radius: 14px; color: var(--ink); background: var(--surface); overflow-y: auto; }
+#auth-dialog::backdrop { background: #17223566; }
+#auth-dialog .auth-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+#auth-title { font-size: 21px; font-weight: 700; }
+#auth-dialog label { display: block; margin: 16px 0 6px; }
+#auth-dialog input { width: 100%; min-width: 0; font-size: 16px; }
+#auth-dialog .auth-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+#auth-submit { flex: 1; }
+#auth-message, #auth-hint { font-size: 14px; color: var(--muted); line-height: 1.7; margin-top: 12px; overflow-wrap: anywhere; }
+#auth-account { overflow-wrap: anywhere; white-space: pre-line; line-height: 1.8; }
+#auth-message.error, #image-account-quota.error { color: #b42318; }
+#auth-dialog [hidden] { display: none !important; }
+#auth-dialog button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 560px) {
+    #auth-dialog { padding: 20px; }
+    .image-account { padding: 12px; }
+}

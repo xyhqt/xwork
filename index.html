@@ -8,6 +8,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
     <link rel="stylesheet" href="image-downloader.css?v=4">
+    <link rel="stylesheet" href="image-auth.css?v=1">
     <style>
         body {
             font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
@@ -526,6 +527,7 @@
             <h1>实用工具集合</h1>
             <p class="text-gray-600 text-lg max-w-2xl mx-auto">集合了多种日常实用工具，一站式解决各种计算和生成需求</p>
             <div class="header-actions">
+                <button type="button" id="auth-open" class="account-toggle">登录</button>
                 <button type="button" id="all-tools-open" class="header-icon mobile-menu-trigger" aria-label="全部功能" title="全部功能"><i class="fa fa-bars" aria-hidden="true"></i></button>
                 <button type="button" id="pwa-refresh" class="header-icon" aria-label="刷新页面" title="刷新页面" hidden><i class="fa fa-refresh" aria-hidden="true"></i></button>
             </div>
@@ -1119,6 +1121,10 @@
                 <button type="button" id="image-replace" class="copy-btn">导入图片</button>
             </div>
             <p id="image-source" class="image-source">支持 HTML、图片链接和 Markdown 表格，自动去重</p>
+            <div class="image-account" aria-label="下载账号">
+                <div class="image-account-details"><span id="image-account-label">登录后可下载图片 · 仅限受邀账号</span><span id="image-account-quota" role="status" aria-live="polite"></span></div>
+                <button type="button" id="image-account-open" class="copy-btn">管理账号</button>
+            </div>
             <div class="image-toolbar" aria-label="图片下载工具栏">
                 <label><input type="checkbox" id="image-select-all" disabled>全选</label>
                 <span id="image-count">共 0 张</span>
@@ -1159,7 +1165,7 @@
         <!-- 页脚 -->
         <footer class="mt-12 text-center text-gray-500 text-sm">
             <p class="mb-2">© 2024 实用工具集合 | 包含邮箱生成、日期计算、时间戳转换等多种实用工具</p>
-            <p>文本与计算在浏览器本地处理；图片下载会将所选图片链接发送给下载服务</p>
+            <p>文本与计算在浏览器本地处理；登录邮箱由身份服务验证。图片下载会将所选链接发送给下载服务并记录账号下载次数</p>
         </footer>
     </div>
 
@@ -1904,8 +1910,21 @@
             console.log("实用工具集合已加载完成！");
         });
     </script>
+    <dialog id="auth-dialog" aria-labelledby="auth-title" aria-describedby="auth-hint">
+        <div class="auth-heading"><h2 id="auth-title">登录账号</h2><button type="button" id="auth-close" class="header-icon" aria-label="关闭登录"><span aria-hidden="true">×</span></button></div>
+        <p id="auth-hint">仅限受邀邮箱登录。其他工具无需登录即可使用。</p>
+        <p id="auth-account" hidden></p>
+        <form id="auth-form">
+            <div id="auth-email-field"><label for="auth-email">邮箱</label>
+            <input id="auth-email" class="input-field" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required></div>
+            <div id="auth-code-field" hidden><label for="auth-code">邮件验证码</label><input id="auth-code" class="input-field" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" placeholder="输入邮件中的验证码"></div>
+            <div class="auth-actions"><button id="auth-submit" class="btn-primary" type="submit">发送验证码</button><button id="auth-resend" class="copy-btn" type="button" hidden>重新发送</button><button id="auth-signout" class="copy-btn" type="button" hidden>退出登录</button></div>
+        </form>
+        <p id="auth-message" role="status" aria-live="polite"></p>
+    </dialog>
     <script src="tools.js"></script>
     <script src="image-config.js"></script>
+    <script src="image-auth.js?v=1"></script>
     <script src="image-downloader.js?v=8"></script>
 </body>
 </html>
