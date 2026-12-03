@@ -4,7 +4,7 @@
     const section = $('image-downloader'), dialog = $('image-source-dialog');
     let items = [], busy = false, cancelled = false, activeRequest, sourceVersion = 0, dragDepth = 0;
     let downloadUrl = '', downloadFile, failedItems = [];
-    const MAX_IMAGES = 200, MAX_BATCH_BYTES = 100 * 1024 * 1024;
+    const MAX_IMAGES = 1000, MAX_BATCH_BYTES = 100 * 1024 * 1024;
     const say = (message, error = false) => {
         $('image-status').textContent = message;
         $('image-status').classList.toggle('error', error);
