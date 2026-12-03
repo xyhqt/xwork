@@ -7,6 +7,7 @@
     <link rel="icon" href="data:,">
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="image-downloader.css">
     <style>
         body {
             font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
@@ -551,6 +552,10 @@
                 <i class="fa fa-code mr-2"></i>
                 <span>时间戳转换</span>
             </button>
+            <button type="button" class="tab-button" data-tool-id="image-downloader" onclick="switchTab('image-downloader', this)">
+                <i class="fa fa-picture-o mr-2" aria-hidden="true"></i>
+                <span>图片下载器</span>
+            </button>
         </nav>
         <section id="all-tools-screen" class="all-tools-screen" aria-label="全部功能" hidden>
             <div class="all-tools-header">
@@ -1087,19 +1092,48 @@
             </div>
         </section>
 
+        <section id="image-downloader" class="tab-content" aria-label="图片下载器">
+            <div class="image-heading">
+                <div class="tool-header"><div><h2 class="tool-title">图片下载器</h2><p class="tool-subtitle">导入 HTML 或粘贴图片链接，选择后保存原图</p></div></div>
+                <button type="button" id="image-replace" class="copy-btn">导入图片</button>
+            </div>
+            <p id="image-source" class="image-source">支持 HTML、图片链接和 Markdown 表格，自动去重</p>
+            <div class="image-toolbar" aria-label="图片下载工具栏">
+                <label><input type="checkbox" id="image-select-all" disabled>全选</label>
+                <span id="image-count">共 0 张</span>
+                <button type="button" id="image-download" class="btn-primary" disabled>下载所选（0）</button>
+                <button type="button" id="image-cancel" class="copy-btn" hidden>取消下载</button>
+            </div>
+            <p id="image-status" role="status" aria-live="polite"></p>
+            <a id="image-save-ready" class="copy-btn" hidden>保存下载文件</a>
+            <button id="image-share" type="button" class="copy-btn" hidden>分享 / 存储到文件</button>
+            <button id="image-retry" type="button" class="copy-btn" hidden>重试失败图片</button>
+            <div id="image-grid"></div>
+            <button type="button" id="image-empty"><strong>导入图片</strong>拖入 HTML 文件，或点击粘贴链接 / 表格</button>
+            <input type="file" id="image-file-input" accept=".html,.htm,text/html" hidden>
+            <dialog id="image-source-dialog" aria-labelledby="image-dialog-title">
+                <div class="image-dialog-heading"><h2 id="image-dialog-title">导入图片</h2><button type="button" id="image-dialog-close" class="header-icon" aria-label="关闭导入图片"><i class="fa fa-times" aria-hidden="true"></i></button></div>
+                <label for="image-links">图片链接或表格</label>
+                <textarea id="image-links" class="input-field" placeholder="粘贴图片链接、Markdown 表格或 HTML 内容" spellcheck="false"></textarea>
+                <p class="image-dialog-hint">自动提取 HTTP / HTTPS 图片地址并去重，导入后替换当前列表。多张图片合并为 ZIP 下载。</p>
+                <p id="image-input-error" role="alert" hidden></p>
+                <div class="image-dialog-actions"><button type="button" id="image-import-html" class="copy-btn">导入 HTML</button><button type="button" id="image-use-links" class="btn-primary">载入图片</button></div>
+            </dialog>
+        </section>
+
             </main>
         </div>
 
         <!-- 页脚 -->
         <footer class="mt-12 text-center text-gray-500 text-sm">
             <p class="mb-2">© 2024 实用工具集合 | 包含邮箱生成、日期计算、时间戳转换等多种实用工具</p>
-            <p>所有工具均在浏览器本地运行，不收集任何用户数据</p>
+            <p>文本与计算在浏览器本地处理；图片下载时，仅将所选图片链接发送给下载服务</p>
         </footer>
     </div>
 
     <script>
         // ==================== 标签页切换功能 ====================
-        const defaultToolOrder = ['text-workbench', 'email-generator', 'time-calculator', 'stopwatch', 'timestamp-converter'];
+        const defaultToolOrder = ['text-workbench', 'email-generator', 'time-calculator', 'stopwatch', 'timestamp-converter', 'image-downloader'];
         const toolOrderKey = 'xwork-tool-order-v1';
         const toolNav = document.querySelector('.tool-nav');
 
@@ -1120,9 +1154,9 @@
                 const saved = JSON.parse(localStorage.getItem(toolOrderKey));
                 if (!Array.isArray(saved)) return;
                 const buttons = new Map(toolOrderButtons().map(button => [button.dataset.toolId, button]));
-                if (saved.length !== defaultToolOrder.length || new Set(saved).size !== buttons.size ||
-                    !saved.every(id => defaultToolOrder.includes(id) && buttons.has(id))) return;
-                saved.forEach(id => toolNav.appendChild(buttons.get(id)));
+                const order = [...new Set(saved.filter(id => buttons.has(id)))];
+                defaultToolOrder.forEach(id => { if (!order.includes(id)) order.push(id); });
+                order.forEach(id => toolNav.appendChild(buttons.get(id)));
             } catch (error) {
                 console.warn('无法读取工具顺序', error);
             }
@@ -1969,5 +2003,8 @@
         });
     </script>
     <script src="tools.js"></script>
+    <script src="image-config.js"></script>
+    <script src="image-archive.js"></script>
+    <script src="image-downloader.js"></script>
 </body>
 </html>
