@@ -14,6 +14,14 @@
         $('auth-message').textContent = text;
         $('auth-message').classList.toggle('error', error);
     };
+    function quotaText(quota) {
+        if (quota.unlimited) return '下载次数不限';
+        if (quota.limit === null) return quota.available ? '个人次数不限 · 受全站额度限制' : '今日全站下载额度已用完';
+        return `今日剩余 ${quota.remaining} / ${quota.limit} 次${quota.available ? '' : ' · 今日额度已用完'}`;
+    }
+    function quotaHint() {
+        return access?.quota?.unlimited ? '当前下载次数不限。' : '额度每天日本时间 00:00 重置，下载失败的请求也计入次数。';
+    }
     function render() {
         $('auth-open').textContent = session ? '账号' : '登录';
         $('auth-title').textContent = session ? '账号与额度' : '登录账号';
@@ -26,7 +34,7 @@
         $('auth-resend').hidden = !sentTo || !!session;
         $('auth-account').hidden = !session;
         $('auth-account').textContent = session ? session.user.email + (access?.quota
-            ? `\n今日剩余 ${access.quota.remaining} / ${access.quota.limit} 次${access.quota.available ? '' : ' · 今日额度已用完'}` : '') : '';
+            ? `\n${quotaText(access.quota)}` : '') : '';
         $('auth-hint').hidden = !!session;
         $('auth-submit').textContent = busy ? '请稍候…' : sentTo ? '验证并登录' : '发送验证码';
         $('auth-submit').disabled = busy;
@@ -34,7 +42,7 @@
         const label = session ? session.user.email : '登录后可下载图片 · 仅限受邀账号';
         $('image-account-label').textContent = label;
         $('image-account-quota').textContent = session ? access?.quota
-            ? `今日剩余 ${access.quota.remaining} / ${access.quota.limit} 次${access.quota.available ? '' : ' · 今日额度已用完'}`
+            ? quotaText(access.quota)
             : access?.error || '正在确认下载权限…' : '';
         $('image-account-quota').classList.toggle('error', !!access?.error);
     }
@@ -98,14 +106,14 @@
     }
     async function open(text = '') {
         if (!dialog.open) dialog.showModal();
-        message(text || (session ? '额度每天日本时间 00:00 重置，下载失败的请求也计入次数。' : '输入受邀邮箱，使用邮件中的验证码登录。'));
+        message(text || (session ? quotaHint() : '输入受邀邮箱，使用邮件中的验证码登录。'));
         render();
         if (!configured) { message('登录功能暂未开放，请联系管理员。其他工具可正常使用。', true); $('auth-submit').disabled = true; return; }
         try {
             await client();
             if (session) {
                 email.value = session.user.email; await refreshAccess();
-                if (!text) message('额度每天日本时间 00:00 重置，下载失败的请求也计入次数。');
+                if (!text) message(quotaHint());
             }
             else email.focus();
         } catch (error) { message(error.message, true); }
