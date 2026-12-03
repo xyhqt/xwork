@@ -1,0 +1,11 @@
+{
+  "name": "xwork-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "vendor:auth": "node scripts/vendor-auth.js"
+  },
+  "devDependencies": {
+    "@supabase/supabase-js": "2.120.0"
+  }
+}
