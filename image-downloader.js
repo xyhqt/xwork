@@ -25,6 +25,8 @@
         $('image-cancel').disabled = cancelled;
         $('image-empty').hidden = !!items.length;
         $('image-retry').hidden = busy || !failedItems.length;
+        $('image-fallback-api').hidden = busy || !failedItems.length || failedMode !== 'browser';
+        $('image-fallback-api').textContent = `改用 API 下载（${failedItems.length}）`;
         for (const item of items) { item.checkbox.disabled = busy; item.button.disabled = busy; }
     }
     function clearDownload() {
@@ -83,7 +85,7 @@
             return item;
         });
         update();
-        say(`已载入 ${items.length} 张图片。可选择浏览器或 API 下载，图片逐张保存。批量下载时请允许浏览器保存多个文件。`);
+        say(`已载入 ${items.length} 张图片。浏览器下载需图片来源允许网页读取；无法自动保存时，可打开原图保存或确认后使用 API 下载。`);
         if (dialog.open) dialog.close();
         $('image-links').value = '';
     }
@@ -152,8 +154,22 @@
         save.href = downloadUrl; save.download = file.name;
         save.textContent = multiple ? '重新保存最后一张' : '保存图片'; save.hidden = false;
         $('image-share').textContent = multiple ? '分享最后一张 / 存储到文件' : '分享 / 存储到文件';
-        $('image-share').hidden = !(navigator.canShare && navigator.canShare({ files: [downloadFile] }));
+        let canShare = false;
+        try { canShare = !!navigator.canShare?.({ files: [downloadFile] }); } catch { /* Sharing support must not prevent saving. */ }
+        $('image-share').hidden = !canShare;
         save.click();
+    }
+    function showOriginal(item) {
+        const save = $('image-save-ready');
+        save.href = item.url; save.target = '_blank'; save.rel = 'noopener noreferrer'; save.referrerPolicy = 'no-referrer';
+        save.removeAttribute('download'); save.textContent = '打开原图保存'; save.hidden = false;
+    }
+    function failureReason(error, mode) {
+        if (error.name === 'AbortError') return '读取图片超时，请重试或打开原图保存';
+        // Browsers intentionally hide whether a failed fetch was rejected by
+        // CORS, a network error, or another request policy. Do not invent a cause.
+        if (mode === 'browser' && error instanceof TypeError) return '浏览器无法读取原图，可能是图片来源限制或网络异常';
+        return error.message || '图片暂时无法获取';
     }
     function renderFailedItems() {
         const area = $('image-fallbacks');
@@ -162,11 +178,13 @@
         $('image-fallback-count').textContent = failedItems.length;
         for (const item of failedItems) {
             const row = document.createElement('li');
+            const info = document.createElement('div'); info.className = 'image-failure-info';
             const label = document.createElement('span'); label.textContent = `图片 ${item.number}`;
+            const reason = document.createElement('small'); reason.textContent = item.reason || '图片尚未完成保存';
             const link = document.createElement('a'); link.className = 'copy-btn'; link.href = item.url;
             link.textContent = '打开原图保存'; link.setAttribute('aria-label', `打开图片 ${item.number} 原图保存`);
             link.target = '_blank'; link.rel = 'noopener noreferrer'; link.referrerPolicy = 'no-referrer';
-            row.append(label, link); list.appendChild(row);
+            info.append(label, reason); row.append(info, link); list.appendChild(row);
         }
     }
     function pauseBetweenFiles() {
@@ -208,9 +226,9 @@
                     saveImage(file, list.length > 1); started++;
                 } catch (error) {
                     if (cancelled) break;
-                    failedItems.push(item);
+                    failedItems.push({ ...item, reason: failureReason(error, mode) });
                     if (mode === 'api' && [401, 403, 429, 503].includes(error.status)) {
-                        failedItems.push(...list.slice(index + 1));
+                        failedItems.push(...list.slice(index + 1).map(remaining => ({ ...remaining, reason: '本次 API 下载已停止，尚未尝试此图片' })));
                         stopReason = error.message;
                         if (error.status === 401) await window.XworkAuth?.expire?.();
                         else if (error.status === 403) await window.XworkAuth?.open?.(error.message);
@@ -223,7 +241,19 @@
                 if (!cancelled && index < list.length - 1) await pauseBetweenFiles();
             }
             renderFailedItems();
-            say(`${cancelled ? '已取消。' : ''}已发起 ${started} 张图片下载。${failedItems.length ? `${failedItems.length} 张未完成，可重试或逐张打开原图保存。` : ''}${stopReason ? stopReason + '。' : ''}${cancelled && processed < list.length ? `本次处理了 ${processed} / ${list.length} 张。` : ''}${list.length > 1 ? '请允许浏览器多文件下载，并在下载列表中确认保存结果。' : started ? '如未自动保存，请点击“保存图片”。' : ''}`, !!stopReason);
+            if (!started && list.length === 1 && failedItems.length && mode === 'browser') showOriginal(failedItems[0]);
+            const parts = [];
+            if (cancelled) parts.push('已取消。');
+            if (started) parts.push(`已发起 ${started} 张图片下载。`);
+            if (failedItems.length) {
+                parts.push(`${failedItems.length} 张图片未能自动保存，原因见下方。`);
+                parts.push(mode === 'browser' ? '可打开原图手动保存，或选择“改用 API 下载”并确认。' : '可重试或打开原图手动保存。');
+            }
+            if (stopReason) parts.push(stopReason + '。');
+            if (cancelled && processed < list.length) parts.push(`本次处理了 ${processed} / ${list.length} 张。`);
+            if (started > 1) parts.push('请在浏览器下载列表中确认保存结果；如只保存一张，请允许此网站下载多个文件。');
+            else if (started) parts.push('如未自动保存，请点击保存按钮。');
+            say(parts.join(''), !!failedItems.length || !!stopReason);
         } catch (error) { say(`下载未开始：${error.message}`, true); }
         finally {
             busy = false; cancelled = false; update();
@@ -268,6 +298,7 @@
     $('image-download').addEventListener('click', () => download(items.filter(item => item.checkbox.checked)));
     $('image-cancel').addEventListener('click', cancelDownload);
     $('image-api-download').addEventListener('click', () => requestApiDownload(items.filter(item => item.checkbox.checked)));
+    $('image-fallback-api').addEventListener('click', () => requestApiDownload(failedItems));
     $('image-api-cancel').addEventListener('click', () => $('image-api-dialog').close());
     $('image-api-close').addEventListener('click', () => $('image-api-dialog').close());
     $('image-api-dialog').addEventListener('close', () => { pendingApiItems = []; });
