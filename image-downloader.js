@@ -29,6 +29,7 @@
         downloadUrl = ''; downloadFile = null;
         $('image-save-ready').hidden = true;
         $('image-save-ready').removeAttribute('href');
+        for (const attribute of ['download', 'target', 'rel', 'referrerpolicy']) $('image-save-ready').removeAttribute(attribute);
         $('image-share').hidden = true;
     }
     function removeEmptyLines(text) {
@@ -116,8 +117,57 @@
             return { name, blob };
         } finally { clearTimeout(timer); activeRequest = null; }
     }
+    function directFilename(item, blob, response) {
+        const disposition = response.headers.get('Content-Disposition') || '';
+        const match = disposition.match(/filename\*=UTF-8''([^;]+)/i) || disposition.match(/filename="([^"]+)"/i);
+        let name = match?.[1] || new URL(item.url).pathname.split('/').pop() || `图片-${item.number}`;
+        try { name = decodeURIComponent(name); } catch { /* Keep a literal name when escapes are malformed. */ }
+        name = name.replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, '_').replace(/^\.+/, '').trim().slice(0, 140) || `图片-${item.number}`;
+        if (!/\.(?:jpe?g|png|gif|webp|avif|svg|bmp|tiff?|ico)$/i.test(name)) {
+            const extension = { 'image/jpeg': 'jpg', 'image/svg+xml': 'svg', 'image/x-icon': 'ico', 'image/vnd.microsoft.icon': 'ico' }[blob.type] || blob.type.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'img';
+            name += '.' + extension;
+        }
+        return name;
+    }
+    async function downloadSingle(item) {
+        busy = true; cancelled = false; failedItems = []; clearDownload(); update();
+        activeRequest = new AbortController();
+        const timer = setTimeout(() => activeRequest?.abort(), 50000);
+        say('正在通过浏览器获取原图…');
+        try {
+            const response = await fetch(item.url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: activeRequest.signal });
+            if (!response.ok) throw new Error('图片暂时无法读取');
+            if (Number(response.headers.get('Content-Length')) > 25 * 1024 * 1024) {
+                activeRequest.abort();
+                throw new Error('图片较大，请打开原图保存');
+            }
+            const blob = await response.blob();
+            if (cancelled) return;
+            if (!blob.size || !blob.type.startsWith('image/') || blob.size > 25 * 1024 * 1024) throw new Error('浏览器无法直接保存此图片');
+            const name = directFilename(item, blob, response);
+            downloadFile = new File([blob], name, { type: blob.type });
+            downloadUrl = URL.createObjectURL(downloadFile);
+            const save = $('image-save-ready');
+            save.href = downloadUrl; save.download = name; save.textContent = '保存图片'; save.hidden = false;
+            $('image-share').hidden = !(navigator.canShare && navigator.canShare({ files: [downloadFile] }));
+            save.click();
+            say('已通过浏览器发起原图下载。如未自动保存，请点击“保存图片”。');
+        } catch {
+            if (!cancelled) {
+                const save = $('image-save-ready');
+                save.href = item.url; save.target = '_blank'; save.rel = 'noopener noreferrer'; save.referrerPolicy = 'no-referrer';
+                save.textContent = '打开原图保存'; save.hidden = false;
+                say('浏览器未能直接下载这张图片。请点击“打开原图保存”，在图片页面中保存。');
+            }
+        } finally {
+            clearTimeout(timer); activeRequest = null;
+            if (cancelled) say('已取消下载。');
+            busy = false; cancelled = false; update();
+        }
+    }
     async function download(list) {
         if (busy || !list.length) return;
+        if (list.length === 1) { await downloadSingle(list[0]); return; }
         const api = String(window.XWORK_IMAGE_API || '').replace(/\/$/, '');
         if (!api) { say('图片下载服务尚未连接，暂时可导入和预览图片。', true); return; }
         busy = true; cancelled = false; failedItems = []; clearDownload(); update();
