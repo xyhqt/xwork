@@ -3,8 +3,8 @@
     const $ = id => document.getElementById(id);
     const section = $('image-downloader'), dialog = $('image-source-dialog');
     let items = [], busy = false, cancelled = false, activeRequest, sourceVersion = 0, dragDepth = 0;
-    let downloadUrl = '', downloadFile, failedItems = [];
-    const MAX_IMAGES = 1000, MAX_BATCH_BYTES = 100 * 1024 * 1024;
+    let downloadUrl = '', downloadFile, failedItems = [], failedMode = 'browser', pendingApiItems = [], resumeDownloads = null;
+    const MAX_IMAGES = 1000, MAX_FILE_BYTES = 25 * 1024 * 1024;
     const say = (message, error = false) => {
         $('image-status').textContent = message;
         $('image-status').classList.toggle('error', error);
@@ -15,7 +15,10 @@
         $('image-select-all').checked = items.length > 0 && count === items.length;
         $('image-select-all').indeterminate = count > 0 && count < items.length;
         $('image-select-all').disabled = busy || !items.length;
-        $('image-download').textContent = busy ? '正在准备…' : `下载所选（${count}）`;
+        $('image-download').textContent = `浏览器下载（${count}）`;
+        $('image-api-download').textContent = `API 下载（${count}）`;
+        $('image-api-download').disabled = busy || !count;
+        $('image-retry').textContent = `重试${failedMode === 'api' ? ' API' : '浏览器'}下载（${failedItems.length}）`;
         $('image-download').disabled = busy || !count;
         $('image-replace').disabled = busy;
         $('image-cancel').hidden = !busy;
@@ -59,7 +62,7 @@
     function replaceImages(urls, source) {
         if (!urls.length) throw new Error('没有找到有效图片地址，请粘贴完整的 HTTP / HTTPS 图片链接。');
         if (urls.length > MAX_IMAGES) throw new Error(`一次最多载入 ${MAX_IMAGES} 张图片，请分批导入。`);
-        clearDownload(); failedItems = [];
+        clearDownload(); failedItems = []; renderFailedItems();
         $('image-source').textContent = source;
         $('image-grid').replaceChildren();
         items = urls.map((url, index) => {
@@ -80,7 +83,7 @@
             return item;
         });
         update();
-        say(`已载入 ${items.length} 张图片。单张保存原图，多张合并为 ZIP 文件。`);
+        say(`已载入 ${items.length} 张图片。可选择浏览器或 API 下载，图片逐张保存。批量下载时请允许浏览器保存多个文件。`);
         if (dialog.open) dialog.close();
         $('image-links').value = '';
     }
@@ -98,30 +101,11 @@
             if (version === sourceVersion) replaceImages(extract(text, true), file.name);
         } catch (error) { if (dialog.open) inputError(error.message); else say(error.message, true); }
     }
-    async function getImage(item, api) {
-        activeRequest = new AbortController();
-        const timer = setTimeout(() => activeRequest.abort(), 50000);
-        try {
-            const response = await fetch(`${api}/api/image`, { method: 'POST', credentials: 'omit',
-                headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: item.url }), signal: activeRequest.signal });
-            if (!response.ok) {
-                const data = await response.json().catch(() => ({}));
-                throw new Error(data.error || `下载失败（${response.status}）`);
-            }
-            const blob = await response.blob();
-            if (!blob.size || !blob.type.startsWith('image/')) throw new Error('链接返回的内容不是图片');
-            if (blob.size > 25 * 1024 * 1024) throw new Error('单张图片不能超过 25 MB');
-            let name = response.headers.get('X-Image-Filename') || `图片-${item.number}`;
-            try { name = decodeURIComponent(name); } catch { /* Keep literal name. */ }
-            name = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '').slice(0, 160) || `图片-${item.number}`;
-            return { name, blob };
-        } finally { clearTimeout(timer); activeRequest = null; }
-    }
-    function directFilename(item, blob, response) {
+    function imageFilename(item, blob, response, mode) {
         const disposition = response.headers.get('Content-Disposition') || '';
         const match = disposition.match(/filename\*=UTF-8''([^;]+)/i) || disposition.match(/filename="([^"]+)"/i);
-        let name = match?.[1] || new URL(item.url).pathname.split('/').pop() || `图片-${item.number}`;
-        try { name = decodeURIComponent(name); } catch { /* Keep a literal name when escapes are malformed. */ }
+        let name = (mode === 'api' && response.headers.get('X-Image-Filename')) || match?.[1] || new URL(item.url).pathname.split('/').pop() || `图片-${item.number}`;
+        try { name = decodeURIComponent(name); } catch { /* Preserve malformed escapes as literal text. */ }
         name = name.replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, '_').replace(/^\.+/, '').trim().slice(0, 140) || `图片-${item.number}`;
         if (!/\.(?:jpe?g|png|gif|webp|avif|svg|bmp|tiff?|ico)$/i.test(name)) {
             const extension = { 'image/jpeg': 'jpg', 'image/svg+xml': 'svg', 'image/x-icon': 'ico', 'image/vnd.microsoft.icon': 'ico' }[blob.type] || blob.type.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'img';
@@ -129,83 +113,124 @@
         }
         return name;
     }
-    async function downloadSingle(item) {
-        busy = true; cancelled = false; failedItems = []; clearDownload(); update();
-        activeRequest = new AbortController();
-        const timer = setTimeout(() => activeRequest?.abort(), 50000);
-        say('正在通过浏览器获取原图…');
+    async function readImage(item, mode, api) {
+        const controller = new AbortController();
+        activeRequest = controller;
+        const timer = setTimeout(() => controller.abort(), 50000);
         try {
-            const response = await fetch(item.url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: activeRequest.signal });
-            if (!response.ok) throw new Error('图片暂时无法读取');
-            if (Number(response.headers.get('Content-Length')) > 25 * 1024 * 1024) {
-                activeRequest.abort();
-                throw new Error('图片较大，请打开原图保存');
+            let response;
+            if (mode === 'api') {
+                const token = await window.XworkAuth?.getToken?.();
+                if (cancelled) throw new DOMException('Cancelled', 'AbortError');
+                const headers = { 'Content-Type': 'application/json' };
+                if (token) headers.Authorization = `Bearer ${token}`;
+                response = await fetch(`${api}/api/image`, { method: 'POST', credentials: 'omit', headers,
+                    body: JSON.stringify({ url: item.url }), signal: controller.signal });
+            } else {
+                response = await fetch(item.url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal });
+            }
+            if (!response.ok) {
+                const data = mode === 'api' ? await response.json().catch(() => ({})) : {};
+                throw Object.assign(new Error(data.error || `下载失败（${response.status}）`), { status: response.status });
+            }
+            if (Number(response.headers.get('Content-Length')) > MAX_FILE_BYTES) {
+                controller.abort(); throw new Error('图片超过自动读取大小，请打开原图保存');
             }
             const blob = await response.blob();
-            if (cancelled) return;
-            if (!blob.size || !blob.type.startsWith('image/') || blob.size > 25 * 1024 * 1024) throw new Error('浏览器无法直接保存此图片');
-            const name = directFilename(item, blob, response);
-            downloadFile = new File([blob], name, { type: blob.type });
-            downloadUrl = URL.createObjectURL(downloadFile);
-            const save = $('image-save-ready');
-            save.href = downloadUrl; save.download = name; save.textContent = '保存图片'; save.hidden = false;
-            $('image-share').hidden = !(navigator.canShare && navigator.canShare({ files: [downloadFile] }));
-            save.click();
-            say('已通过浏览器发起原图下载。如未自动保存，请点击“保存图片”。');
-        } catch {
-            if (!cancelled) {
-                const save = $('image-save-ready');
-                save.href = item.url; save.target = '_blank'; save.rel = 'noopener noreferrer'; save.referrerPolicy = 'no-referrer';
-                save.textContent = '打开原图保存'; save.hidden = false;
-                say('浏览器未能直接下载这张图片。请点击“打开原图保存”，在图片页面中保存。');
-            }
-        } finally {
-            clearTimeout(timer); activeRequest = null;
-            if (cancelled) say('已取消下载。');
-            busy = false; cancelled = false; update();
+            if (!blob.size || !blob.type.startsWith('image/')) throw new Error('链接返回的内容不是图片');
+            if (blob.size > MAX_FILE_BYTES) throw new Error('图片超过自动读取大小，请打开原图保存');
+            return { blob, name: imageFilename(item, blob, response, mode) };
+        } finally { clearTimeout(timer); activeRequest = null; }
+    }
+    function saveImage(file, multiple) {
+        // Keep only the latest object URL. Previous files have already been
+        // handed to the browser before the next image is fetched.
+        clearDownload();
+        downloadFile = new File([file.blob], file.name, { type: file.blob.type });
+        downloadUrl = URL.createObjectURL(downloadFile);
+        const save = $('image-save-ready');
+        save.href = downloadUrl; save.download = file.name;
+        save.textContent = multiple ? '重新保存最后一张' : '保存图片'; save.hidden = false;
+        $('image-share').textContent = multiple ? '分享最后一张 / 存储到文件' : '分享 / 存储到文件';
+        $('image-share').hidden = !(navigator.canShare && navigator.canShare({ files: [downloadFile] }));
+        save.click();
+    }
+    function renderFailedItems() {
+        const area = $('image-fallbacks');
+        const list = $('image-fallback-list'); list.replaceChildren();
+        area.hidden = !failedItems.length;
+        $('image-fallback-count').textContent = failedItems.length;
+        for (const item of failedItems) {
+            const row = document.createElement('li');
+            const label = document.createElement('span'); label.textContent = `图片 ${item.number}`;
+            const link = document.createElement('a'); link.className = 'copy-btn'; link.href = item.url;
+            link.textContent = '打开原图保存'; link.setAttribute('aria-label', `打开图片 ${item.number} 原图保存`);
+            link.target = '_blank'; link.rel = 'noopener noreferrer'; link.referrerPolicy = 'no-referrer';
+            row.append(label, link); list.appendChild(row);
         }
     }
-    async function download(list) {
+    function pauseBetweenFiles() {
+        return new Promise(resolve => {
+            const timer = setTimeout(done, 1000);
+            function done() { clearTimeout(timer); resumeDownloads = null; resolve(); }
+            resumeDownloads = done;
+        });
+    }
+    function cancelDownload() {
+        cancelled = true; activeRequest?.abort(); resumeDownloads?.(); update();
+    }
+    function requestApiDownload(list) {
         if (busy || !list.length) return;
-        if (list.length === 1) { await downloadSingle(list[0]); return; }
+        pendingApiItems = [...list];
+        $('image-api-count').textContent = list.length;
+        $('image-api-confirm').textContent = `确认下载（${list.length}）`;
+        $('image-api-dialog').showModal();
+    }
+    async function download(list, mode = 'browser') {
+        if (busy || !list.length) return;
         const api = String(window.XWORK_IMAGE_API || '').replace(/\/$/, '');
-        if (!api) { say('图片下载服务尚未连接，暂时可导入和预览图片。', true); return; }
-        busy = true; cancelled = false; failedItems = []; clearDownload(); update();
-        const files = [], failures = [];
-        let total = 0;
+        if (mode === 'api' && !api) { say('API 下载服务尚未配置，可使用浏览器下载。', true); return; }
+        busy = true; cancelled = false; update();
+        let started = 0, processed = 0, stopReason = '';
         try {
+            // Honor account controls when installed. Image bytes use only the
+            // explicitly selected path; browser failures never switch to API.
+            await window.XworkAuth?.requireAccess?.();
+            if (cancelled) return;
+            failedItems = []; failedMode = mode; clearDownload(); renderFailedItems();
+            const label = mode === 'api' ? 'API 下载' : '浏览器下载';
             for (let index = 0; index < list.length && !cancelled; index++) {
                 const item = list[index];
-                say(`正在获取 ${index + 1} / ${list.length} 张图片…`);
+                say(`${label}：正在获取 ${index + 1} / ${list.length} 张图片…${list.length > 1 ? '请允许浏览器下载多个文件。' : ''}`);
                 try {
-                    const file = await getImage(item, api);
+                    const file = await readImage(item, mode, api);
                     if (cancelled) break;
-                    if (total + file.blob.size > MAX_BATCH_BYTES) throw new Error('本次总大小超过 100 MB，请分批下载');
-                    total += file.blob.size;
-                    if (list.length > 1) file.name = `${String(item.number).padStart(3, '0')}-${file.name}`;
-                    files.push(file);
+                    saveImage(file, list.length > 1); started++;
                 } catch (error) {
                     if (cancelled) break;
-                    failedItems.push(item); failures.push(`图片 ${item.number}：${error.message}`);
+                    failedItems.push(item);
+                    if (mode === 'api' && [401, 403, 429, 503].includes(error.status)) {
+                        failedItems.push(...list.slice(index + 1));
+                        stopReason = error.message;
+                        if (error.status === 401) await window.XworkAuth?.expire?.();
+                        else if (error.status === 403) await window.XworkAuth?.open?.(error.message);
+                        processed++; break;
+                    }
                 }
+                processed++;
+                // Space out individual saves and retain the latest file while
+                // the browser starts it, without buffering the whole selection.
+                if (!cancelled && index < list.length - 1) await pauseBetweenFiles();
             }
-            if (files.length) {
-                say('正在准备下载文件…');
-                const zip = list.length > 1;
-                if (zip && failures.length) files.push({ name: '下载失败.txt', blob: new Blob([failures.join('\n')], { type: 'text/plain' }) });
-                const blob = zip ? await XworkImageArchive.createZip(files) : files[0].blob;
-                const name = zip ? `图片-${new Date().toISOString().slice(0, 10)}.zip` : files[0].name;
-                downloadFile = new File([blob], name, { type: blob.type });
-                downloadUrl = URL.createObjectURL(downloadFile);
-                const save = $('image-save-ready');
-                save.href = downloadUrl; save.download = name; save.textContent = `保存${zip ? ' ZIP 文件' : '图片'}`; save.hidden = false;
-                $('image-share').hidden = !(navigator.canShare && navigator.canShare({ files: [downloadFile] }));
-                save.click();
+            renderFailedItems();
+            say(`${cancelled ? '已取消。' : ''}已发起 ${started} 张图片下载。${failedItems.length ? `${failedItems.length} 张未完成，可重试或逐张打开原图保存。` : ''}${stopReason ? stopReason + '。' : ''}${cancelled && processed < list.length ? `本次处理了 ${processed} / ${list.length} 张。` : ''}${list.length > 1 ? '请允许浏览器多文件下载，并在下载列表中确认保存结果。' : started ? '如未自动保存，请点击“保存图片”。' : ''}`, !!stopReason);
+        } catch (error) { say(`下载未开始：${error.message}`, true); }
+        finally {
+            busy = false; cancelled = false; update();
+            if (mode === 'api') {
+                try { await window.XworkAuth?.refreshAccess?.(); } catch { /* A refresh must not hide downloaded files. */ }
             }
-            const saved = files.filter(file => file.name !== '下载失败.txt').length;
-            say(`${cancelled ? '已取消。' : ''}已准备 ${saved} 张图片${failures.length ? `，${failures.length} 张失败。${failures.join('；')}` : '。'}${saved ? '如未自动保存，请点击保存按钮。' : ''}`, !!failures.length);
-        } catch (error) { say(`文件准备失败：${error.message}`, true); }
-        finally { busy = false; cancelled = false; update(); }
+        }
     }
     function openDialog() {
         if (busy) return;
@@ -241,8 +266,28 @@
     });
     $('image-select-all').addEventListener('change', event => { items.forEach(item => { item.checkbox.checked = event.target.checked; }); update(); });
     $('image-download').addEventListener('click', () => download(items.filter(item => item.checkbox.checked)));
-    $('image-cancel').addEventListener('click', () => { cancelled = true; activeRequest?.abort(); update(); });
-    $('image-retry').addEventListener('click', () => download([...failedItems]));
+    $('image-cancel').addEventListener('click', cancelDownload);
+    $('image-api-download').addEventListener('click', () => requestApiDownload(items.filter(item => item.checkbox.checked)));
+    $('image-api-cancel').addEventListener('click', () => $('image-api-dialog').close());
+    $('image-api-close').addEventListener('click', () => $('image-api-dialog').close());
+    $('image-api-dialog').addEventListener('close', () => { pendingApiItems = []; });
+    $('image-api-confirm').addEventListener('click', () => {
+        const selected = [...pendingApiItems]; pendingApiItems = [];
+        $('image-api-dialog').close(); download(selected, 'api');
+    });
+    $('image-retry').addEventListener('click', () => {
+        if (failedMode === 'api') requestApiDownload(failedItems);
+        else download([...failedItems]);
+    });
+    window.addEventListener('xwork-auth-change', event => {
+        if (event.detail.signedIn) {
+            if (event.detail.justSignedIn && !busy) say('已登录，可选择图片后下载。');
+        } else {
+            if (busy) cancelDownload();
+            if ($('image-api-dialog').open) $('image-api-dialog').close();
+            clearDownload();
+        }
+    });
     $('image-share').addEventListener('click', async () => {
         try { await navigator.share({ files: [downloadFile] }); }
         catch (error) { if (error.name !== 'AbortError') say('分享失败，请使用保存按钮。', true); }
