@@ -517,9 +517,10 @@
             *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
         }
     </style>
+    <link rel="stylesheet" href="navigation.css?v=1">
 </head>
 <body class="min-h-screen">
-    <div class="container mx-auto px-4 py-6 max-w-6xl">
+    <div class="container px-4 py-6">
         <!-- 页面标题 -->
         <header class="site-header">
             <h1>实用工具集合</h1>
@@ -563,8 +564,24 @@
                 <h2>全部功能</h2>
                 <button type="button" id="mobile-feature-edit" class="feature-edit-toggle" aria-pressed="false">编辑顺序</button>
             </div>
+            <div class="mobile-feature-toolbar"><button type="button" id="mobile-folder-add" class="copy-btn"><i class="fa fa-folder-o" aria-hidden="true"></i>新建文件夹</button></div>
             <div id="mobile-feature-list"></div>
         </section>
+
+        <dialog id="folder-dialog" aria-labelledby="folder-dialog-title">
+            <form id="folder-form">
+                <div class="folder-dialog-heading"><h2 id="folder-dialog-title">新建文件夹</h2><button type="button" id="folder-dialog-close" class="header-icon" aria-label="关闭文件夹设置"><i class="fa fa-times" aria-hidden="true"></i></button></div>
+                <label for="folder-name">文件夹名称</label>
+                <input id="folder-name" class="input-field" type="text" maxlength="30" autocomplete="off" placeholder="例如：不常用工具" required>
+                <p id="folder-error" role="alert" hidden></p>
+                <div class="folder-dialog-actions"><button type="button" id="folder-cancel" class="copy-btn">取消</button><button type="submit" id="folder-submit" class="btn-primary">创建文件夹</button></div>
+            </form>
+        </dialog>
+        <div id="folder-flyout" class="folder-flyout" role="dialog" aria-modal="false" aria-labelledby="folder-flyout-title" hidden>
+            <div class="folder-flyout-heading"><h2 id="folder-flyout-title"></h2><button id="folder-flyout-close" type="button" class="header-icon" aria-label="关闭文件夹"><i class="fa fa-times" aria-hidden="true"></i></button></div>
+            <div id="folder-flyout-items"></div>
+        </div>
+        <p id="navigation-status" class="sr-only" role="status" aria-live="polite"></p>
 
         <div id="format-overlay" class="format-overlay" hidden>
             <div class="format-dialog" role="dialog" aria-modal="true" aria-labelledby="format-title">
@@ -583,7 +600,11 @@
 
         <div class="workspace-layout">
             <aside class="desktop-sidebar" aria-label="全部功能">
-                <div class="feature-list-head"><h2>全部功能</h2><button type="button" id="desktop-feature-edit" class="feature-edit-toggle" aria-pressed="false">编辑顺序</button></div>
+                <div class="feature-list-head"><h2>全部功能</h2><button type="button" id="sidebar-toggle" class="header-icon" aria-label="收起功能栏" title="收起功能栏" aria-expanded="true"><i class="fa fa-outdent" aria-hidden="true"></i></button></div>
+                <div class="sidebar-actions">
+                    <button type="button" id="desktop-folder-add" class="sidebar-action" aria-label="新建文件夹" title="新建文件夹"><i class="fa fa-folder-o" aria-hidden="true"></i><span>新建文件夹</span></button>
+                    <button type="button" id="desktop-feature-edit" class="sidebar-action" aria-label="编辑功能" title="编辑功能" aria-pressed="false"><i class="fa fa-pencil" aria-hidden="true"></i><span>编辑</span></button>
+                </div>
                 <div id="desktop-feature-list"></div>
             </aside>
             <main class="workspace-main">
@@ -1131,141 +1152,11 @@
         </footer>
     </div>
 
+    <script src="navigation.js?v=1"></script>
     <script>
         // ==================== 标签页切换功能 ====================
-        const defaultToolOrder = ['text-workbench', 'email-generator', 'time-calculator', 'stopwatch', 'timestamp-converter', 'image-downloader'];
-        const toolOrderKey = 'xwork-tool-order-v1';
         const toolNav = document.querySelector('.tool-nav');
-
-        function toolOrderButtons() {
-            return [...toolNav.querySelectorAll('[data-tool-id]')];
-        }
-
-        function saveToolOrder() {
-            try {
-                localStorage.setItem(toolOrderKey, JSON.stringify(toolOrderButtons().map(button => button.dataset.toolId)));
-            } catch (error) {
-                console.warn('无法保存工具顺序', error);
-            }
-        }
-
-        function restoreToolOrder() {
-            try {
-                const saved = JSON.parse(localStorage.getItem(toolOrderKey));
-                if (!Array.isArray(saved)) return;
-                const buttons = new Map(toolOrderButtons().map(button => [button.dataset.toolId, button]));
-                const order = [...new Set(saved.filter(id => buttons.has(id)))];
-                defaultToolOrder.forEach(id => { if (!order.includes(id)) order.push(id); });
-                order.forEach(id => toolNav.appendChild(buttons.get(id)));
-            } catch (error) {
-                console.warn('无法读取工具顺序', error);
-            }
-        }
-
-        let featureEditing = false;
-        const allToolsScreen = document.getElementById('all-tools-screen');
-
-        function setFeatureEditing(value) {
-            featureEditing = value;
-            for (const id of ['desktop-feature-edit', 'mobile-feature-edit']) {
-                const button = document.getElementById(id);
-                button.textContent = value ? '完成' : '编辑顺序';
-                button.setAttribute('aria-pressed', String(value));
-            }
-            renderFeatureLists();
-        }
-
-        function moveFeature(tab, action) {
-            const tabs = toolOrderButtons();
-            const index = tabs.indexOf(tab);
-            if (action === 'top' && index > 0) toolNav.insertBefore(tab, tabs[0]);
-            else if (action === 'up' && index > 0) toolNav.insertBefore(tab, tabs[index - 1]);
-            else if (action === 'down' && index < tabs.length - 1) toolNav.insertBefore(tabs[index + 1], tab);
-            else return;
-            saveToolOrder();
-            renderFeatureLists();
-        }
-
-        function renderFeatureLists() {
-            const tabs = toolOrderButtons();
-            const activeId = document.querySelector('.tab-content.active')?.id;
-            for (const listId of ['desktop-feature-list', 'mobile-feature-list']) {
-                const list = document.getElementById(listId);
-                list.replaceChildren();
-                tabs.forEach((tab, index) => {
-                    const name = tab.querySelector('span').textContent;
-                    const row = document.createElement('div');
-                    row.className = 'feature-row';
-                    row.classList.toggle('is-editing', featureEditing);
-                    if (featureEditing) {
-                        const label = document.createElement('span');
-                        label.className = 'feature-edit-label';
-                        label.textContent = name;
-                        const controls = document.createElement('div');
-                        controls.className = 'feature-order-controls';
-                        for (const [action, text, disabled] of [['up', '上移', index === 0], ['down', '下移', index === tabs.length - 1], ['top', '置顶', index === 0]]) {
-                            const button = document.createElement('button');
-                            button.type = 'button';
-                            const icon = document.createElement('i');
-                            icon.className = `fa fa-${action === 'up' ? 'arrow-up' : action === 'down' ? 'arrow-down' : 'thumb-tack'}`;
-                            icon.setAttribute('aria-hidden', 'true');
-                            button.appendChild(icon);
-                            button.disabled = disabled;
-                            button.title = text;
-                            button.setAttribute('aria-label', `${name}${text}`);
-                            button.addEventListener('click', () => moveFeature(tab, action));
-                            controls.appendChild(button);
-                        }
-                        row.append(label, controls);
-                    } else {
-                        const button = document.createElement('button');
-                        button.type = 'button';
-                        button.className = 'feature-select';
-                        button.classList.toggle('active', tab.dataset.toolId === activeId);
-                        button.textContent = name;
-                        button.addEventListener('click', () => {
-                            switchTab(tab.dataset.toolId, tab);
-                            if (listId === 'mobile-feature-list') {
-                                closeAllTools();
-                                document.scrollingElement.scrollTop = 0;
-                                requestAnimationFrame(() => { document.scrollingElement.scrollTop = 0; });
-                            }
-                        });
-                        row.appendChild(button);
-                    }
-                    list.appendChild(row);
-                });
-            }
-        }
-
-        function setMainScreenInert(value) {
-            for (const selector of ['.site-header', '.tool-nav', '.workspace-layout', 'footer']) {
-                document.querySelector(selector).inert = value;
-            }
-        }
-        function openAllTools() {
-            allToolsScreen.hidden = false;
-            document.body.style.overflow = 'hidden';
-            setMainScreenInert(true);
-            document.getElementById('all-tools-back').focus();
-        }
-        function closeAllTools() {
-            allToolsScreen.hidden = true;
-            document.body.style.overflow = '';
-            setMainScreenInert(false);
-            setFeatureEditing(false);
-            document.getElementById('all-tools-open').focus();
-        }
-        document.getElementById('all-tools-open').addEventListener('click', openAllTools);
-        document.getElementById('all-tools-back').addEventListener('click', closeAllTools);
-        document.getElementById('mobile-feature-edit').addEventListener('click', () => setFeatureEditing(!featureEditing));
-        document.getElementById('desktop-feature-edit').addEventListener('click', () => setFeatureEditing(!featureEditing));
-        allToolsScreen.addEventListener('keydown', event => {
-            if (event.key === 'Escape') closeAllTools();
-        });
-        window.matchMedia('(max-width: 800px)').addEventListener?.('change', event => {
-            if (!event.matches && !allToolsScreen.hidden) closeAllTools();
-        });
+        function renderFeatureLists() { window.XworkNavigation.render(); }
 
         const pwaDisplayMode = window.matchMedia('(display-mode: standalone)');
         function syncPwaRefreshButton() {
@@ -1293,7 +1184,7 @@
             
             // 激活对应的标签按钮
             button.classList.add('active');
-            toolNav.scrollLeft = button.offsetLeft - toolNav.offsetLeft - (toolNav.clientWidth - button.clientWidth) / 2;
+            window.XworkNavigation.syncActiveNav();
             renderFeatureLists();
             
             // 如果切换到秒表标签，重新初始化秒表显示
@@ -1939,8 +1830,8 @@
                 field.selectedIndex = [...field.options].findIndex(option => option.defaultSelected);
                 if (field.selectedIndex < 0) field.selectedIndex = 0;
             });
-            restoreToolOrder();
-            const firstTool = toolOrderButtons()[0];
+            window.XworkNavigation.restore();
+            const firstTool = toolNav.querySelector('[data-tool-id]');
             switchTab(firstTool.dataset.toolId, firstTool);
 
             // 初始化邮箱生成器
