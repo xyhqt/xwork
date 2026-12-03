@@ -31,6 +31,9 @@
         $('image-save-ready').removeAttribute('href');
         $('image-share').hidden = true;
     }
+    function removeEmptyLines(text) {
+        return text.split(/\r\n?|\n/).filter(line => line.trim() !== '').join('\n');
+    }
     function extract(text, html = false) {
         let links;
         if (html || /<(?:img|a)\b/i.test(text)) {
@@ -163,11 +166,26 @@
     $('image-empty').addEventListener('click', openDialog);
     $('image-dialog-close').addEventListener('click', () => dialog.close());
     $('image-links').addEventListener('input', () => { $('image-input-error').hidden = true; });
+    $('image-links').addEventListener('paste', event => {
+        const text = event.clipboardData?.getData('text/plain');
+        if (!text) return;
+        const input = event.currentTarget;
+        const prefix = input.value.slice(0, input.selectionStart) + text;
+        const combined = prefix + input.value.slice(input.selectionEnd);
+        const cleaned = removeEmptyLines(combined);
+        if (cleaned === combined) return;
+        event.preventDefault();
+        input.setRangeText(cleaned, 0, input.value.length, 'end');
+        const caret = removeEmptyLines(prefix).length;
+        input.setSelectionRange(caret, caret);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     $('image-import-html').addEventListener('click', () => $('image-file-input').click());
     $('image-file-input').addEventListener('change', event => { loadFile(event.target.files[0]); event.target.value = ''; });
     $('image-use-links').addEventListener('click', () => {
         try {
             if ($('image-links').value.length > 10 * 1024 * 1024) throw new Error('输入内容过长，请分批导入');
+            $('image-links').value = removeEmptyLines($('image-links').value);
             sourceVersion++; replaceImages(extract($('image-links').value), '已载入粘贴的图片链接');
         } catch (error) { inputError(error.message); }
     });
