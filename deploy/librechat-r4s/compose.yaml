@@ -23,7 +23,12 @@ services:
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Run prepare.sh to create persistent secrets}
       CREDS_KEY: ${CREDS_KEY:?Run prepare.sh to create persistent secrets}
       CREDS_IV: ${CREDS_IV:?Run prepare.sh to create persistent secrets}
-      ENDPOINTS: openAI
+      ENDPOINTS: ${XWORK_CHAT_ENDPOINTS:-openAI}
+      IMAGE_GEN_OAI_API_KEY: ${IMAGE_GEN_OAI_API_KEY:-${OPENAI_API_KEY}}
+      IMAGE_GEN_OAI_MODEL: ${IMAGE_GEN_OAI_MODEL:-gpt-image-2.5-flare}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GOOGLE_KEY: ${GOOGLE_KEY:-}
       TITLE_CONVO: "false"
       SEARCH: "false"
       USE_REDIS: "false"

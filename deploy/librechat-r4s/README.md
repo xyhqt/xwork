@@ -184,6 +184,49 @@ OPENAI_MODELS=gpt-6-luna,gpt-6.2-sol,gpt-5.4,gpt-5.4-mini
 
 修改其他模型时，需要同步修改 `modelSpecs` 与 `OPENAI_MODELS`。启用 R2 时也需同步更新 `.librechat-r2.yaml`，不能只改未被挂载的基础文件。模型由 OpenAI 执行，切换模型不会在 R4S 下载模型权重。不同模型按各自 API 价格计费。
 
+### 可选：生图、联网搜索、专用 Agent 和更多服务商
+
+该接入使用现有 v0.8.9 的原生功能，不升级镜像。保留 Luna 默认值及现有四模型顺序、Supabase 登录、R2 图片策略和后台管理覆盖配置。文档知识库与代码执行不在这次接入范围，仍关闭对应入口与 Agent 能力；不会部署 RAG、向量库或代码沙箱。
+
+配置源是同目录的 `chat-features.cjs`，应用脚本为 `configure-chat-features.sh`。将这两个文件和新版 `configure.sh` 复制到 R4S 的 `/root/xwork-chat`，先完成测试后，再在授权发布时执行：
+
+```sh
+cd /root/xwork-chat
+sh configure-chat-features.sh
+```
+
+脚本将 `.env`、Compose、基础及已存在的 R2 派生配置备份到仅所有者可访问的 `.chat-features-backup.*`。所有候选配置先经过容器内已安装的 parser/schema 和 Compose 校验；并发修改、配置校验失败时不替换文件。应用时短暂重建聊天容器，启动失败会恢复原配置并重建旧容器。脚本不直接改动聊天记录或用户数据，保留 R2 凭据和图片管理密钥。
+
+启用后，刷新页面：
+
+- **联网搜索**：从输入框的 `+` 菜单开启 Web Search。没有 Tavily Key 时使用免 Key 的 Keenable 公共搜索和网页提取服务，使用 `Xwork` 作为应用标识；公共服务可能限流。填入 Tavily Key 后重新应用脚本，搜索和提取会一起切换到 Tavily。重排服务保持关闭。
+- **Agent**：在 Agents 入口创建私人 Agent，选择现有模型并填写用途和指令。默认仅开放使用与创建，不开启向所有人公开分享。其可用能力限定为原生工具和联网搜索。
+- **生图与改图**：创建一个 Agent（例如“AI 绘图助手”），选择 OpenAI 模型，添加 **OpenAI Image Tools** 并保存。这个原生工具同时提供文字生图和参考图修改。先用一张普通测试图片验证生成、修改、下载、R2 保存与过期链接刷新，再用于正式工作。
+- **原图**：生成图片配置为保留 100% 原尺寸，沿用图片存储策略；上传用于修改的图片仍限制为 JPG、PNG、WebP，每次 3 张、每张 5 MiB。
+- **更多模型服务商**：预留 Anthropic（Claude）与 Google（Gemini）的服务端 Key。没有 Key 时，对应菜单和 Agent 提供商都隐藏；配置后由原生模型目录加载可用型号，具体可用性还需按该服务商账号验证。
+
+生图默认模型为 `gpt-image-2.5-flare`。专用图片 Key 留空时，Compose 在服务端复用原有 `OPENAI_API_KEY`；实际生图仍要求该项目具有图片接口权限与可用额度。现有下载计数不会限制生图和搜索，调用预算需要在对应服务商及后续应用限额中单独配置。
+
+以后取得 Key，使用隐藏输入保存，再重新应用配置；不要把 Key 写入公开 YAML 或发到聊天中：
+
+```sh
+sh configure.sh TAVILY_API_KEY
+sh configure.sh ANTHROPIC_API_KEY
+sh configure.sh GOOGLE_KEY
+sh configure-chat-features.sh
+```
+
+以上三个 Key 都是可选项，只执行已有 Key 对应的命令。需要独立生图 Key 或切换图片模型时，使用 `IMAGE_GEN_OAI_API_KEY` 或 `IMAGE_GEN_OAI_MODEL`。停用可选服务商可执行 `sh configure.sh ANTHROPIC_API_KEY --clear` 后重新应用；清除 Tavily Key 会回到 Keenable，清除专用图片 Key 会回到主 OpenAI Key。启用工具后不要再运行旧的模型排序脚本，它会拒绝覆盖工具菜单；统一使用 `configure-chat-features.sh` 刷新。
+
+本地与 CI 验证：
+
+```sh
+node --test deploy/librechat-r4s/chat-features.test.cjs
+sh -n deploy/librechat-r4s/configure-chat-features.sh
+```
+
+CI 额外用固定镜像对应的 `librechat-data-provider@0.8.531` 校验生成配置。部署脚本还会再次使用 R4S 容器中实际安装的 schema；源代码单元测试不能替代真实生图、搜索工具调用及新增厂商 API 联调。
+
 ### 发送图片消息
 
 `librechat.yaml` 已为 `openAI` 端点开放 JPEG、PNG 和 WebP 图片上传，每次最多 3 张，单张最多 5 MiB，合计最多 15 MiB。聊天时选择支持图片输入的模型，通过输入框的附件入口添加图片并输入问题。模型的文字回复可用不代表图片输入已验证，应按实际使用的型号分别测试。

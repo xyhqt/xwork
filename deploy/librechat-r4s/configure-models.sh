@@ -3,6 +3,10 @@
 set -eu
 cd "${1:-/root/xwork-chat}"
 umask 077
+if [ -f .env ] && grep -Eq '^XWORK_CHAT_FEATURES=enabled$' .env; then
+    printf '%s\n' 'Chat tools are configured; use configure-chat-features.sh to preserve their model menus.' >&2
+    exit 1
+fi
 
 for task_model_file in .env librechat.yaml compose.yaml; do
     [ -f "$task_model_file" ] && [ ! -L "$task_model_file" ] || {

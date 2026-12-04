@@ -8,3 +8,4 @@ bin/
 .librechat-r2.tmp.*
 .backups/
 .model-order-backup.*/
+.chat-features-backup.*/

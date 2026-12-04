@@ -1,0 +1,28 @@
+name: Validate chat feature configuration
+on:
+  push:
+    paths:
+      - 'deploy/librechat-r4s/**'
+      - '.github/workflows/chat-features.yml'
+  pull_request:
+    paths:
+      - 'deploy/librechat-r4s/**'
+      - '.github/workflows/chat-features.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check scripts and feature behavior
+        run: |
+          for script in deploy/librechat-r4s/*.sh; do sh -n "$script"; done
+          node --test deploy/librechat-r4s/chat-features.test.cjs
+      - name: Check pinned LibreChat schema
+        run: |
+          npm install --prefix "$RUNNER_TEMP/xwork-chat-schema" --ignore-scripts --no-audit --no-fund librechat-data-provider@0.8.531 js-yaml@4.3.2 dotenv@16.6.1
+          NODE_PATH="$RUNNER_TEMP/xwork-chat-schema/node_modules" node deploy/librechat-r4s/validate-chat-features.cjs

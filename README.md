@@ -59,4 +59,6 @@ npm run vendor:auth
 
 独立 LibreChat 服务的配置模板与操作步骤位于 [`deploy/librechat-r4s/README.md`](deploy/librechat-r4s/README.md)，面向 R4S 4GB / OpenWrt / 现有 TF 卡，数据库使用外部 MongoDB Atlas。该目录只保存无密钥的部署模板，不包含后端源码，也不会发布到 Pages。
 
+部署模板另提供可选的生图/改图、联网搜索和私人 Agent 接入，并预留 Claude、Gemini 的服务端 Key 配置；缺少 Key 的厂商不会显示。联网搜索可先使用免 Key 公共服务，之后再切换到 Tavily。需按部署说明应用到 R4S 才会启用，文档知识库和代码执行保持关闭。
+
 需要完成 R4S 的 Docker/存储检查、HTTPS 地址、Atlas 和 Supabase OAuth 客户端配置，再填写 `chat-config.js` 的公开服务地址和 Client ID。OpenAI Key、数据库连接串和 Client Secret 只保存在 R4S 的 `.env`；真实 `.env` 已被 Git 忽略。线上统一登录、实际聊天和设备负载需在配置完成后验证。
