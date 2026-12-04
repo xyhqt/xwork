@@ -35,7 +35,7 @@ Compose 的网桥名称固定为 `br-xwork-chat`，便于 OpenWrt 防火墙识�
 
 这些是宿主机配置，复制 Compose 文件本身不会自动设置它们。聊天服务仍只绑定 `127.0.0.1:3080`，之后再接入固定 HTTPS 代理。
 
-本次已在 OpenWrt 25.12.6 / Linux 6.12.112、Docker 29.6.1、Compose 5.1.4 上验证固定 ARM64 镜像：以 UID 1000 运行、数据卷可写、1536 MiB 内存及 2 核 CPU 限制生效，容器可通过 HTTPS 访问 Supabase、Atlas 和 OpenAI。OpenAI 在未提供密钥时返回 401；这项测试只验证容器和网络，不代表数据库认证、统一登录或实际模型调用已完成。
+本次已在 OpenWrt 25.12.6 / Linux 6.12.112、Docker 29.6.1、Compose 5.1.4 上验证固定 ARM64 镜像：以 UID 1000 运行、数据卷可写、1536 MiB 内存及 2 核 CPU 限制生效。已通过公网 HTTPS 完成两个临时账号的真实 OIDC 登录、`gpt-5.4-mini` 回复、历史记录读取及跨账号读取返回 404 的测试。此部署只有一个容器副本，显式设置 `SCHEDULES_SINGLE_PROCESS=true`；增加副本前需改用共享流存储。
 
 ## 2. 准备 MongoDB Atlas
 
@@ -48,7 +48,7 @@ R4S 的 RK3399 不满足 MongoDB 5.0+ 官方 ARM64 软件包的 ARMv8.2-A 要求
 
 本次已从 R4S 的实际 Docker 网络验证 Atlas 的认证、ping、临时数据写入和读取，并清理测试集合。数据库账号仅有 `LibreChat` 数据库的 `readWrite` 权限，且限定到本次集群。
 
-如果 OpenClash 等代理改变出网路径，应从实际容器确认数据库连接使用的出口，再登记精确的 IPv4 `/32`。本次排查发现 HTTPS 测得的出口会变化；更新 Atlas 白名单后还需要等待状态变为 `ACTIVE`。不要把临时 TLS 握手错误直接当作证书问题，也不要关闭证书校验。家庭公网或代理出口变化后，需要重新核对白名单；当前没有自动更新白名单的服务。
+本次 OpenClash 代理的数据库出口不稳定，已仅对当前 Atlas 集群增加 `DOMAIN-SUFFIX,jlpaxzt.mongodb.net,DIRECT`，持久化到 `/etc/openclash/custom/openclash_custom_rules.list` 并启用自定义规则。当前使用规则模式，数据库直连出口的精确 IPv4 `/32` 已登记 Atlas，状态为 `ACTIVE`，实际容器认证通过。没有开放 `0.0.0.0/0`，也没有关闭 TLS 证书校验。家庭公网 IP 变化后需更新 Atlas 白名单；切换 OpenClash 模式或更换集群后需重新核对连接路径。当前没有自动更新白名单的服务。
 
 ## 3. 准备聊天服务的固定 HTTPS 地址
 
@@ -112,7 +112,7 @@ ngrok Free 提供账号固定的开发域名，重启 agent 后不变；当前�
 
 创建客户端后，可在 R4S 上执行 `sh configure-login.sh`，依次隐藏输入 Client ID 和 Client Secret。两个值都填写完成后，再验证统一登录回调。
 
-OAuth Server 当前为 Supabase beta 功能。以上是标准 OIDC 接法，仍需完成一次真实回调联调后才能视为上线就绪。
+OAuth Server 当前为 Supabase beta 功能。本次已验证 ES256 签名、PKCE S256、nonce、真实回调和普通用户映射；公开注册及动态客户端注册保持关闭。LibreChat 的 OpenID 首次登录会创建内部用户映射，无需另外注册聊天账号。
 
 ## 5. 生成 R4S 本地配置
 

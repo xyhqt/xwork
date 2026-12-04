@@ -27,6 +27,7 @@ services:
       TITLE_CONVO: "false"
       SEARCH: "false"
       USE_REDIS: "false"
+      SCHEDULES_SINGLE_PROCESS: "true"
       DEBUG_LOGGING: "false"
       AGENT_DEBUG_LOGGING: "false"
       DEBUG_OPENAI: "false"
