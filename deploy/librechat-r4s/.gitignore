@@ -1,3 +1,9 @@
 # Generated agent credentials and downloaded runtime binaries stay on the host.
 .ngrok.*
 bin/
+.r2.env*
+.librechat-r2*.yaml
+.librechat-r2-files.js
+.librechat-r2-messages.js
+.librechat-r2.tmp.*
+.backups/

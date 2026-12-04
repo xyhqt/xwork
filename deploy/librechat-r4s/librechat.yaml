@@ -14,4 +14,10 @@ registration:
 fileConfig:
   endpoints:
     openAI:
-      disabled: true
+      disabled: false
+      fileLimit: 3
+      fileSizeLimit: 5
+      totalSizeLimit: 15
+      supportedMimeTypes:
+        - "^image/(jpeg|png|webp)$"
+  serverFileSizeLimit: 5

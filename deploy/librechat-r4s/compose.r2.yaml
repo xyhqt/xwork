@@ -1,0 +1,11 @@
+# Optional overlay. Prepare .r2.env and .librechat-r2.yaml before using it.
+# docker compose -f compose.yaml -f compose.r2.yaml up -d
+services:
+  librechat:
+    env_file:
+      - ./.r2.env
+    volumes:
+      - ./.librechat-r2.yaml:/app/librechat.yaml:ro
+      - ./.librechat-r2-files.js:/app/api/server/routes/files/files.js:ro
+      - ./.librechat-r2-messages.js:/app/api/server/routes/messages.js:ro
+      - ./r2-refresh.cjs:/app/api/server/routes/r2-refresh.cjs:ro

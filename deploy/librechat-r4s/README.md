@@ -10,7 +10,7 @@
 - OpenAI：在远端生成回答，R4S 不运行本地大模型。
 - 统一登录：Supabase 作为身份提供方，LibreChat 验证用户后自动关联内部账号。已登录用户无需单独注册、再次输入验证码或手动确认授权。
 
-本模板固定 `v0.8.9` 发布版本及镜像摘要（上游将该发布标记为 prerelease），已确认有 `linux/arm64` 镜像。只启动聊天服务，关闭文件上传、知识库、全文搜索和自动生成会话标题。容器内存上限 1536 MiB，Node 堆上限 1024 MiB，CPU 上限 2 核。实际负载、固件内核和联网情况仍需在设备上验证。
+本模板固定 `v0.8.9` 发布版本及镜像摘要（上游将该发布标记为 prerelease），已确认有 `linux/arm64` 镜像。只启动聊天服务，允许上传 JPEG、PNG 和 WebP 图片，每次最多 3 张、单张最多 5 MiB、合计最多 15 MiB；关闭知识库、全文搜索和自动生成会话标题。容器内存上限 1536 MiB，Node 堆上限 1024 MiB，CPU 上限 2 核。实际负载、固件内核和联网情况仍需在设备上验证。
 
 ## 1. 复制模板并检查设备
 
@@ -49,6 +49,8 @@ R4S 的 RK3399 不满足 MongoDB 5.0+ 官方 ARM64 软件包的 ARMv8.2-A 要求
 本次已从 R4S 的实际 Docker 网络验证 Atlas 的认证、ping、临时数据写入和读取，并清理测试集合。数据库账号仅有 `LibreChat` 数据库的 `readWrite` 权限，且限定到本次集群。
 
 本次 OpenClash 代理的数据库出口不稳定，已仅对当前 Atlas 集群增加 `DOMAIN-SUFFIX,jlpaxzt.mongodb.net,DIRECT`，持久化到 `/etc/openclash/custom/openclash_custom_rules.list` 并启用自定义规则。当前使用规则模式，数据库直连出口的精确 IPv4 `/32` 已登记 Atlas，状态为 `ACTIVE`，实际容器认证通过。没有开放 `0.0.0.0/0`，也没有关闭 TLS 证书校验。家庭公网 IP 变化后需更新 Atlas 白名单；切换 OpenClash 模式或更换集群后需重新核对连接路径。当前没有自动更新白名单的服务。
+
+生产连接串另设 `connectTimeoutMS=10000`、`socketTimeoutMS=30000`、`serverSelectionTimeoutMS=30000`。网络异常时，连接和数据库请求会在限时内报错，便于重试和排查；直连链路仍可能出现间歇性超时。
 
 ## 3. 准备聊天服务的固定 HTTPS 地址
 
@@ -180,6 +182,71 @@ OPENAI_MODELS=gpt-5.4-mini,gpt-5.4,gpt-6.2-sol,gpt-6-luna
 
 修改后在 `/root/xwork-chat` 执行 `docker compose config --quiet && docker compose up -d`，等待健康检查恢复，再刷新聊天页面。模型由 OpenAI 执行，切换模型不会在 R4S 下载模型权重。不同模型按各自 API 价格计费。
 
+### 发送图片消息
+
+`librechat.yaml` 已为 `openAI` 端点开放 JPEG、PNG 和 WebP 图片上传，每次最多 3 张，单张最多 5 MiB，合计最多 15 MiB。聊天时选择支持图片输入的模型，通过输入框的附件入口添加图片并输入问题。模型的文字回复可用不代表图片输入已验证，应按实际使用的型号分别测试。
+
+基础 Compose 使用本地图片存储，`chat-images` 和 `chat-uploads` 数据卷已挂载。未启用下节 R2 选项时，图片会占用 R4S 的 TF 卡空间，上传和读取也会使用公网入口流量。图片识别由远端模型执行。
+
+将更新后的 `librechat.yaml` 同步到设备上的 `/root/xwork-chat/librechat.yaml` 后执行：
+
+```sh
+cd /root/xwork-chat
+docker compose config --quiet
+docker compose restart librechat
+```
+
+此文件通过只读挂载加载；仅修改文件后运行 `docker compose up -d` 不保证重启已有容器。重启后刷新聊天页，验证图片识别、历史图片恢复、超过数量和大小限制的提示，以及跨账号图片访问限制。
+
+已在实际服务验证三种格式上传、保存后的文件列表读取、图片所有者访问、跨账号和匿名访问拒绝，以及非图片文件拒绝；`gpt-5.4-mini` 的模型接口已通过图片识别测试。直接向上传接口提交超过 5 MiB 的图片会被拒绝且不会保存文件，但当前 LibreChat 版本返回 HTTP 500 和通用错误提示，未返回专门的超限状态码。
+
+### 可选：聊天图片单独使用 Cloudflare R2
+
+此选项只改变聊天图片存储，使用 LibreChat 原生的 S3 兼容接口。图片放入私有 R2 桶，聊天服务校验用户权限后提供有效期 5 分钟的签名读取链接；浏览器读取图片时直接连接 R2。签名链接在有效期内可以重复使用，获得链接的人也能在到期前访问对应图片。聊天和现有上传请求仍经过 R4S 的公网入口。
+
+R2 需要单独开通订阅。Standard 存储含每月 10 GB-month 存储、100 万次 Class A 和 1000 万次 Class B 操作的免费额度，出站流量不收费；超额存储和操作会计费。R2 没有保证零账单的官方硬上限，预算提醒不能阻止费用产生。不要将自动提醒或应用限额描述成绝对免费保证。
+
+1. 在 Cloudflare 创建只供聊天图片使用的 **Standard 私有桶**，保持公开访问和 `r2.dev` 访问关闭。
+2. 为此桶创建仅限对象读写的 R2 S3 凭据。密钥只保存在 R4S，不能放到 Xwork 的公开配置或提交到仓库。
+3. 给桶设置 CORS，仅允许实际聊天 HTTPS origin 的 `GET` 和 `HEAD`，以便浏览器下载图片。可暴露 `ETag`、`Content-Type` 和 `Content-Length` 响应头；不需要允许浏览器直接删除或管理桶。
+4. 将 `compose.r2.yaml`、`configure-r2.sh`、`prepare-r2-files.cjs`、`r2-refresh.cjs` 和 `migrate-images-r2.cjs` 复制到 `/root/xwork-chat`，在现有服务运行时执行：
+
+   ```sh
+   sh configure-r2.sh
+   ```
+
+   按提示隐藏输入 S3 endpoint、桶名称、Access Key ID 和 Secret Access Key。脚本使用当前容器里的配置 schema 校验生成结果，创建权限为 `600` 的 `.r2.env`，并从现有 `librechat.yaml` 派生 `.librechat-r2.yaml`；仅设置 `fileStrategies.image: s3`，其他文件类型默认使用本地存储。脚本还生成两个兼容路由文件：`.librechat-r2-files.js` 和 `.librechat-r2-messages.js`。它不会开通云服务、重启聊天、迁移文件或覆盖已经存在的 R2 配置。
+
+   固定的 v0.8.9 只在全局 S3 策略下刷新文件列表链接，并缓存刷新检查 30 分钟；历史消息里的图片引用也不会自动换新。覆盖配置为该版本保留原生授权和用户范围查询，在每次文件列表读取时检查 S3 链接，并在已授权的历史消息响应中，按当前用户的真实文件记录刷新图片地址。原始聊天正文和历史引用不因刷新而重写；签名链接仍为 5 分钟。生成器找不到唯一的预期代码片段时会拒绝生成，升级镜像前必须重新检查兼容性。
+
+5. 在切换前备份现有配置，并先用新凭据验证 R2 的上传、签名读取和对象归属。然后校验并应用可选覆盖配置：
+
+   ```sh
+   docker compose -f compose.yaml -f compose.r2.yaml config --quiet
+   docker compose -f compose.yaml -f compose.r2.yaml up -d
+   ```
+
+   启用后，后续管理该服务时要继续带上这两个 `-f` 参数。运行不带覆盖配置的 `docker compose up -d` 会恢复基础部署配置。
+
+切换存储不会自动迁移旧图片。迁移前应盘点数据库中本地图片及其消息引用，备份待修改的元数据；复制并校验对象后，再更新存储来源、路径和实际存在的消息引用。迁移后先验证旧会话、新上传、签名链接到期刷新和账号隔离，保留本地原文件作为回退副本。回退已迁移的数据时，应先恢复文件元数据和消息引用，再撤下 R2 覆盖配置，不能只删除 R2 环境变量。
+
+迁移脚本默认只盘点，`--apply` 才会复制对象、逐个读取并校验 SHA256，再在 MongoDB 事务里更新文件和消息引用。先将脚本复制进持久数据卷：
+
+```sh
+docker compose -f compose.yaml -f compose.r2.yaml exec -T librechat node -e 'require("fs").writeFileSync("/app/data/xwork-migrate-images-r2.cjs", require("fs").readFileSync(0), {mode: 0o600})' < migrate-images-r2.cjs
+docker compose -f compose.yaml -f compose.r2.yaml exec -T librechat node /app/data/xwork-migrate-images-r2.cjs
+# 先确认上一步的盘点结果，并为每次执行使用新的备份目录。
+docker compose -f compose.yaml -f compose.r2.yaml exec -T -e XWORK_R2_MIGRATION_DIR=/app/data/r2-migration-YYYYMMDD-HHMMSS librechat node /app/data/xwork-migrate-images-r2.cjs --apply
+```
+
+备份目录内的 `before.json` 是迁移前的 BSON EJSON 元数据，`manifest.json` 保存对象键和内容摘要；两者均为权限 `600`。本地原图保留在 `chat-images` 卷，不会由迁移脚本删除。恢复时仅恢复备份中的目标文件记录及对应嵌入引用，不能用旧快照覆盖整个消息或数据库。
+
+普通会话图片没有自动过期清理；删除会话本身不会删除 R2 对象。文件删除接口会校验所有者并删除对象及文件记录；临时会话仍遵循 LibreChat 的留存设置。
+
+2026-12-04 已在 R4S 启用此覆盖配置，将原有 1 张图片（2,166,155 字节）迁移并校验 SHA256，保留原文件及元数据备份。已验证三种格式的新上传、直接签名读取、原会话图片读取和过期链接刷新、跨账号及匿名下载拒绝，以及所有者删图。`gpt-5.4-mini` 的模型接口已直接读取 R2 测试图片并识别颜色；聊天室中的完整带图生成联调受 Atlas 间歇性连接超时影响，未稳定通过，不能以独立模型接口测试代替该项结论。
+
+`.r2.env`、派生配置和本地备份已被 Git 忽略，部署目录不会发布到 GitHub Pages。
+
 ## 7. 开通 Xwork 入口
 
 服务和 OAuth 客户端就绪后，编辑 Xwork 仓库中的 `chat-config.js`：
@@ -224,3 +291,6 @@ window.XWORK_CHAT = {
 - [ngrok 固定开发域名](https://ngrok.com/docs/gateway/domains/index)
 - [ngrok 免费额度](https://ngrok.com/docs/pricing-limits)
 - [ngrok 官方发布归档](https://dl.equinox.io/ngrok/ngrok-v3/stable/archive)
+- [LibreChat S3 存储](https://www.librechat.ai/docs/configuration/cdn/s3)
+- [Cloudflare R2 计费](https://developers.cloudflare.com/r2/pricing/)
+- [Cloudflare R2 签名链接](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)
