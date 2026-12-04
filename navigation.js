@@ -8,13 +8,16 @@
     const screen = $('all-tools-screen'), dialog = $('folder-dialog'), flyout = $('folder-flyout');
     let state = { roots: [], sidebarCollapsed: false }, editing = false, editingFolder = null, dialogOpener = null;
     let openFolderId = null, flyoutAnchor = null;
+    let initialized = false, initialSelectionPending = true;
 
     const newId = () => `folder-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
     const toolName = id => tools.get(id).querySelector('span').textContent;
     const folderById = id => state.roots.find(item => item.type === 'folder' && item.id === id);
     const orderedTools = () => state.roots.flatMap(item => item.type === 'folder' ? item.items : [item.id]);
     const visibleTools = folder => folder.items.filter(id => !tools.get(id).hidden);
+    const firstVisibleTool = () => orderedTools().map(id => tools.get(id)).find(button => !button.hidden);
     const announce = message => { $('navigation-status').textContent = message; };
+    function noteInteraction() { initialSelectionPending = false; }
 
     function read(key) {
         try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
@@ -49,6 +52,7 @@
         } catch { announce('浏览器无法保存设置，本次调整仍可使用。'); return false; }
     }
     function changed(message = '') {
+        noteInteraction();
         const key = document.activeElement?.dataset.focusKey;
         const owner = document.activeElement?.closest('#desktop-feature-list, #mobile-feature-list')?.id;
         syncNav();
@@ -259,6 +263,20 @@
         }
         state = normalize(saved); syncNav(); render();
     }
+    function selectFirstTool() {
+        const first = firstVisibleTool();
+        if (first) window.switchTab(first.dataset.toolId, first);
+    }
+    function initialize() {
+        restore(); initialized = true;
+        selectFirstTool();
+        const finish = () => {
+            if (initialSelectionPending) selectFirstTool();
+            initialSelectionPending = false;
+        };
+        // Login and download permissions restore asynchronously after the page loads.
+        Promise.resolve(window.XworkAuth?.ready).then(finish, finish);
+    }
 
     $('sidebar-toggle').addEventListener('click', () => {
         closeFlyout(false); editing = false; state.sidebarCollapsed = !state.sidebarCollapsed; changed();
@@ -296,6 +314,9 @@
         if (!flyout.hidden && !flyout.contains(event.target) && !flyoutAnchor?.contains(event.target)) closeFlyout(false);
     });
     document.addEventListener('keydown', event => { if (event.key === 'Escape' && !flyout.hidden) { closeFlyout(); event.preventDefault(); } });
+    document.addEventListener('input', event => {
+        if (event.target.closest('.workspace-layout')) noteInteraction();
+    });
     mobile.addEventListener?.('change', event => {
         closeFlyout(false);
         if (!event.matches && !screen.hidden) closeAllTools();
@@ -304,14 +325,13 @@
     window.addEventListener('resize', () => { closeFlyout(false); syncActiveNav(); });
     window.addEventListener('storage', event => { if (event.key === storageKey) { editing = false; restore(); syncActiveNav(); } });
     function refreshVisibleTools() {
+        if (!initialized) return;
         closeFlyout(false);
-        if (document.querySelector('.tab-content.active')?.hidden) {
-            const first = [...tools.values()].find(button => !button.hidden);
-            window.switchTab(first.dataset.toolId, first);
-        } else render();
+        if (initialSelectionPending || document.querySelector('.tab-content.active')?.hidden) selectFirstTool();
+        else render();
         syncActiveNav();
     }
     window.addEventListener('xwork-download-access-change', refreshVisibleTools);
     window.addEventListener('xwork-auth-change', refreshVisibleTools);
-    window.XworkNavigation = { restore, render, syncActiveNav };
+    window.XworkNavigation = { initialize, restore, render, syncActiveNav, noteInteraction };
 })();

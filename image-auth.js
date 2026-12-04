@@ -206,8 +206,12 @@
     $('image-account-open')?.addEventListener('click', () => open());
     $('auth-close').addEventListener('click', () => dialog.close());
     window.XworkAuth = { open, getToken, requireAccess, refreshAccess, expire, canDownload,
-        getClient: client, isSignedIn: () => !!session };
+        getClient: client, isSignedIn: () => !!session, ready: Promise.resolve() };
     render();
     // Load the SDK only for returning users or when the login dialog is opened.
-    try { if (storageKey && localStorage.getItem(storageKey)) client().then(() => session && hasDownloadUI && refreshAccess()).catch(() => {}); } catch { /* Storage may be blocked; SDK supports in-memory sessions. */ }
+    try {
+        if (storageKey && localStorage.getItem(storageKey)) {
+            window.XworkAuth.ready = client().then(() => session && hasDownloadUI && refreshAccess()).catch(() => {});
+        }
+    } catch { /* Storage may be blocked; SDK supports in-memory sessions. */ }
 })();

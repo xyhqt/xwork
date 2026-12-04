@@ -536,23 +536,23 @@
 
         <!-- 标签页导航 -->
         <nav class="tool-nav" aria-label="工具导航">
-            <button type="button" class="tab-button active" data-tool-id="text-workbench" onclick="switchTab('text-workbench', this)">
+            <button type="button" class="tab-button active" data-tool-id="text-workbench" onclick="switchTab('text-workbench', this, true)">
                 <i class="fa fa-file-text-o mr-2"></i>
                 <span>文本与链接</span>
             </button>
-            <button type="button" class="tab-button" data-tool-id="email-generator" onclick="switchTab('email-generator', this)">
+            <button type="button" class="tab-button" data-tool-id="email-generator" onclick="switchTab('email-generator', this, true)">
                 <i class="fa fa-envelope mr-2"></i>
                 <span>邮箱生成器</span>
             </button>
-            <button type="button" class="tab-button" data-tool-id="time-calculator" onclick="switchTab('time-calculator', this)">
+            <button type="button" class="tab-button" data-tool-id="time-calculator" onclick="switchTab('time-calculator', this, true)">
                 <i class="fa fa-calendar mr-2"></i>
                 <span>时间计算器</span>
             </button>
-            <button type="button" class="tab-button" data-tool-id="stopwatch" onclick="switchTab('stopwatch', this)">
+            <button type="button" class="tab-button" data-tool-id="stopwatch" onclick="switchTab('stopwatch', this, true)">
                 <i class="fa fa-hourglass mr-2"></i>
                 <span>秒表计时器</span>
             </button>
-            <button type="button" class="tab-button" data-tool-id="timestamp-converter" onclick="switchTab('timestamp-converter', this)">
+            <button type="button" class="tab-button" data-tool-id="timestamp-converter" onclick="switchTab('timestamp-converter', this, true)">
                 <i class="fa fa-code mr-2"></i>
                 <span>时间戳转换</span>
             </button>
@@ -560,7 +560,7 @@
                 <i class="fa fa-comments-o mr-2" aria-hidden="true"></i>
                 <span>AI 聊天</span>
             </button>
-            <button type="button" class="tab-button" data-tool-id="image-downloader" data-requires-download-access hidden onclick="switchTab('image-downloader', this)">
+            <button type="button" class="tab-button" data-tool-id="image-downloader" data-requires-download-access hidden onclick="switchTab('image-downloader', this, true)">
                 <i class="fa fa-picture-o mr-2" aria-hidden="true"></i>
                 <span>图片下载器</span>
             </button>
@@ -1183,10 +1183,9 @@
         </footer>
     </div>
 
-    <script src="navigation.js?v=4"></script>
+    <script src="navigation.js?v=5"></script>
     <script>
         // ==================== 标签页切换功能 ====================
-        const toolNav = document.querySelector('.tool-nav');
         function renderFeatureLists() { window.XworkNavigation.render(); }
 
         const pwaDisplayMode = window.matchMedia('(display-mode: standalone)');
@@ -1201,6 +1200,7 @@
 
         function switchTab(tabId, button, userInitiated = false) {
             if (document.getElementById(tabId)?.hidden) return;
+            if (userInitiated) window.XworkNavigation.noteInteraction();
             if (tabId === 'ai-chat' && userInitiated && window.XworkChat?.open()) return;
             // 隐藏所有标签内容
             document.querySelectorAll('.tab-content').forEach(content => {
@@ -1863,9 +1863,7 @@
                 field.selectedIndex = [...field.options].findIndex(option => option.defaultSelected);
                 if (field.selectedIndex < 0) field.selectedIndex = 0;
             });
-            window.XworkNavigation.restore();
-            const firstTool = toolNav.querySelector('[data-tool-id]:not([hidden])');
-            switchTab(firstTool.dataset.toolId, firstTool);
+            window.XworkNavigation.initialize();
 
             // 初始化邮箱生成器
             emailGenerateEmail();
@@ -1942,7 +1940,7 @@
     <script src="image-config.js"></script>
     <script src="chat-config.js?v=20261204-1"></script>
     <script src="chat-shared.js?v=1"></script>
-    <script src="image-auth.js?v=4"></script>
+    <script src="image-auth.js?v=5"></script>
     <script src="chat.js?v=2"></script>
     <script src="image-downloader.js?v=9"></script>
 </body>
