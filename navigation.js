@@ -4,6 +4,7 @@
     const nav = document.querySelector('.tool-nav');
     const tools = new Map([...nav.querySelectorAll('[data-tool-id]')].map(button => [button.dataset.toolId, button]));
     const storageKey = 'xwork-navigation-v1', legacyKey = 'xwork-tool-order-v1';
+    const orderVersion = 2, preferredOrder = ['ai-chat', 'image-downloader'];
     const mobile = window.matchMedia('(max-width: 800px)');
     const screen = $('all-tools-screen'), dialog = $('folder-dialog'), flyout = $('folder-flyout');
     let state = { roots: [], sidebarCollapsed: false }, editing = false, editingFolder = null, dialogOpener = null;
@@ -39,7 +40,14 @@
             }
         }
         tools.forEach((_, id) => { if (take(id)) roots.push({ type: 'tool', id }); });
-        return { roots, sidebarCollapsed: raw?.sidebarCollapsed === true };
+        if (raw?.orderVersion !== orderVersion) {
+            const remaining = roots.filter(entry => entry.type !== 'tool' || !preferredOrder.includes(entry.id));
+            for (const entry of remaining) {
+                if (entry.type === 'folder') entry.items = entry.items.filter(id => !preferredOrder.includes(id));
+            }
+            roots.splice(0, roots.length, ...preferredOrder.map(id => ({ type: 'tool', id })), ...remaining);
+        }
+        return { roots, sidebarCollapsed: raw?.sidebarCollapsed === true, orderVersion };
     }
     function syncNav() {
         orderedTools().forEach(id => nav.appendChild(tools.get(id)));
@@ -261,7 +269,9 @@
             const legacy = read(legacyKey);
             saved = { roots: (Array.isArray(legacy) ? legacy : [...tools.keys()]).map(id => ({ type: 'tool', id })) };
         }
+        const needsOrderMigration = saved?.orderVersion !== orderVersion;
         state = normalize(saved); syncNav(); render();
+        if (needsOrderMigration) persist();
     }
     function selectFirstTool() {
         const first = firstVisibleTool();
