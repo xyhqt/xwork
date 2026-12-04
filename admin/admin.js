@@ -1,9 +1,12 @@
 (() => {
     'use strict';
     const $ = id => document.getElementById(id);
-    const names = { overview: '总览', users: '用户与权限', downloads: '下载统计', settings: '额度设置', audit: '操作记录' };
+    const names = { overview: '总览', users: '用户与权限', downloads: '下载统计', images: '图片管理', settings: '额度设置', audit: '操作记录' };
     const apiOrigin = String(window.XWORK_IMAGE_API || '').replace(/\/$/, '');
     let snapshot = null, identity = '', generation = 0, loading = false, saving = false, dirty = false, toastTimer;
+    const images = window.XworkAdminImages({ api, notify, confirmChange, accessFailure,
+        context: () => ({ identity, generation, ready: !!snapshot, enabled: !!snapshot?.capabilities.manageImages }),
+        refreshAudit: loadData });
     const number = value => value == null ? '—' : Number(value).toLocaleString('zh-CN');
     const limit = value => value === null ? '不限' : `${number(value)} 次`;
     const time = value => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'medium', hour12: false }).format(new Date(value));
@@ -31,6 +34,7 @@
     }
     function showGate(title, message, action = '') {
         snapshot = null; dirty = false;
+        images.reset();
         $('admin-content').hidden = true; $('access-gate').hidden = false;
         $('gate-title').textContent = title; $('gate-message').textContent = message;
         $('gate-action').hidden = !action; $('gate-action').dataset.action = action;
@@ -56,18 +60,25 @@
         const response = await fetch(`${apiOrigin}/api/admin/${path}`, {
             method: input === undefined ? 'GET' : 'POST', credentials: 'omit',
             headers: { Authorization: `Bearer ${token}`, ...(input === undefined ? {} : { 'Content-Type': 'application/json' }) },
-            ...(input === undefined ? {} : { body: JSON.stringify(input) }), signal: AbortSignal.timeout(20000)
+            ...(input === undefined ? {} : { body: JSON.stringify(input) }), signal: AbortSignal.timeout(30000)
         });
         if (expected !== identity || version !== generation) throw Object.assign(new Error('账号已切换'), { stale: true });
         const result = await response.json().catch(() => ({}));
+        if (expected !== identity || version !== generation) throw Object.assign(new Error('账号已切换'), { stale: true });
         if (!response.ok) throw Object.assign(new Error(result.error || (response.status === 404 ? '管理接口尚未部署，请先更新图片后端。' : '请求失败，请稍后重试。')), { status: response.status, code: result.code });
         return result;
+    }
+    function scrollNavigation() {
+        const active = document.querySelector('[data-view][aria-current]'), nav = active?.parentElement;
+        if (nav && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = active.offsetLeft - nav.offsetLeft - (nav.clientWidth - active.clientWidth) / 2;
     }
     function view() {
         const id = location.hash.slice(1), current = Object.hasOwn(names, id) ? id : 'overview';
         document.querySelectorAll('[data-panel]').forEach(el => { el.hidden = el.dataset.panel !== current; });
         document.querySelectorAll('[data-view]').forEach(el => { if (el.dataset.view === current) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); });
         $('breadcrumb').textContent = names[current]; document.title = `${names[current]} · Xwork 管理后台`;
+        scrollNavigation();
+        if (current === 'images') images.open();
     }
     function resources() {
         const body = $('resource-rows'); body.replaceChildren();
@@ -126,12 +137,12 @@
     }
     function audit() {
         const body = $('audit-rows'); body.replaceChildren();
-        const actions = { 'access.grant': '开通下载权限', 'access.revoke': '停用下载权限', 'settings.update': '修改每日额度', 'user.create': '创建受邀账号' };
+        const actions = { 'access.grant': '开通下载权限', 'access.revoke': '停用下载权限', 'settings.update': '修改每日额度', 'user.create': '创建受邀账号', 'image.delete': '删除聊天图片' };
         for (const item of snapshot.audit) {
-            const detail = item.action === 'settings.update' ? `个人：${limit(item.detail.before.userLimit)} → ${limit(item.detail.after.userLimit)}；全站：${limit(item.detail.before.globalLimit)} → ${limit(item.detail.after.globalLimit)}` : item.detail.email;
+            const detail = item.action === 'settings.update' ? `个人：${limit(item.detail.before.userLimit)} → ${limit(item.detail.after.userLimit)}；全站：${limit(item.detail.before.globalLimit)} → ${limit(item.detail.after.globalLimit)}` : item.action.startsWith('image.') ? `${item.detail.filename} · ${item.detail.owner}` : item.detail.email;
             body.append(row([time(item.at), item.actor, actions[item.action] || item.action, detail]));
         }
-        if (!snapshot.audit.length) empty(body, 4, '尚无操作记录，后台保存的权限与额度变更会显示在这里。');
+        if (!snapshot.audit.length) empty(body, 4, '尚无操作记录，后台保存的权限、额度和图片变更会显示在这里。');
     }
     function syncLimits() {
         for (const scope of ['user', 'global']) $(scope + '-limit').disabled = $(scope + '-unlimited').checked || saving;
@@ -161,8 +172,9 @@
         } catch (error) { if (!error.stale && version === generation) accessFailure(error); }
         finally { if (version === generation) { loading = false; $('refresh').disabled = !identity || saving; } }
     }
-    function confirmChange(message) {
+    function confirmChange(message, label = '确认保存') {
         const dialog = $('confirm-dialog');
+        dialog.querySelector('[value="confirm"]').textContent = label;
         $('confirm-message').textContent = message; dialog.returnValue = 'cancel'; dialog.showModal();
         return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true }));
     }
@@ -229,7 +241,8 @@
     $('user-dialog').addEventListener('cancel', event => { if (saving) event.preventDefault(); });
     $('user-search').addEventListener('input', users); $('access-filter').addEventListener('change', users);
     window.addEventListener('hashchange', view);
-    window.addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = ''; } });
+    window.addEventListener('resize', scrollNavigation);
+    window.addEventListener('beforeunload', event => { if (dirty || images.busy()) { event.preventDefault(); event.returnValue = ''; } });
     function authChanged() {
         const user = window.XworkAuth.getUser(), next = user?.id || '';
         if (next === identity && (snapshot || loading)) return;
