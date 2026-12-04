@@ -172,15 +172,17 @@ docker compose logs --tail 60 librechat
 
 ### 切换聊天模型
 
-聊天页顶部的模型名称是切换入口：点击它，再点击 `OpenAI`，才会展开具体型号；第一层只有一个 `OpenAI` 表示只有一个服务商。具体型号列表由 R4S `.env` 的 `OPENAI_MODELS` 决定；只有一个 ID 时，型号列表也只显示一个模型。多个 ID 用英文逗号分隔，例如：
+聊天页顶部的模型名称是切换入口。模板使用 `librechat.yaml` 的 `modelSpecs` 直接展示四个型号，顺序为 `gpt-6-luna`、`gpt-6.2-sol`、`gpt-5.4`、`gpt-5.4-mini`；新建聊天默认选择 `gpt-6-luna`，仍可手动切换。已有聊天保留自身的模型。R4S `.env` 的后端模型列表保持相同顺序：
 
 ```dotenv
-OPENAI_MODELS=gpt-5.4-mini,gpt-5.4,gpt-6.2-sol,gpt-6-luna
+OPENAI_MODELS=gpt-6-luna,gpt-6.2-sol,gpt-5.4,gpt-5.4-mini
 ```
 
 模型必须对当前 API 项目开放，并支持所用接口和参数。本次已在 LibreChat 中逐个发送消息，验证以上四个型号均能回复并保存对应模型标识。仅出现在 OpenAI 模型列表中不代表客户端参数一定兼容。
 
-修改后在 `/root/xwork-chat` 执行 `docker compose config --quiet && docker compose up -d`，等待健康检查恢复，再刷新聊天页面。模型由 OpenAI 执行，切换模型不会在 R4S 下载模型权重。不同模型按各自 API 价格计费。
+已有部署可将同目录的 `configure-models.sh` 复制到 R4S，在 `/root/xwork-chat` 执行 `sh configure-models.sh`。脚本先备份 `.env` 与模型配置，使用运行中容器的配置 schema 校验候选文件，再更新基础及已有 R2 派生配置，并带上已有的 R2、图片管理覆盖文件重建聊天容器。校验或启动失败会恢复原配置，备份保留在设备上的 `.model-order-backup.*`。此操作会短暂重启聊天服务，执行前应结束正在生成的回复。完成后刷新聊天页面并新建聊天。
+
+修改其他模型时，需要同步修改 `modelSpecs` 与 `OPENAI_MODELS`。启用 R2 时也需同步更新 `.librechat-r2.yaml`，不能只改未被挂载的基础文件。模型由 OpenAI 执行，切换模型不会在 R4S 下载模型权重。不同模型按各自 API 价格计费。
 
 ### 发送图片消息
 

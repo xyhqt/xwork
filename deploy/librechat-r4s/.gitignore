@@ -7,3 +7,4 @@ bin/
 .librechat-r2-messages.js
 .librechat-r2.tmp.*
 .backups/
+.model-order-backup.*/

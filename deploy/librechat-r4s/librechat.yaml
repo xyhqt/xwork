@@ -3,11 +3,40 @@ cache: true
 interface:
   customWelcome: 欢迎使用 Xwork AI 聊天
   fileSearch: false
-  modelSelect: true
+  modelSelect: false
   parameters: false
   presets: false
   bookmarks: false
   multiConvo: false
+modelSpecs:
+  enforce: false
+  prioritize: true
+  list:
+    - name: gpt-6-luna
+      label: gpt-6-luna
+      order: 0
+      default: true
+      preset:
+        endpoint: openAI
+        model: gpt-6-luna
+    - name: gpt-6.2-sol
+      label: gpt-6.2-sol
+      order: 1
+      preset:
+        endpoint: openAI
+        model: gpt-6.2-sol
+    - name: gpt-5.4
+      label: gpt-5.4
+      order: 2
+      preset:
+        endpoint: openAI
+        model: gpt-5.4
+    - name: gpt-5.4-mini
+      label: gpt-5.4-mini
+      order: 3
+      preset:
+        endpoint: openAI
+        model: gpt-5.4-mini
 registration:
   socialLogins:
     - openid
