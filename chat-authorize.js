@@ -3,15 +3,21 @@
     const $ = id => document.getElementById(id);
     const status = $('chat-authorization-status');
     const login = $('chat-authorization-login'), retry = $('chat-authorization-retry');
+    const panel = $('chat-authorization-panel'), progress = $('chat-connection-progress');
     const authorizationId = new URLSearchParams(location.search).get('authorization_id');
     let generation = 0, connecting = false, reloadPending = false;
     function showMessage(text, error = false) {
         status.textContent = text;
         status.classList.toggle('error', error);
     }
+    function showPanel() {
+        progress.hidden = true;
+        panel.hidden = false;
+    }
     function failed(error) {
         showMessage(error.message || '暂时无法连接聊天，请稍后重试。', true);
         retry.hidden = false;
+        showPanel();
     }
     function redirect(value, config) {
         location.replace(window.XworkChatConnection.callbackURL(value, config));
@@ -21,6 +27,8 @@
         if (connecting) { generation++; reloadPending = true; return; }
         const ticket = ++generation;
         login.hidden = retry.hidden = true;
+        panel.hidden = true;
+        progress.hidden = false;
         showMessage('正在连接聊天…');
         try {
             const config = window.XworkChatConnection.configuration();
@@ -32,6 +40,9 @@
             if (ticket !== generation) return;
             if (userError && window.XworkAuth.isSignedIn()) {
                 if ([401, 403].includes(userError.status)) {
+                    login.hidden = false;
+                    showMessage('登录已过期，请重新登录后继续聊天。');
+                    showPanel();
                     await window.XworkAuth.expire();
                     return;
                 }
@@ -40,6 +51,7 @@
             if (!userData?.user) {
                 login.hidden = false;
                 showMessage('请先使用受邀邮箱登录，随后继续连接聊天。');
+                showPanel();
                 return;
             }
             const { data, error } = await sdk.auth.oauth.getAuthorizationDetails(authorizationId);

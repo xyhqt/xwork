@@ -6,11 +6,12 @@
     <meta name="referrer" content="no-referrer">
     <title>连接 AI 聊天 · Xwork</title>
     <link rel="icon" href="data:,">
-    <link rel="stylesheet" href="chat.css?v=1">
+    <link rel="stylesheet" href="chat.css?v=2">
     <link rel="stylesheet" href="image-auth.css?v=3">
 </head>
 <body class="chat-authorization-page">
-    <main class="chat-authorization-card">
+    <p id="chat-connection-progress" class="chat-connection-progress" role="status" aria-live="polite">正在打开聊天…</p>
+    <main id="chat-authorization-panel" class="chat-authorization-card" hidden>
         <header class="chat-authorization-heading"><a href="./">返回 Xwork</a><button type="button" id="auth-open" class="account-toggle">登录</button></header>
         <h1>连接 AI 聊天</h1>
         <p class="chat-intro">使用你的 Xwork 账号，继续自己的对话。</p>
@@ -33,6 +34,6 @@
     <script src="chat-config.js?v=20261204-1"></script>
     <script src="chat-shared.js?v=1"></script>
     <script src="image-auth.js?v=4"></script>
-    <script src="chat-authorize.js?v=2"></script>
+    <script src="chat-authorize.js?v=3"></script>
 </body>
 </html>

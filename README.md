@@ -31,6 +31,8 @@ npm run vendor:auth
 
 前端已提供登录后可见的 AI 聊天入口。登录后点击功能列表中的 AI 聊天，会在当前窗口直接连接聊天；`chat-authorize.html` 复用现有 Supabase 会话，校验账号、固定客户端、回调地址及身份权限后自动完成授权，无需再次点击确认。未登录时先登录，连接失败时才显示重试。聊天入口与图片下载权限分开管理，不增加公开注册。`chat-config.js` 仅保存公开服务地址和 Client ID，服务未配置时显示暂未开放。
 
+正常连接时只显示简短的加载提示，不展示账号卡片或授权页面；仅在需要重新登录或连接失败时显示处理面板。主站白名单登录与 LibreChat 的独立账号会话仍通过统一登录连接，确保聊天始终对应当前 Xwork 账号。
+
 独立 LibreChat 服务的配置模板与操作步骤位于 [`deploy/librechat-r4s/README.md`](deploy/librechat-r4s/README.md)，面向 R4S 4GB / OpenWrt / 现有 TF 卡，数据库使用外部 MongoDB Atlas。该目录只保存无密钥的部署模板，不包含后端源码，也不会发布到 Pages。
 
 需要完成 R4S 的 Docker/存储检查、HTTPS 地址、Atlas 和 Supabase OAuth 客户端配置，再填写 `chat-config.js` 的公开服务地址和 Client ID。OpenAI Key、数据库连接串和 Client Secret 只保存在 R4S 的 `.env`；真实 `.env` 已被 Git 忽略。线上统一登录、实际聊天和设备负载需在配置完成后验证。

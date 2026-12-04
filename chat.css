@@ -4,9 +4,10 @@
 .chat-actions a { text-decoration: none; }
 .chat-status { color: var(--muted, #64748b); font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; }
 .chat-status.error { color: #b42318; }
-.chat-card [hidden], .chat-authorization-card [hidden], #chat-launch[hidden] { display: none !important; }
+.chat-card [hidden], .chat-authorization-page [hidden], #chat-launch[hidden] { display: none !important; }
 .chat-authorization-page { --ink: #172235; --muted: #64748b; --line: #dce3ed; --surface: #fff; --soft: #f5f7fb; box-sizing: border-box; margin: 0; background: var(--soft); color: var(--ink); font-family: system-ui, -apple-system, sans-serif; min-height: 100dvh; padding: 28px 16px; }
 .chat-authorization-page * { box-sizing: border-box; }
+.chat-connection-progress { margin: 40vh 0 0; text-align: center; color: var(--muted); font-size: 14px; }
 .chat-authorization-card { width: min(100%, 520px); margin: 8vh auto 0; padding: 28px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
 .chat-authorization-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .chat-authorization-heading a { color: #475569; text-decoration: none; font-weight: 600; }
