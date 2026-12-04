@@ -7,6 +7,7 @@
     let clientPromise, session = null, access = null, revision = 0, busy = false, sentTo = '', nextSend = 0;
     let downloadAccessUser = '';
     const settings = window.XWORK_AUTH || {};
+    const sdkURL = new URL('vendor/supabase-2.120.0.js', document.currentScript.src).href;
     let authHost = '';
     try { const url = new URL(settings.url); if (url.protocol === 'https:' && !url.username && !url.password) authHost = url.hostname; } catch { /* Unconfigured projects keep local tools usable. */ }
     const configured = !!authHost && !!settings.publishableKey;
@@ -77,7 +78,7 @@
         if (!clientPromise) clientPromise = (async () => {
             if (!window.supabase) await new Promise((resolve, reject) => {
                 const script = document.createElement('script');
-                script.src = 'vendor/supabase-2.120.0.js';
+                script.src = sdkURL;
                 script.onload = resolve;
                 script.onerror = () => { script.remove(); reject(errorFor('登录组件加载失败，请刷新页面重试')); };
                 document.head.appendChild(script);
@@ -206,7 +207,7 @@
     $('image-account-open')?.addEventListener('click', () => open());
     $('auth-close').addEventListener('click', () => dialog.close());
     window.XworkAuth = { open, getToken, requireAccess, refreshAccess, expire, canDownload,
-        getClient: client, isSignedIn: () => !!session, ready: Promise.resolve() };
+        getClient: client, getUser: () => session?.user || null, isSignedIn: () => !!session, ready: Promise.resolve() };
     render();
     // Load the SDK only for returning users or when the login dialog is opened.
     try {
