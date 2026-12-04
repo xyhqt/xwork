@@ -9,3 +9,4 @@ bin/
 .backups/
 .model-order-backup.*/
 .chat-features-backup.*/
+.search-dns-backup.*/

@@ -227,6 +227,16 @@ sh -n deploy/librechat-r4s/configure-chat-features.sh
 
 CI 额外用固定镜像对应的 `librechat-data-provider@0.8.531` 校验生成配置。部署脚本还会再次使用 R4S 容器中实际安装的 schema；源代码单元测试不能替代真实生图、搜索工具调用及新增厂商 API 联调。
 
+#### OpenClash Fake-IP 与搜索连接
+
+搜索日志出现 `SSRF protection: api.keenable.ai resolved to blocked address 198.18.*` 时，OpenClash 为搜索域名返回了 Fake-IP，LibreChat 会拦截这个保留地址。应让 `api.keenable.ai` 返回真实 IP，保留 LibreChat 的 SSRF 防护。
+
+本次设备的 `en_mode=fake-ip`、`custom_fakeip_filter=0`，且源配置使用默认 blacklist 语义。先备份 `/etc/config/openclash` 和 `/etc/openclash/custom/openclash_custom_fake_filter.list`，保留原有名单并追加 `api.keenable.ai`，再将 `custom_fakeip_filter` 设为 `1`、`custom_fakeip_filter_mode` 设为 `blacklist`，提交 UCI 并重启 OpenClash。该过滤名单会与原配置合并，见 [OpenClash 配置处理源码](https://github.com/vernesong/OpenClash/blob/master/luci-app-openclash/root/usr/share/openclash/yml_change.sh)。其他设备若使用 whitelist 或 rule 模式，需按其语义处理，不能直接套用本次的模式设置。
+
+设备上的私有备份位于 `/root/xwork-chat/.search-dns-backup.goAGjK`，包含原 OpenClash 配置，不应上传到仓库。重启完成后，实际搜索已返回 5 个网页来源并显示官方文档引用。
+
+2026-12-04 线上验收还验证了当前账号的私人“AI 绘图助手”：调用工具生成 1024×1024 图片、将该图片从蓝色圆形编辑为红色圆形、保存到 R2，并在刷新后恢复显示。外部上传参考图的编辑和新厂商 API 尚未联调；Claude、Gemini 缺少 Key 时继续隐藏。
+
 ### 发送图片消息
 
 `librechat.yaml` 已为 `openAI` 端点开放 JPEG、PNG 和 WebP 图片上传，每次最多 3 张，单张最多 5 MiB，合计最多 15 MiB。聊天时选择支持图片输入的模型，通过输入框的附件入口添加图片并输入问题。模型的文字回复可用不代表图片输入已验证，应按实际使用的型号分别测试。
