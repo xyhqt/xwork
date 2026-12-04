@@ -168,6 +168,18 @@ docker compose logs --tail 60 librechat
 
 容器日志按 5 MiB × 2 轮转。LibreChat 自身日志和用户头像等应用数据仍在 Docker volumes 中，应定期检查其占用；不要把轮转限制理解成整个服务的磁盘上限。停止服务使用 `docker compose stop`，保留数据。删除 volumes 会丢失对应应用数据。
 
+### 切换聊天模型
+
+聊天页顶部的模型名称是切换入口：点击它，再点击 `OpenAI`，才会展开具体型号；第一层只有一个 `OpenAI` 表示只有一个服务商。具体型号列表由 R4S `.env` 的 `OPENAI_MODELS` 决定；只有一个 ID 时，型号列表也只显示一个模型。多个 ID 用英文逗号分隔，例如：
+
+```dotenv
+OPENAI_MODELS=gpt-5.4-mini,gpt-5.4,gpt-6.2-sol,gpt-6-luna
+```
+
+模型必须对当前 API 项目开放，并支持所用接口和参数。本次已在 LibreChat 中逐个发送消息，验证以上四个型号均能回复并保存对应模型标识。仅出现在 OpenAI 模型列表中不代表客户端参数一定兼容。
+
+修改后在 `/root/xwork-chat` 执行 `docker compose config --quiet && docker compose up -d`，等待健康检查恢复，再刷新聊天页面。模型由 OpenAI 执行，切换模型不会在 R4S 下载模型权重。不同模型按各自 API 价格计费。
+
 ## 7. 开通 Xwork 入口
 
 服务和 OAuth 客户端就绪后，编辑 Xwork 仓库中的 `chat-config.js`：
