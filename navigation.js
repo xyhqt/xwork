@@ -102,7 +102,7 @@
     }
     function chooseTool(id, onMobile) {
         closeFlyout(false);
-        window.switchTab(id, tools.get(id));
+        window.switchTab(id, tools.get(id), true);
         if (onMobile) closeAllTools();
         window.scrollTo({ top: 0, behavior: 'instant' });
         requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'instant' }));

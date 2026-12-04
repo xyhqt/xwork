@@ -556,7 +556,7 @@
                 <i class="fa fa-code mr-2"></i>
                 <span>时间戳转换</span>
             </button>
-            <button type="button" class="tab-button" data-tool-id="ai-chat" data-requires-login hidden onclick="switchTab('ai-chat', this)">
+            <button type="button" class="tab-button" data-tool-id="ai-chat" data-requires-login hidden onclick="switchTab('ai-chat', this, true)">
                 <i class="fa fa-comments-o mr-2" aria-hidden="true"></i>
                 <span>AI 聊天</span>
             </button>
@@ -1123,9 +1123,9 @@
         <section id="ai-chat" class="tab-content" aria-label="AI 聊天" data-requires-login hidden>
             <div class="tool-card chat-card">
                 <div class="tool-header"><div><h2 class="tool-title">AI 聊天</h2><p class="tool-subtitle">使用当前账号，开始或继续你的对话</p></div></div>
-                <p class="chat-intro">聊天将在新窗口打开，保留当前工具页面。你的历史会话会保存在自己的账号下。</p>
+                <p class="chat-intro">使用当前 Xwork 账号直接进入聊天，历史会话保存在自己的账号下。</p>
                 <p id="chat-status" class="chat-status" role="status" aria-live="polite">聊天服务暂未开放，请稍后再试。</p>
-                <div class="chat-actions"><a id="chat-launch" class="btn-primary" target="_blank" rel="noopener noreferrer" hidden>进入聊天 <i class="fa fa-external-link" aria-hidden="true"></i></a></div>
+                <div class="chat-actions"><a id="chat-launch" class="btn-primary" hidden>进入聊天</a></div>
             </div>
         </section>
 
@@ -1183,7 +1183,7 @@
         </footer>
     </div>
 
-    <script src="navigation.js?v=3"></script>
+    <script src="navigation.js?v=4"></script>
     <script>
         // ==================== 标签页切换功能 ====================
         const toolNav = document.querySelector('.tool-nav');
@@ -1199,8 +1199,9 @@
         pwaDisplayMode.addEventListener?.('change', syncPwaRefreshButton);
         document.getElementById('pwa-refresh').addEventListener('click', () => location.reload());
 
-        function switchTab(tabId, button) {
+        function switchTab(tabId, button, userInitiated = false) {
             if (document.getElementById(tabId)?.hidden) return;
+            if (tabId === 'ai-chat' && userInitiated && window.XworkChat?.open()) return;
             // 隐藏所有标签内容
             document.querySelectorAll('.tab-content').forEach(content => {
                 content.classList.remove('active');
@@ -1942,7 +1943,7 @@
     <script src="chat-config.js?v=20261204-1"></script>
     <script src="chat-shared.js?v=1"></script>
     <script src="image-auth.js?v=4"></script>
-    <script src="chat.js?v=1"></script>
+    <script src="chat.js?v=2"></script>
     <script src="image-downloader.js?v=9"></script>
 </body>
 </html>

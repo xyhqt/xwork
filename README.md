@@ -29,7 +29,7 @@ npm run vendor:auth
 
 ## AI 聊天与 R4S 部署
 
-前端已提供登录后可见的 AI 聊天入口，以及复用现有 Supabase 登录会话的 `chat-authorize.html` 授权页。聊天入口与图片下载权限分开管理，不增加公开注册。`chat-config.js` 默认留空，服务未配置时显示暂未开放。
+前端已提供登录后可见的 AI 聊天入口。登录后点击功能列表中的 AI 聊天，会在当前窗口直接连接聊天；`chat-authorize.html` 复用现有 Supabase 会话，校验账号、固定客户端、回调地址及身份权限后自动完成授权，无需再次点击确认。未登录时先登录，连接失败时才显示重试。聊天入口与图片下载权限分开管理，不增加公开注册。`chat-config.js` 仅保存公开服务地址和 Client ID，服务未配置时显示暂未开放。
 
 独立 LibreChat 服务的配置模板与操作步骤位于 [`deploy/librechat-r4s/README.md`](deploy/librechat-r4s/README.md)，面向 R4S 4GB / OpenWrt / 现有 TF 卡，数据库使用外部 MongoDB Atlas。该目录只保存无密钥的部署模板，不包含后端源码，也不会发布到 Pages。
 

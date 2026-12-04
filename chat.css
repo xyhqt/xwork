@@ -16,8 +16,5 @@
 .chat-authorization-page button:disabled { opacity: .5; cursor: default; }
 .chat-authorization-page .input-field { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
 .chat-authorization-page .header-icon { border: 0; background: none; font-size: 26px; cursor: pointer; color: var(--muted); }
-.chat-consent { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 8px; font-size: 14px; line-height: 1.8; }
-#chat-consent-email { overflow-wrap: anywhere; }
-.chat-consent ul { padding-left: 24px; }
 .chat-authorization-page button:focus-visible, .chat-authorization-page a:focus-visible { outline: 3px solid #93c5fd; outline-offset: 3px; }
 @media (max-width: 560px) { .chat-authorization-card { padding: 22px; margin-top: 4vh; } }

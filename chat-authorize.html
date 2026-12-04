@@ -14,15 +14,9 @@
         <header class="chat-authorization-heading"><a href="./">返回 Xwork</a><button type="button" id="auth-open" class="account-toggle">登录</button></header>
         <h1>连接 AI 聊天</h1>
         <p class="chat-intro">使用你的 Xwork 账号，继续自己的对话。</p>
-        <p id="chat-authorization-status" class="chat-status" role="status" aria-live="polite">正在确认账号和授权请求…</p>
+        <p id="chat-authorization-status" class="chat-status" role="status" aria-live="polite">正在连接聊天…</p>
         <button type="button" id="chat-authorization-login" class="btn-primary" hidden>登录并继续</button>
-        <section id="chat-consent" class="chat-consent" aria-label="聊天账号授权" hidden>
-            <p>当前账号：<strong id="chat-consent-email"></strong></p>
-            <p>聊天服务将获得以下信息：</p>
-            <ul id="chat-consent-scopes"></ul>
-            <div class="chat-actions"><button type="button" id="chat-approve" class="btn-primary" disabled>同意并进入聊天</button><button type="button" id="chat-deny" class="copy-btn" disabled>取消</button></div>
-        </section>
-        <div class="chat-actions"><button type="button" id="chat-authorization-retry" class="copy-btn">重新检查</button></div>
+        <div class="chat-actions"><button type="button" id="chat-authorization-retry" class="copy-btn" hidden>重试连接</button></div>
     </main>
     <dialog id="auth-dialog" aria-labelledby="auth-title" aria-describedby="auth-hint">
         <div class="auth-heading"><h2 id="auth-title">登录账号</h2><button type="button" id="auth-close" class="header-icon" aria-label="关闭登录"><span aria-hidden="true">×</span></button></div>
@@ -39,6 +33,6 @@
     <script src="chat-config.js?v=20261204-1"></script>
     <script src="chat-shared.js?v=1"></script>
     <script src="image-auth.js?v=4"></script>
-    <script src="chat-authorize.js?v=1"></script>
+    <script src="chat-authorize.js?v=2"></script>
 </body>
 </html>
