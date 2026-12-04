@@ -87,6 +87,7 @@
         const services = [
             ['GitHub Pages', '工具站前端', 'xyhqt.github.io/xwork', 'https://xyhqt.github.io/xwork/', '未接入监控', '打开'],
             ['Cloudflare Workers', '图片下载接口', new URL(apiOrigin).hostname, `${apiOrigin}/health`, '管理接口已连接', '检查'],
+            ['Cloudflare R2', '聊天图片存储与用量', 'R2 用量控制台', 'https://dash.cloudflare.com/?to=/:account/r2/overview', '未接入监控', '查看用量'],
             ['Supabase', '账号与统一登录', authURL ? new URL(authURL).hostname : '未配置', `https://supabase.com/dashboard/project/${projectId}/auth/users`, '身份已验证', '控制台'],
             ['LibreChat', 'R4S 聊天服务', chatURL ? new URL(chatURL).hostname : '未配置', chatURL, '未接入监控', '打开'],
             ['MongoDB Atlas', '聊天记录', 'LibreChat', 'https://cloud.mongodb.com/', '未接入监控', '控制台'],
