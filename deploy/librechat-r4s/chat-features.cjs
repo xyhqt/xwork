@@ -70,8 +70,8 @@ function buildConfig(input, env) {
   config.endpoints = { ...config.endpoints,
     all: { ...config.endpoints?.all, titleConvo: true, titleEndpoint: 'openAI', titleModel: 'gpt-5.4-mini',
       titleMethod: 'completion',
-      titlePrompt: '为对话生成简短准确的标题。使用用户第一条消息的语言，中文对话使用中文。只输出标题，不加解释或引号。',
-      titlePromptTemplate: '请根据以下对话生成简短标题，使用用户的语言，中文标题最多12个汉字，只输出标题。\n\n{convo}\n\n标题：' },
+      titlePrompt: '请为以下对话生成简短准确的标题，使用用户第一条消息的语言。中文标题最多12个汉字。只输出标题，不加解释或引号。\n\n{convo}\n\n标题：',
+      titlePromptTemplate: '用户：{input}\n助手：{output}' },
     agents: { ...config.endpoints?.agents,
     disableBuilder: false, allowedProviders: plan.providers, capabilities: ['tools', 'web_search'] } };
   // Built-in Web Search is separate from the structured image toolkit.

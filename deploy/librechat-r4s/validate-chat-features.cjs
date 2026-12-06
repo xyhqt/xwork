@@ -20,7 +20,9 @@ for (const extra of [{}, { TAVILY_API_KEY: 'tvly-test-fake' },
   assert.equal(checked.fileConfig.imageGeneration.percentage, 100);
   assert.equal(checked.endpoints.all.titleModel, 'gpt-5.4-mini');
   assert.equal(checked.endpoints.all.titleConvo, true);
-  assert.ok(checked.endpoints.all.titlePromptTemplate.includes('{convo}'));
+  assert.ok(checked.endpoints.all.titlePrompt.includes('{convo}'));
+  assert.ok(checked.endpoints.all.titlePromptTemplate.includes('{input}'));
+  assert.ok(checked.endpoints.all.titlePromptTemplate.includes('{output}'));
 }
 for (const [key, value] of Object.entries(ENVIRONMENT)) {
   assert.equal(compose.services.librechat.environment[key], value);

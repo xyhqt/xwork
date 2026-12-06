@@ -31,6 +31,22 @@ test('existing users keep Luna, model ordering, SSO, and R2 while agents become 
   assert.equal(result.endpoints.all.titleModel, 'gpt-5.4-mini');
 });
 
+test('native title pipeline can format its input/output before passing convo to the title prompt', () => {
+  const title = buildConfig(original, env).endpoints.all;
+  // @librechat/agents Run.generateTitle invokes the transcript template with
+  // input/output, then passes its result as convo to the completion prompt.
+  const format = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => {
+    assert.ok(Object.hasOwn(values, key), `Unavailable native title variable: ${key}`);
+    return values[key];
+  });
+  const conversation = format(title.titlePromptTemplate, {
+    input: '请给我周末散步建议', output: '去公园散步吧',
+  });
+  const prompt = format(title.titlePrompt, { convo: conversation });
+  assert.ok(prompt.includes('请给我周末散步建议'));
+  assert.ok(prompt.includes('去公园散步吧'));
+});
+
 test('missing optional keys hide vendors and use keyless search and extraction together', () => {
   const result = buildConfig(original, { ...env, ANTHROPIC_API_KEY: '', GOOGLE_KEY: 'user_provided' });
   assert.deepEqual(featurePlan(env).endpoints, ['openAI', 'agents']);
