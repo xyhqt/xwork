@@ -48,7 +48,9 @@ R4S 的 RK3399 不满足 MongoDB 5.0+ 官方 ARM64 软件包的 ARMv8.2-A 要求
 
 本次已从 R4S 的实际 Docker 网络验证 Atlas 的认证、ping、临时数据写入和读取，并清理测试集合。数据库账号仅有 `LibreChat` 数据库的 `readWrite` 权限，且限定到本次集群。
 
-本次 OpenClash 代理的数据库出口不稳定，已仅对当前 Atlas 集群增加 `DOMAIN-SUFFIX,jlpaxzt.mongodb.net,DIRECT`，持久化到 `/etc/openclash/custom/openclash_custom_rules.list` 并启用自定义规则。当前使用规则模式，数据库直连出口的精确 IPv4 `/32` 已登记 Atlas，状态为 `ACTIVE`，实际容器认证通过。没有开放 `0.0.0.0/0`，也没有关闭 TLS 证书校验。家庭公网 IP 变化后需更新 Atlas 白名单；切换 OpenClash 模式或更换集群后需重新核对连接路径。当前没有自动更新白名单的服务。
+当前 Atlas 集群使用 `DOMAIN-SUFFIX,jlpaxzt.mongodb.net,DIRECT`，持久化到 `/etc/openclash/custom/openclash_custom_rules.list` 并启用自定义规则。同时将 `+.jlpaxzt.mongodb.net` 加入 `/etc/openclash/custom/openclash_custom_fake_filter.list`，启用 blacklist 语义的自定义 Fake-IP 过滤，保留原有搜索域名例外。仅设置 DIRECT、仍返回 `198.18.*` 合成地址时曾出现间歇性 MongoDB TLS 超时；添加集群 DNS 例外后，容器解析三个副本节点均返回真实 IPv4，连续三次新建主节点连接通过。
+
+当前保持 OpenClash 规则模式，数据库直连出口的精确 IPv4 `/32` 已登记 Atlas，状态为 `ACTIVE`。诊断时发现代理节点出口会随连接重建变化，相关临时代理访问名单已删除。没有开放 `0.0.0.0/0`，也没有关闭 TLS 证书校验。家庭公网 IP 变化后需更新 Atlas 白名单；切换 OpenClash 模式或更换集群后需重新核对连接路径。当前没有自动更新白名单的服务。修改路由和 DNS 前的私有备份保留在设备的 `.mongo-route-backup.*`、`.mongo-dns-backup.*` 和 `.mongo-direct-dns-backup.*`；热加载时保留手动节点选择，只重新建立该集群连接。
 
 生产连接串另设 `connectTimeoutMS=10000`、`socketTimeoutMS=30000`、`serverSelectionTimeoutMS=30000`。网络异常时，连接和数据库请求会在限时内报错，便于重试和排查；直连链路仍可能出现间歇性超时。
 
@@ -237,6 +239,8 @@ sh -n deploy/librechat-r4s/configure-chat-features.sh
 CI 额外用固定镜像对应的 `librechat-data-provider@0.8.531` 校验生成配置。部署脚本还会再次使用 R4S 容器中实际安装的 schema；源代码单元测试不能替代真实生图、搜索工具调用及新增厂商 API 联调。
 
 这套配置统一了当前已接入的文字、联网搜索、生图、改图和图片上传。OpenAI API Key 不会自动提供完整的 ChatGPT 网页产品：文档知识库需要 RAG 服务，代码执行需要已配置的沙箱，语音和长期记忆也需要独立配置与验收；这些能力仍未通过本脚本开启。
+
+2026-12-07 统一入口验收：两个临时普通账号均可使用默认共享助手，修改共享助手返回 403，访问原有私人助手返回 403，跨账号读取聊天返回 404。默认 Luna 的同一对话实际完成文字回复、生成蓝色圆形图片、将其改为红色、联网搜索并返回来源链接；刷新及图片签名到期后仍可显示图片。另一个账号在手机尺寸下切换 Sol 并获得回复，四模型菜单没有横向溢出。修正原生标题模板的 `input`/`output` 与 `convo` 两阶段变量后，新对话实际生成中文标题“周末散步推荐”；收藏接口返回 200。源码的 18 项回归检查及固定版本 schema 校验通过。浏览器验证使用 Playwright，当前没有 Browser 插件；新会话创建时两个后台状态轮询会短暂返回 404，回复、历史读取和工具调用正常，刷新后的页面无应用错误。
 
 #### OpenClash Fake-IP 与搜索连接
 
