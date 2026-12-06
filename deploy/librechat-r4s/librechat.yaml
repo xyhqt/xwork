@@ -6,7 +6,7 @@ interface:
   modelSelect: false
   parameters: false
   presets: false
-  bookmarks: false
+  bookmarks: true
   multiConvo: false
 modelSpecs:
   enforce: false

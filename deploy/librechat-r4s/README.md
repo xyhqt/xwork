@@ -10,7 +10,7 @@
 - OpenAI：在远端生成回答，R4S 不运行本地大模型。
 - 统一登录：Supabase 作为身份提供方，LibreChat 验证用户后自动关联内部账号。已登录用户无需单独注册、再次输入验证码或手动确认授权。
 
-本模板固定 `v0.8.9` 发布版本及镜像摘要（上游将该发布标记为 prerelease），已确认有 `linux/arm64` 镜像。只启动聊天服务，允许上传 JPEG、PNG 和 WebP 图片，每次最多 3 张、单张最多 5 MiB、合计最多 15 MiB；关闭知识库、全文搜索和自动生成会话标题。容器内存上限 1536 MiB，Node 堆上限 1024 MiB，CPU 上限 2 核。实际负载、固件内核和联网情况仍需在设备上验证。
+本模板固定 `v0.8.9` 发布版本及镜像摘要（上游将该发布标记为 prerelease），已确认有 `linux/arm64` 镜像。只启动聊天服务，允许上传 JPEG、PNG 和 WebP 图片，每次最多 3 张、单张最多 5 MiB、合计最多 15 MiB；关闭知识库和全文搜索，使用远端模型自动生成会话标题。容器内存上限 1536 MiB，Node 堆上限 1024 MiB，CPU 上限 2 核。实际负载、固件内核和联网情况仍需在设备上验证。
 
 ## 1. 复制模板并检查设备
 
@@ -168,6 +168,8 @@ docker compose logs --tail 60 librechat
 
 配置已关闭 LibreChat 的邮箱登录、公开注册、密码重置和公开匿名分享，只保留 Xwork OpenID 登录。`ALLOW_SOCIAL_REGISTRATION=false` 不阻止已验证 OIDC 身份在 LibreChat 内自动关联/创建用户记录；这是内部数据映射，不向用户开放独立注册。
 
+聊天刷新凭证有效期为 30 天（`REFRESH_TOKEN_EXPIRY=2592000000` 毫秒），访问凭证有效期为 15 分钟并自动续期。已有会话保留原到期时间，重新登录聊天后按新配置签发；单次聊天授权请求的有效期另由 Supabase 管理。
+
 容器日志按 5 MiB × 2 轮转。LibreChat 自身日志和用户头像等应用数据仍在 Docker volumes 中，应定期检查其占用；不要把轮转限制理解成整个服务的磁盘上限。停止服务使用 `docker compose stop`，保留数据。删除 volumes 会丢失对应应用数据。
 
 ### 切换聊天模型
@@ -184,24 +186,31 @@ OPENAI_MODELS=gpt-6-luna,gpt-6.2-sol,gpt-5.4,gpt-5.4-mini
 
 修改其他模型时，需要同步修改 `modelSpecs` 与 `OPENAI_MODELS`。启用 R2 时也需同步更新 `.librechat-r2.yaml`，不能只改未被挂载的基础文件。模型由 OpenAI 执行，切换模型不会在 R4S 下载模型权重。不同模型按各自 API 价格计费。
 
-### 可选：生图、联网搜索、专用 Agent 和更多服务商
+### 统一聊天、生图、联网搜索与更多服务商
 
 该接入使用现有 v0.8.9 的原生功能，不升级镜像。保留 Luna 默认值及现有四模型顺序、Supabase 登录、R2 图片策略和后台管理覆盖配置。文档知识库与代码执行不在这次接入范围，仍关闭对应入口与 Agent 能力；不会部署 RAG、向量库或代码沙箱。
 
-配置源是同目录的 `chat-features.cjs`，应用脚本为 `configure-chat-features.sh`。将这两个文件和新版 `configure.sh` 复制到 R4S 的 `/root/xwork-chat`，先完成测试后，再在授权发布时执行：
+配置源是同目录的 `chat-features.cjs`，应用脚本为 `configure-chat-features.sh`。将这两个文件、`provision-unified-chat.cjs` 和新版 `configure.sh` 复制到 R4S 的 `/root/xwork-chat`，先完成测试后执行：
 
 ```sh
 cd /root/xwork-chat
 sh configure-chat-features.sh
 ```
 
-脚本将 `.env`、Compose、基础及已存在的 R2 派生配置备份到仅所有者可访问的 `.chat-features-backup.*`。所有候选配置先经过容器内已安装的 parser/schema 和 Compose 校验；并发修改、配置校验失败时不替换文件。应用时短暂重建聊天容器，启动失败会恢复原配置并重建旧容器。脚本不直接改动聊天记录或用户数据，保留 R2 凭据和图片管理密钥。
+脚本将 `.env`、Compose、基础及已存在的 R2 派生配置备份到仅所有者可访问的 `.chat-features-backup.*`。所有候选配置先经过容器内已安装的 parser/schema 和 Compose 校验；并发修改、配置校验失败时不替换文件。应用时短暂重建聊天容器，启动失败会恢复原配置并重建旧容器。脚本保留 R2 凭据、图片管理密钥和现有登录有效期。
+
+脚本通过 LibreChat 原生模型方法创建或复用四个保留 ID 的通用助手，分别使用现有四个文字模型，并同时配置 `image_gen_oai` 和 `web_search`。默认仍为 Luna；模型菜单直接指向这些助手，用户无需创建或切换到绘图 Agent。首次应用优先使用现有 LibreChat 管理员作为所有者；没有管理员时，使用 `XWORK_CHAT_OWNER_ID=现有用户的内部ID sh configure-chat-features.sh` 指定所有者，不会提升该账号的站点角色。后续执行可复用已建助手的同一所有者。`USER`、`ADMIN` 角色只获得使用所需的 VIEW 权限，不创建匿名公共授权或远程 Agent API 授权。私人助手、用户文件和聊天记录不做迁移。若保留 ID 已被其他配置使用，脚本在写入前停止。
+
+助手创建结果保存在备份目录的 `assistants.json`。若之后容器启动失败，文件配置会回退；新建助手保留供重试复用，脚本不会自动删除可能已被引用的助手。
 
 启用后，刷新页面：
 
-- **联网搜索**：从输入框的 `+` 菜单开启 Web Search。没有 Tavily Key 时使用免 Key 的 Keenable 公共搜索和网页提取服务，使用 `Xwork` 作为应用标识；公共服务可能限流。填入 Tavily Key 后重新应用脚本，搜索和提取会一起切换到 Tavily。重排服务保持关闭。
+- **默认聊天**：直接发送文字即可讨论、写作和问答；提出搜索、生图、改图要求时，通用助手在同一段对话中按需调用工具。切换现有四个模型仍可使用这些工具。已有历史对话保留原来的配置；新建聊天使用统一入口。
+- **聊天标题**：新对话由 `gpt-5.4-mini` 按用户语言自动命名，使用现有 OpenAI Key；临时对话不生成标题。标题请求也使用服务商 API 额度。
+- **收藏**：启用原生书签与标签，按当前账号管理；同时避免客户端加载收藏列表时被旧的关闭配置拒绝。
+- **联网搜索**：通用助手已挂载 Web Search。没有 Tavily Key 时使用免 Key 的 Keenable 公共搜索和网页提取服务，使用 `Xwork` 作为应用标识；公共服务可能限流。填入 Tavily Key 后重新应用脚本，搜索和提取会一起切换到 Tavily。重排服务保持关闭。
 - **Agent**：在 Agents 入口创建私人 Agent，选择现有模型并填写用途和指令。默认仅开放使用与创建，不开启向所有人公开分享。其可用能力限定为原生工具和联网搜索。
-- **生图与改图**：创建一个 Agent（例如“AI 绘图助手”），选择 OpenAI 模型，添加 **OpenAI Image Tools** 并保存。这个原生工具同时提供文字生图和参考图修改。先用一张普通测试图片验证生成、修改、下载、R2 保存与过期链接刷新，再用于正式工作。
+- **生图与改图**：直接在默认聊天里要求生成图片，或上传参考图要求修改。原有私人“AI 绘图助手”继续保留，可按个人习惯使用。
 - **原图**：生成图片配置为保留 100% 原尺寸，沿用图片存储策略；上传用于修改的图片仍限制为 JPG、PNG、WebP，每次 3 张、每张 5 MiB。
 - **更多模型服务商**：预留 Anthropic（Claude）与 Google（Gemini）的服务端 Key。没有 Key 时，对应菜单和 Agent 提供商都隐藏；配置后由原生模型目录加载可用型号，具体可用性还需按该服务商账号验证。
 
@@ -221,11 +230,13 @@ sh configure-chat-features.sh
 本地与 CI 验证：
 
 ```sh
-node --test deploy/librechat-r4s/chat-features.test.cjs
+node --test deploy/librechat-r4s/chat-features.test.cjs deploy/librechat-r4s/provision-unified-chat.test.cjs
 sh -n deploy/librechat-r4s/configure-chat-features.sh
 ```
 
 CI 额外用固定镜像对应的 `librechat-data-provider@0.8.531` 校验生成配置。部署脚本还会再次使用 R4S 容器中实际安装的 schema；源代码单元测试不能替代真实生图、搜索工具调用及新增厂商 API 联调。
+
+这套配置统一了当前已接入的文字、联网搜索、生图、改图和图片上传。OpenAI API Key 不会自动提供完整的 ChatGPT 网页产品：文档知识库需要 RAG 服务，代码执行需要已配置的沙箱，语音和长期记忆也需要独立配置与验收；这些能力仍未通过本脚本开启。
 
 #### OpenClash Fake-IP 与搜索连接
 

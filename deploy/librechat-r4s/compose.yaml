@@ -29,7 +29,7 @@ services:
       TAVILY_API_KEY: ${TAVILY_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GOOGLE_KEY: ${GOOGLE_KEY:-}
-      TITLE_CONVO: "false"
+      TITLE_CONVO: "true"
       SEARCH: "false"
       USE_REDIS: "false"
       SCHEDULES_SINGLE_PROCESS: "true"
@@ -58,7 +58,8 @@ services:
       OPENID_REUSE_TOKENS: "false"
       SESSION_COOKIE_SECURE: "true"
       SESSION_EXPIRY: "900000"
-      REFRESH_TOKEN_EXPIRY: "86400000"
+      # Refresh-token lifetime: 30 days, in milliseconds.
+      REFRESH_TOKEN_EXPIRY: "2592000000"
       TRUST_PROXY: "1"
     volumes:
       - ./librechat.yaml:/app/librechat.yaml:ro

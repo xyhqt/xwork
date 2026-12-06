@@ -2,10 +2,11 @@
 # Apply the optional chat tools on the R4S, using its installed schema and parser.
 set -eu
 task_feature_source_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
-[ -f "$task_feature_source_dir/chat-features.cjs" ] || {
-    printf '%s\n' 'Keep chat-features.cjs beside this script.' >&2; exit 1
+[ -f "$task_feature_source_dir/chat-features.cjs" ] && [ -f "$task_feature_source_dir/provision-unified-chat.cjs" ] || {
+    printf '%s\n' 'Keep chat-features.cjs and provision-unified-chat.cjs beside this script.' >&2; exit 1
 }
 task_feature_source=$(cat "$task_feature_source_dir/chat-features.cjs")
+task_feature_provisioner=$(cat "$task_feature_source_dir/provision-unified-chat.cjs")
 cd "${1:-/root/xwork-chat}"
 umask 077
 task_feature_files='.env compose.yaml librechat.yaml'
@@ -85,11 +86,19 @@ task_feature_env="$task_feature_backup/.env.new"
 task_feature_compose="$task_feature_backup/compose.yaml.new"
 run_compose config --quiet
 unset task_feature_env task_feature_compose
-for task_feature_file in $task_feature_files; do
-    cmp -s "$task_feature_file" "$task_feature_backup/$task_feature_file" || {
-        printf '%s\n' 'Deployment changed concurrently; no files were replaced.' >&2; exit 1
-    }
-done
+verify_original_files() {
+    for task_feature_file in $task_feature_files; do
+        cmp -s "$task_feature_file" "$task_feature_backup/$task_feature_file" || {
+            printf '%s\n' 'Deployment changed concurrently; no files were replaced.' >&2; exit 1
+        }
+    done
+}
+verify_original_files
+# Use the native Agent model and role ACLs. These helpers only create/reuse
+# reserved assistants; private agents and all user conversations stay separate.
+run_compose exec -T -e "XWORK_CHAT_OWNER_ID=${XWORK_CHAT_OWNER_ID:-}" librechat node -e "$task_feature_source
+$task_feature_provisioner" xwork-features-provision > "$task_feature_backup/assistants.json"
+verify_original_files
 task_feature_applied=1
 for task_feature_file in $task_feature_files; do
     mv "$task_feature_backup/$task_feature_file.new" "$task_feature_file"

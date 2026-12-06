@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { TEXT_MODELS, featurePlan, buildConfig, buildCompose, readFrame } = require('./chat-features.cjs');
+const { TEXT_MODELS, SYSTEM_AGENTS, featurePlan, buildConfig, buildCompose, readFrame } = require('./chat-features.cjs');
 const env = { OPENAI_API_KEY: 'sk-test-not-a-real-key' };
 const original = {
   version: '1.3.19', interface: { customWelcome: 'Xwork', fileSearch: false },
@@ -14,14 +14,21 @@ const original = {
 test('existing users keep Luna, model ordering, SSO, and R2 while agents become reachable', () => {
   const before = structuredClone(original), result = buildConfig(original, env);
   assert.deepEqual(original, before);
-  assert.deepEqual(result.modelSpecs.list.map(spec => spec.preset.model), TEXT_MODELS);
+  assert.deepEqual(result.modelSpecs.list.map(spec => spec.preset.agent_id), SYSTEM_AGENTS.map(agent => agent.id));
+  assert.ok(result.modelSpecs.list.every(spec => spec.preset.endpoint === 'agents' && !('model' in spec.preset)));
+  assert.deepEqual(SYSTEM_AGENTS.map(agent => agent.model), TEXT_MODELS);
+  assert.ok(SYSTEM_AGENTS.every(agent => agent.tools.includes('image_gen_oai') && agent.tools.includes('web_search')));
   assert.deepEqual(result.modelSpecs.list.filter(spec => spec.default).map(spec => spec.name), ['gpt-6-luna']);
   assert.deepEqual(result.modelSpecs.addedEndpoints, ['agents']);
   assert.equal(result.interface.modelSelect, true);
+  assert.equal(result.interface.bookmarks, true);
   assert.deepEqual(result.fileStrategies, before.fileStrategies);
   assert.deepEqual(result.registration, before.registration);
   assert.deepEqual(result.fileConfig.endpoints.openAI, before.fileConfig.endpoints.openAI);
   assert.equal(result.fileConfig.imageGeneration.percentage, 100);
+  assert.equal(result.endpoints.all.titleConvo, true);
+  assert.equal(result.endpoints.all.titleEndpoint, 'openAI');
+  assert.equal(result.endpoints.all.titleModel, 'gpt-5.4-mini');
 });
 
 test('missing optional keys hide vendors and use keyless search and extraction together', () => {
@@ -62,7 +69,8 @@ test('removed document and code features stay disabled even if the input enabled
 
 test('compose changes preserve authentication, image, mounts and resource limits', () => {
   const input = { name: 'xwork-chat', services: { librechat: { image: 'pinned-image',
-    environment: { OPENID_CLIENT_SECRET: '${OPENID_CLIENT_SECRET}', ALLOW_REGISTRATION: 'false' },
+    environment: { OPENID_CLIENT_SECRET: '${OPENID_CLIENT_SECRET}', ALLOW_REGISTRATION: 'false',
+      REFRESH_TOKEN_EXPIRY: '2592000000' },
     volumes: ['./librechat.yaml:/app/librechat.yaml:ro'], mem_limit: '1536m' } } };
   const result = buildCompose(input);
   assert.equal(result.services.librechat.image, 'pinned-image');
@@ -70,6 +78,7 @@ test('compose changes preserve authentication, image, mounts and resource limits
   assert.equal(result.services.librechat.mem_limit, '1536m');
   assert.equal(result.services.librechat.environment.OPENID_CLIENT_SECRET, '${OPENID_CLIENT_SECRET}');
   assert.equal(result.services.librechat.environment.ALLOW_REGISTRATION, 'false');
+  assert.equal(result.services.librechat.environment.REFRESH_TOKEN_EXPIRY, '2592000000');
   assert.equal(result.services.librechat.environment.IMAGE_GEN_OAI_API_KEY, '${IMAGE_GEN_OAI_API_KEY:-${OPENAI_API_KEY}}');
   assert.equal(input.services.librechat.environment.TAVILY_API_KEY, undefined);
 });

@@ -1,6 +1,21 @@
 'use strict';
 
 const TEXT_MODELS = ['gpt-6-luna', 'gpt-6.2-sol', 'gpt-5.4', 'gpt-5.4-mini'];
+const SYSTEM_AGENTS = TEXT_MODELS.map(model => ({
+  id: `agent_xwork_chat_${model.replace(/[^a-z0-9]/g, '_')}`,
+  name: model,
+  provider: 'openAI', model, category: 'general',
+  description: '日常聊天、联网搜索、图片生成与修改。',
+  instructions: [
+    '你是 Xwork 的通用 AI 助手。使用用户的语言自然交流，直接完成任务。',
+    '普通问答、写作和讨论直接用文字回答；需要最新资料或用户要求查证时调用联网搜索，并引用来源。',
+    '用户要求绘画、生成图片时调用图片生成工具；要求修改已上传或之前生成的图片时调用图片编辑工具。',
+    '可以在同一段对话中连续完成文字讨论、生成图片、解释和改图，无需让用户切换助手。',
+    '根据已有信息做合理判断，只在缺少必要信息时追问。工具失败时说明实际问题，不声称已经完成。',
+    '仅使用实际提供的能力，不声称拥有 ChatGPT 网页版专有功能。',
+  ].join('\n'),
+  tools: ['image_gen_oai', 'web_search'],
+}));
 const OPTIONAL_PROVIDERS = { anthropic: 'ANTHROPIC_API_KEY', google: 'GOOGLE_KEY' };
 const ENVIRONMENT = {
   ENDPOINTS: '${XWORK_CHAT_ENDPOINTS:-openAI}',
@@ -9,6 +24,7 @@ const ENVIRONMENT = {
   TAVILY_API_KEY: '${TAVILY_API_KEY:-}',
   ANTHROPIC_API_KEY: '${ANTHROPIC_API_KEY:-}',
   GOOGLE_KEY: '${GOOGLE_KEY:-}',
+  TITLE_CONVO: 'true',
 };
 
 function hasKey(value) {
@@ -37,17 +53,26 @@ function buildConfig(input, env) {
   const config = structuredClone(input);
   const previous = config.modelSpecs?.list || [];
   const core = TEXT_MODELS.map((model, order) => {
-    const existing = previous.find(spec => spec.preset?.endpoint === 'openAI' && spec.preset.model === model);
+    const agent = SYSTEM_AGENTS[order];
+    const existing = previous.find(spec => spec.name === model ||
+      spec.preset?.endpoint === 'openAI' && spec.preset.model === model ||
+      spec.preset?.agent_id === agent.id);
     return { ...existing, name: existing?.name || model, label: existing?.label || model, order,
-      default: order === 0, preset: { ...existing?.preset, endpoint: 'openAI', model } };
+      default: order === 0, description: agent.description,
+      preset: { endpoint: 'agents', agent_id: agent.id } };
   });
   const extra = previous.filter(spec => !core.some(item => item.name === spec.name) &&
     plan.endpoints.includes(spec.preset?.endpoint)).map(spec => ({ ...spec, default: false }));
-  config.interface = { ...config.interface, modelSelect: true, fileSearch: false, runCode: false,
+  config.interface = { ...config.interface, modelSelect: true, bookmarks: true, fileSearch: false, runCode: false,
     webSearch: true, agents: { use: true, create: true, share: false, public: false } };
   config.modelSpecs = { ...config.modelSpecs, enforce: false, prioritize: true,
     addedEndpoints: ['agents', ...plan.providers.slice(1)], list: [...core, ...extra] };
-  config.endpoints = { ...config.endpoints, agents: { ...config.endpoints?.agents,
+  config.endpoints = { ...config.endpoints,
+    all: { ...config.endpoints?.all, titleConvo: true, titleEndpoint: 'openAI', titleModel: 'gpt-5.4-mini',
+      titleMethod: 'completion',
+      titlePrompt: '为对话生成简短准确的标题。使用用户第一条消息的语言，中文对话使用中文。只输出标题，不加解释或引号。',
+      titlePromptTemplate: '请根据以下对话生成简短标题，使用用户的语言，中文标题最多12个汉字，只输出标题。\n\n{convo}\n\n标题：' },
+    agents: { ...config.endpoints?.agents,
     disableBuilder: false, allowedProviders: plan.providers, capabilities: ['tools', 'web_search'] } };
   // Built-in Web Search is separate from the structured image toolkit.
   config.includedTools = ['image_gen_oai'];
@@ -93,7 +118,7 @@ function readFrame(bytes) {
     yaml: bytes.subarray(start + length).toString('utf8') };
 }
 
-module.exports = { TEXT_MODELS, ENVIRONMENT, hasKey, featurePlan, buildConfig, buildCompose, readFrame };
+module.exports = { TEXT_MODELS, SYSTEM_AGENTS, ENVIRONMENT, hasKey, featurePlan, buildConfig, buildCompose, readFrame };
 
 const mode = process.argv.find(value => /^xwork-features-(config|compose|endpoints|plan)$/.test(value));
 if (mode) {
