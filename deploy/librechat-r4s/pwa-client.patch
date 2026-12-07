@@ -165,10 +165,10 @@ index 9236c3c..6fc6ae0 100644
                  things that stepped aside, so it has nowhere to travel from:
 diff --git a/client/src/components/Chat/Input/Composer/MobileActions.spec.tsx b/client/src/components/Chat/Input/Composer/MobileActions.spec.tsx
 new file mode 100644
-index 0000000..ae13b4f
+index 0000000..d143979
 --- /dev/null
 +++ b/client/src/components/Chat/Input/Composer/MobileActions.spec.tsx
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,44 @@
 +import { render, screen, within } from '@testing-library/react';
 +import userEvent from '@testing-library/user-event';
 +import type { ComposerPaletteProps } from '@librechat/chat/components';
@@ -203,10 +203,11 @@ index 0000000..ae13b4f
 +    Array.from(screen.getByRole('menu').querySelectorAll('[role^=menuitem]')).map(
 +      (row) => row.textContent,
 +    ),
-+  ).toEqual(['上传图片、视频或文件', '上传文件夹', '联网搜索已开启', '对话用量']);
++  ).toEqual(['上传', '联网搜索已开启', '对话用量']);
 +  await user.click(menu.getByRole('menuitemcheckbox', { checked: true }));
 +  expect(search).toHaveBeenCalledTimes(1);
-+  await user.click(menu.getByText('上传图片、视频或文件'));
++  await user.click(menu.getByText('上传', { exact: true }));
++  await user.click(await screen.findByRole('button', { name: /文件.*图片、视频/ }));
 +  expect(mockUpload).toHaveBeenCalledTimes(1);
 +  menu = await open();
 +  await user.click(menu.getByText('对话用量'));
@@ -214,13 +215,20 @@ index 0000000..ae13b4f
 +});
 diff --git a/client/src/components/Chat/Input/Composer/MobileActions.tsx b/client/src/components/Chat/Input/Composer/MobileActions.tsx
 new file mode 100644
-index 0000000..fa73d61
+index 0000000..bd1785d
 --- /dev/null
 +++ b/client/src/components/Chat/Input/Composer/MobileActions.tsx
-@@ -0,0 +1,94 @@
-+import { useRef } from 'react';
+@@ -0,0 +1,129 @@
++import { useState } from 'react';
 +import * as Ariakit from '@ariakit/react';
-+import { FileUpload, IconButton } from '@librechat/client';
++import {
++  FileUpload,
++  IconButton,
++  OGDialog,
++  OGDialogContent,
++  OGDialogHeader,
++  OGDialogTitle,
++} from '@librechat/client';
 +import { FolderOpen, Gauge, Globe, Paperclip, Plus, X } from 'lucide-react';
 +import type { ComposerPaletteProps } from '@librechat/chat/components';
 +import useAttachItems from '~/hooks/Input/useAttachItems';
@@ -237,7 +245,8 @@ index 0000000..fa73d61
 +  const upload = attach.entries.find((entry) => entry.primary && entry.id.startsWith('local:'));
 +  const search = props.entries.find((entry) => entry.key === 'xwork:search');
 +  const usage = props.entries.find((entry) => entry.key === 'xwork:usage');
-+  const directory = useRef<HTMLInputElement | null>(null);
++  const [choosing, setChoosing] = useState(false);
++  const supportsDirectory = 'webkitdirectory' in HTMLInputElement.prototype;
 +  const menu = Ariakit.useMenuStore({ placement: 'top-start' });
 +  if (props.dictating) {
 +    return (
@@ -248,16 +257,6 @@ index 0000000..fa73d61
 +  }
 +  return (
 +    <FileUpload ref={attach.inputRef} handleFileChange={attach.onFileChange}>
-+      <input
-+        type="file"
-+        hidden
-+        multiple
-+        ref={(node) => {
-+          directory.current = node;
-+          node?.setAttribute('webkitdirectory', '');
-+        }}
-+        onChange={attach.onFileChange}
-+      />
 +      <Ariakit.MenuProvider store={menu}>
 +        <Ariakit.MenuButton
 +          disabled={props.disabled}
@@ -271,23 +270,15 @@ index 0000000..fa73d61
 +          unmountOnHide
 +          gutter={6}
 +          data-chat-pane-portal={props.index}
-+          className="border-border-light bg-surface-primary z-50 min-w-56 rounded-xl border p-1 shadow-lg"
++          className="xwork-actions-surface text-text-primary border-border-light z-50 min-w-56 rounded-xl border p-1 shadow-lg"
 +        >
 +          <Ariakit.MenuItem
 +            className={row}
 +            disabled={!props.canAttach || !upload}
-+            onClick={upload?.onSelect}
++            onClick={() => setChoosing(true)}
 +          >
 +            <Paperclip className="size-4" />
-+            上传图片、视频或文件
-+          </Ariakit.MenuItem>
-+          <Ariakit.MenuItem
-+            className={row}
-+            disabled={!props.canAttach || !upload}
-+            onClick={() => directory.current?.click()}
-+          >
-+            <FolderOpen className="size-4" />
-+            上传文件夹
++            上传
 +          </Ariakit.MenuItem>
 +          <Ariakit.MenuItem
 +            className={row}
@@ -309,6 +300,51 @@ index 0000000..fa73d61
 +          </Ariakit.MenuItem>
 +        </Ariakit.Menu>
 +      </Ariakit.MenuProvider>
++      <OGDialog open={choosing} onOpenChange={setChoosing}>
++        <OGDialogContent
++          title="上传"
++          className="xwork-actions-surface text-text-primary w-11/12 max-w-sm"
++        >
++          <OGDialogHeader>
++            <OGDialogTitle>上传</OGDialogTitle>
++          </OGDialogHeader>
++          <button
++            type="button"
++            className={row}
++            onClick={() => {
++              upload?.onSelect();
++              setChoosing(false);
++            }}
++          >
++            <Paperclip className="size-4" />
++            文件<span className="text-text-secondary text-sm">图片、视频及其他文件</span>
++          </button>
++          {supportsDirectory && (
++            <label className={row + ' relative cursor-pointer focus-within:outline'}>
++              <FolderOpen className="size-4" />
++              文件夹
++              <input
++                type="file"
++                {...{ webkitdirectory: '' }}
++                aria-label="选择整个文件夹"
++                aria-describedby="xwork-directory-hint"
++                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
++                onChange={(event) => {
++                  if (event.target.files?.length) {
++                    attach.onFileChange(event);
++                    setChoosing(false);
++                  }
++                }}
++              />
++            </label>
++          )}
++          <p id="xwork-directory-hint" className="text-text-secondary px-3 text-sm">
++            {supportsDirectory
++              ? '在 iPhone 上进入目标文件夹，再点「打开」确认整个目录。'
++              : '此浏览器无法直接选择目录。可在系统「文件」中长按文件夹并压缩，再从这里选择 ZIP 文件。'}
++          </p>
++        </OGDialogContent>
++      </OGDialog>
 +    </FileUpload>
 +  );
 +}
@@ -1183,6 +1219,49 @@ index 0b2b123..6110248 100644
          {/* The search field owns this row alone; filtering and ordering moved beside the
            Chats heading, where the list they act on is labelled. On mobile the field
            itself lives in the drawer's bottom bar, within thumb reach. */}
+diff --git a/client/src/components/UnifiedSidebar/ExpandedPanel.tsx b/client/src/components/UnifiedSidebar/ExpandedPanel.tsx
+index d3971fa..14e1763 100644
+--- a/client/src/components/UnifiedSidebar/ExpandedPanel.tsx
++++ b/client/src/components/UnifiedSidebar/ExpandedPanel.tsx
+@@ -1,4 +1,5 @@
+ import { memo, useCallback, Suspense } from 'react';
++import ThemeToggle from './ThemeToggle';
+ import { SquarePen } from 'lucide-react';
+ import { useLocation } from 'react-router-dom';
+ import { Skeleton, Sidebar, Button, TooltipAnchor } from '@librechat/client';
+@@ -195,6 +196,7 @@ function ExpandedPanel({
+       </div>
+ 
+       <div className="mt-auto">
++        <ThemeToggle />
+         <Suspense fallback={<Skeleton className="h-9 w-9 rounded-lg" />}>
+           <AccountSettings collapsed />
+         </Suspense>
+diff --git a/client/src/components/UnifiedSidebar/ThemeToggle.tsx b/client/src/components/UnifiedSidebar/ThemeToggle.tsx
+new file mode 100644
+index 0000000..be6faba
+--- /dev/null
++++ b/client/src/components/UnifiedSidebar/ThemeToggle.tsx
+@@ -0,0 +1,19 @@
++import { useContext } from 'react';
++import { Moon, Sun } from 'lucide-react';
++import { IconButton, ThemeContext } from '@librechat/client';
++
++export default function ThemeToggle() {
++  const { resolvedMode, highContrast, setTheme } = useContext(ThemeContext);
++  const next = resolvedMode === 'dark' ? 'light' : 'dark';
++  const label = next === 'dark' ? '切换到深色模式' : '切换到浅色模式';
++  return (
++    <IconButton
++      label={label}
++      title={label}
++      size="md"
++      onClick={() => setTheme(highContrast ? 'high-contrast-' + next : next)}
++    >
++      {next === 'dark' ? <Moon className="size-5" /> : <Sun className="size-5" />}
++    </IconButton>
++  );
++}
 diff --git a/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx b/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx
 index de1a9a5..4d51ad5 100644
 --- a/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx
@@ -1336,6 +1415,81 @@ index de1a9a5..4d51ad5 100644
    );
  }
  
+diff --git a/client/src/components/UnifiedSidebar/mobile/BottomBar.tsx b/client/src/components/UnifiedSidebar/mobile/BottomBar.tsx
+index ee3282c..cda753d 100644
+--- a/client/src/components/UnifiedSidebar/mobile/BottomBar.tsx
++++ b/client/src/components/UnifiedSidebar/mobile/BottomBar.tsx
+@@ -3,8 +3,8 @@ import { useRecoilValue } from 'recoil';
+ import type { NavLink } from '~/common';
+ import { useActivePanel, resolveActivePanel, DEFAULT_PANEL } from '~/Providers';
+ import SearchBar from '~/components/Nav/SearchBar';
+-import { cn } from '~/utils';
+ import store from '~/store';
++import ThemeToggle from '../ThemeToggle';
+ 
+ /**
+  * Search, in reach of a thumb. A flex footer rather than an overlay, so the
+@@ -21,17 +21,16 @@ function BottomBar({ links }: { links: NavLink[] }) {
+   /** Searching messages only means anything from the conversation list. */
+   const showSearch = search.enabled === true && resolveActivePanel(active, links) === DEFAULT_PANEL;
+ 
+-  /** Without search the footer shrinks to the bottom safe-area inset alone, so
+-   *  the panel content still stops above the home indicator. */
+   return (
+     <div
+-      className={cn('flex shrink-0 items-center', showSearch && 'px-3 pt-2')}
++      className="flex shrink-0 items-center gap-2 px-3 pt-2"
+       style={{
+         paddingBottom: showSearch
+           ? 'calc(0.75rem + env(safe-area-inset-bottom, 0px))'
+           : 'env(safe-area-inset-bottom, 0px)',
+       }}
+     >
++      <ThemeToggle />
+       {showSearch && (
+         <div className="min-w-0 flex-1">
+           <SearchBar isSmallScreen={true} />
+diff --git a/client/src/components/UnifiedSidebar/mobile/__tests__/BottomBar.spec.tsx b/client/src/components/UnifiedSidebar/mobile/__tests__/BottomBar.spec.tsx
+index 88e7091..9936716 100644
+--- a/client/src/components/UnifiedSidebar/mobile/__tests__/BottomBar.spec.tsx
++++ b/client/src/components/UnifiedSidebar/mobile/__tests__/BottomBar.spec.tsx
+@@ -40,28 +40,26 @@ describe('mobile bottom bar', () => {
+ 
+   /** New chat moved to the header strip: repeated under every panel it was a
+    *  second, larger copy of a destination the panel has nothing to do with. */
+-  it('carries search and nothing else', () => {
++  it('shows search and the theme toggle in conversations', () => {
+     renderBar();
+ 
+     expect(screen.getByTestId('search-bar')).toBeInTheDocument();
++    expect(screen.getByRole('button', { name: /切换到.*色模式/ })).toBeInTheDocument();
+     expect(screen.queryByTestId('nav-new-chat-fab')).not.toBeInTheDocument();
+   });
+ 
+-  /** Searching messages only means anything from the conversation list. What
+-   *  remains is an empty spacer for the bottom safe-area inset, so the panel
+-   *  above still stops short of the home indicator. */
+-  it('stands down to the safe-area spacer on a panel that has nothing to search', () => {
++  it('keeps the theme toggle on panels without search', () => {
+     activePanel.active = 'prompts';
+-    const { container } = renderBar();
++    renderBar();
+ 
+     expect(screen.queryByTestId('search-bar')).not.toBeInTheDocument();
+-    expect(container.firstElementChild).toBeEmptyDOMElement();
++    expect(screen.getByRole('button', { name: /切换到.*色模式/ })).toBeInTheDocument();
+   });
+ 
+-  it('stands down to the safe-area spacer where the deployment has search off', () => {
+-    const { container } = renderBar(false);
++  it('keeps the theme toggle when the deployment has search off', () => {
++    renderBar(false);
+ 
+     expect(screen.queryByTestId('search-bar')).not.toBeInTheDocument();
+-    expect(container.firstElementChild).toBeEmptyDOMElement();
++    expect(screen.getByRole('button', { name: /切换到.*色模式/ })).toBeInTheDocument();
+   });
+ });
 diff --git a/client/src/hooks/Chat/services.ts b/client/src/hooks/Chat/services.ts
 index 46d26b8..b3a4639 100644
 --- a/client/src/hooks/Chat/services.ts
@@ -1566,34 +1720,19 @@ index cf6812e..4d63d90 100644
      [
        addFile,
 diff --git a/client/src/hooks/Files/useFileHandling.ts b/client/src/hooks/Files/useFileHandling.ts
-index a83c63b..a9d5340 100644
+index a83c63b..20eafec 100644
 --- a/client/src/hooks/Files/useFileHandling.ts
 +++ b/client/src/hooks/Files/useFileHandling.ts
-@@ -1,3 +1,4 @@
-+import { videoContactSheet } from '~/utils/videoContactSheet';
- import React, { useCallback, useEffect, useRef, useMemo, useState } from 'react';
- import { v4 } from 'uuid';
- import debounce from 'lodash/debounce';
-@@ -600,6 +601,18 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
+@@ -600,6 +600,8 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
      if (usesResponsesApi === true) {
        formData.append('useResponsesApi', 'true');
      }
-+    if (extendedFile.file?.type.startsWith('video/')) {
-+      const sheet = await videoContactSheet(extendedFile.file);
-+      if (!canStageUpload(extendedFile.file_id, uploadLifecycle)) return;
-+      if (sheet) formData.append('videoFrames', sheet);
-+      else
-+        showToast({
-+          message: '视频将作为附件上传。当前浏览器无法提取画面供模型分析。',
-+          status: 'warning',
-+        });
-+    }
 +    if (extendedFile.file?.webkitRelativePath)
 +      formData.append('relativePath', extendedFile.file.webkitRelativePath);
      formData.append('file', extendedFile.file as File, encodeURIComponent(filename));
      formData.append('file_id', extendedFile.file_id);
      if (
-@@ -779,6 +792,18 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
+@@ -779,6 +781,18 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
          ? selection.keptIndices.map((index) => fileList[index])
          : fileList;
  
@@ -1612,7 +1751,7 @@ index a83c63b..a9d5340 100644
      /* Validate files */
      let filesAreValid: boolean;
      try {
-@@ -937,6 +962,10 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
+@@ -937,6 +951,10 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
          if (!canStageUpload(file_id, recovery)) continue;
          // If file was processed (HEIC converted or resized), update with new file and preview
          if (finalProcessedFile !== originalFile) {
@@ -2069,10 +2208,10 @@ index 3316633..a424e2f 100644
 +  "com_ui_all_projects": "所有项目"
  }
 diff --git a/client/src/style.css b/client/src/style.css
-index b7b5ab5..957c9f3 100644
+index b7b5ab5..4cf3f4c 100644
 --- a/client/src/style.css
 +++ b/client/src/style.css
-@@ -2181,3 +2181,64 @@ html[data-input-modality='keyboard']
+@@ -2181,3 +2181,73 @@ html[data-input-modality='keyboard']
  .ReactVirtualized__Grid {
    direction: inherit !important;
  }
@@ -2136,6 +2275,15 @@ index b7b5ab5..957c9f3 100644
 +  position: absolute; inset: auto 0 0; padding: 24px 10px 9px; text-align: start;
 +  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 +  background: linear-gradient(transparent, rgb(0 0 0 / 80%)); color: white;
++}
++
++/* Ariakit portals live outside the chat pane. Resolve foreground and surface together. */
++.xwork-actions-surface {
++  background-color: rgb(var(--surface-popover));
++  color: rgb(var(--text-primary));
++}
++.xwork-actions-surface [role^='menuitem'][data-active-item] {
++  background-color: rgb(var(--surface-hover));
 +}
 diff --git a/client/src/utils/__tests__/share.test.ts b/client/src/utils/__tests__/share.test.ts
 index bbf8ea3..2f8edce 100644
@@ -2316,72 +2464,6 @@ index 1be1aea..41a40fa 100644
 +    );
 +  } catch {
 +    return null;
-+  }
-+}
-diff --git a/client/src/utils/videoContactSheet.ts b/client/src/utils/videoContactSheet.ts
-new file mode 100644
-index 0000000..f84d159
---- /dev/null
-+++ b/client/src/utils/videoContactSheet.ts
-@@ -0,0 +1,60 @@
-+// Derive three ordered stills locally. The original movie remains the uploaded attachment.
-+export async function videoContactSheet(file: File): Promise<string | undefined> {
-+  const player = document.createElement('video');
-+  const url = URL.createObjectURL(file);
-+  player.muted = true;
-+  player.playsInline = true;
-+  player.preload = 'auto';
-+  const wait = (event: string, action: () => void) =>
-+    new Promise<void>((resolve, reject) => {
-+      const finish = (ok: boolean) => {
-+        clearTimeout(timer);
-+        player.removeEventListener(event, success);
-+        player.removeEventListener('error', fail);
-+        ok ? resolve() : reject(new Error('无法读取视频画面'));
-+      };
-+      const success = () => finish(true);
-+      const fail = () => finish(false);
-+      const timer = setTimeout(fail, 4500);
-+      player.addEventListener(event, success);
-+      player.addEventListener('error', fail);
-+      action();
-+    });
-+  try {
-+    await wait('loadeddata', () => {
-+      player.src = url;
-+    });
-+    if (!Number.isFinite(player.duration) || player.duration <= 0 || !player.videoWidth) return;
-+    const scale = Math.min(1, 512 / Math.max(player.videoWidth, player.videoHeight));
-+    const w = Math.max(1, Math.round(player.videoWidth * scale));
-+    const h = Math.max(1, Math.round(player.videoHeight * scale));
-+    const canvas = document.createElement('canvas');
-+    canvas.width = w * 3;
-+    canvas.height = h;
-+    const ctx = canvas.getContext('2d');
-+    if (!ctx) return;
-+    for (const [i, t] of [0.1, 0.5, 0.9].entries()) {
-+      await wait('seeked', () => {
-+        player.currentTime = player.duration * t;
-+      });
-+      // WebKit can dispatch seeked before the decoded frame reaches the canvas.
-+      await new Promise<void>((resolve) => {
-+        const timeout = setTimeout(resolve, 200);
-+        requestAnimationFrame(() =>
-+          requestAnimationFrame(() => {
-+            clearTimeout(timeout);
-+            resolve();
-+          }),
-+        );
-+      });
-+      ctx.drawImage(player, i * w, 0, w, h);
-+    }
-+    return canvas.toDataURL('image/jpeg', 0.78).split(',')[1];
-+  } catch {
-+    return;
-+  } finally {
-+    player.removeAttribute('src');
-+    player.load();
-+    URL.revokeObjectURL(url);
 +  }
 +}
 diff --git a/client/vite.config.ts b/client/vite.config.ts

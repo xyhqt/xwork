@@ -56,7 +56,7 @@ fileConfig:
         - "^application/(octet-stream|pdf|json|xml|zip|x-zip-compressed|gzip|x-gzip|x-tar|x-7z-compressed|msword|vnd[.]ms-(excel|powerpoint)|vnd[.]openxmlformats-officedocument[.].+)$"
       defaultLLMDeliveryPath:
         overrides:
-          "video/*": none
+          "video/*": provider
           "audio/*": none
           "application/octet-stream": none
           "application/zip": none

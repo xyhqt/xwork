@@ -100,7 +100,7 @@ function buildConfig(input, env) {
     ],
     "defaultLLMDeliveryPath": {
         "overrides": {
-            "video/*": "none",
+            "video/*": "provider",
             "audio/*": "none",
             "application/octet-stream": "none",
             "application/zip": "none",
