@@ -1,0 +1,7 @@
+# Add last, after the existing R2 and admin overlays.
+services:
+  librechat:
+    volumes:
+      - ./.librechat-entry-server.js:/app/api/server/index.js:ro
+      - ./chat-entry.cjs:/app/api/server/routes/xwork-entry.cjs:ro
+      - ./.chat-entry-settings.json:/app/api/server/routes/xwork-entry-settings.json:ro

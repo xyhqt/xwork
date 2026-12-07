@@ -172,6 +172,22 @@ docker compose logs --tail 60 librechat
 
 聊天刷新凭证有效期为 30 天（`REFRESH_TOKEN_EXPIRY=2592000000` 毫秒），访问凭证有效期为 15 分钟并自动续期。已有会话保留原到期时间，重新登录聊天后按新配置签发；单次聊天授权请求的有效期另由 Supabase 管理。
 
+### 同账号快速进入
+
+`chat-config.js` 的 `fastEntry` 开关仅在服务端入口上线后启用。Xwork 用当前 Supabase 访问凭证发起一次受限的跨域身份校验；凭证放在 HTTPS 请求头，跨域请求不带聊天 Cookie。服务端向现有 Supabase 项目核验身份，返回有效期 30 秒、只用一次的随机跳转标识。随后浏览器在聊天域名携带自己的 Cookie，服务端用原生刷新凭证签名、数据库会话、到期时间、账号主体及凭证失效状态核对身份。一致时进入 `/c/new`，不会重发或延长登录凭证；缺少会话、换号、会话撤销或校验失败时使用原有 OIDC 流程。未验证的随机链接不会清除现有聊天 Cookie。
+
+入口只允许配置的 Xwork Origin，不向跨域脚本返回聊天凭证或账号信息。一次性标识保存在当前单副本进程内，最多 512 个；重启丢失时回到原授权流程。部署多副本前需共享这些标识或保持请求粘性。服务日志只记录直达、重新授权、身份校验失败及耗时，不记录用户标识和请求凭证。
+
+应用前，将 `chat-entry.cjs`、`prepare-chat-entry.cjs`、`configure-chat-entry.sh`、`compose.entry.yaml` 放到独立暂存目录，并准备 `.chat-entry-settings.json`：`origin` 为 Xwork HTTPS Origin，`supabaseURL`、`publishableKey` 与前端 `image-config.js` 一致。这是公开项目配置，不包含 service role 或客户端密钥。执行：
+
+```sh
+sh /root/xwork-chat/入口暂存目录/configure-chat-entry.sh /root/xwork-chat
+```
+
+脚本以正在运行的固定版本服务为基础生成入口派生文件，保留后台图片管理挂载。它先验证语法、公开配置和原生认证方法，再备份到 `.chat-entry-backup.*`，通过 `compose.entry.yaml` 重建服务；路由未恢复时回退原文件。后续维护需最后带上 `-f compose.entry.yaml`。`configure-chat-features.sh` 与 `configure-models.sh` 会自动保留现有入口覆盖文件。回退前端时将 `fastEntry` 设为 `false`；单次快速校验不可用也会自动使用正常登录。
+
+源码检查包含同账号、换号、并发窗口、重复点击、退出时的竞争条件、过期/伪造/重放标识、已撤销会话、MFA、来源限制及保留图片管理挂载。浏览器以两个临时普通账号的真实原生会话验证桌面/手机同账号直达、错号转授权与无 Cookie 转授权；该隔离环境使用身份服务桩，公网 Supabase 身份验证还需用真实 Xwork 登录状态验收。
+
 容器日志按 5 MiB × 2 轮转。LibreChat 自身日志和用户头像等应用数据仍在 Docker volumes 中，应定期检查其占用；不要把轮转限制理解成整个服务的磁盘上限。停止服务使用 `docker compose stop`，保留数据。删除 volumes 会丢失对应应用数据。
 
 ### 切换聊天模型

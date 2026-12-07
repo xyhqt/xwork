@@ -29,6 +29,7 @@ elif [ -f .r2.env ]; then
 fi
 if [ -f compose.admin-images.yaml ]; then task_feature_admin=1; fi
 run_compose() {
+    if [ -f compose.entry.yaml ]; then set -- -f compose.entry.yaml "$@"; fi
     if [ "$task_feature_admin" = 1 ]; then set -- -f compose.admin-images.yaml "$@"; fi
     if [ "$task_feature_r2" = 1 ]; then set -- -f compose.r2.yaml "$@"; fi
     docker compose --project-directory "$PWD" --env-file "${task_feature_env:-.env}" \

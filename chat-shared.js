@@ -14,6 +14,8 @@
         const clientId = String(settings.oauthClientId).trim();
         if (!/^[a-zA-Z0-9._-]{8,200}$/.test(clientId)) throw new Error('聊天服务账号配置有误，请联系管理员。');
         return { origin: url.origin, clientId,
+            fastEntry: settings.fastEntry === true,
+            entryURL: new URL('/xwork/entry', url).href,
             loginURL: new URL('/oauth/openid', url).href,
             callbackURL: new URL('/oauth/openid/callback', url).href };
     }

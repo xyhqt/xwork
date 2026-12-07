@@ -45,6 +45,8 @@ npm run vendor:auth
 
 2026-12-04 已接入现有 R4S 与私有 R2，启用后台图片查看和删除；没有后台上传入口。已用独立临时图片验证原图读取、对象及文件记录删除、聊天附件引用清理、聊天文字保留和重复删除，并清理临时测试数据。后续管理聊天容器时需同时带上 `compose.yaml`、`compose.r2.yaml`、`compose.admin-images.yaml` 三个配置文件。
 
+启用快速聊天入口后，还需最后带上 `-f compose.entry.yaml`。入口会核对当前 Xwork 身份与原生聊天会话，同账号有效会话直接进入，换号或失效时使用原授权流程。首页 Tailwind 已改为本地编译 CSS，新增工具样式后按 `vendor/README.md` 的命令重新生成。
+
 管理员邮箱仅配置在私有图片后端的 `ADMIN_EMAILS` secret 中，不写进网页。权限、额度及操作记录保存在原有 `DOWNLOAD_QUOTA` Durable Object，不新增数据库。具体配置与接口见私有后端仓库的 `ADMIN.md`。
 
 用户列表是初始下载权限名单与图片接口识别过的账号，不是完整的 Supabase 用户目录。原有个人计数保留，账号下次访问图片服务后会自动关联邮箱。创建新的 Supabase 受邀账号需要在后端额外配置 `SUPABASE_SERVICE_ROLE_KEY`；未配置时可管理已有账号的下载权限，新账号仍从 Supabase 控制台创建。后台不会主动发送邀请邮件。
