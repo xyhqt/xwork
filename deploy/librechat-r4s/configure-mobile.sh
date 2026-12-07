@@ -61,6 +61,10 @@ if [ -f "$task_mobile_source/pwa-client.tar.gz" ]; then
     task_mobile_dist=$(mktemp -d .pwa-client.XXXXXX)
     tar -xzf "$task_mobile_source/pwa-client.tar.gz" -C "$task_mobile_dist"
     test -s "$task_mobile_dist/sw.js" && test -s "$task_mobile_dist/index.html"
+    # Nested read-only binds need existing targets inside the read-only dist mount.
+    for task_mobile_file in mobile-viewport.js mobile-viewport.css mobile-composer.js; do
+        cp "$task_mobile_source/$task_mobile_file" "$task_mobile_dist/xwork-$task_mobile_file"
+    done
     chmod 755 "$task_mobile_dist"
     chmod -R a+rX "$task_mobile_dist"
     task_mobile_revision=$(cat "$task_mobile_dist/index.html" "$task_mobile_source/mobile-viewport.js" "$task_mobile_source/mobile-viewport.css" "$task_mobile_source/mobile-composer.js" | sha256sum | cut -d ' ' -f 1)
