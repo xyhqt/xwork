@@ -786,6 +786,93 @@ index 506b379..58a00dd 100644
          portal={true}
          gutter={8}
          unmountOnHide={true}
+diff --git a/client/src/components/Conversations/ImportSharedChat.tsx b/client/src/components/Conversations/ImportSharedChat.tsx
+new file mode 100644
+index 0000000..aede9b1
+--- /dev/null
++++ b/client/src/components/Conversations/ImportSharedChat.tsx
+@@ -0,0 +1,81 @@
++import { useId, useState } from 'react';
++import { useNavigate } from 'react-router-dom';
++import { Link2 } from 'lucide-react';
++import {
++  Button,
++  Input,
++  Label,
++  OGDialog,
++  OGDialogContent,
++  OGDialogDescription,
++  OGDialogTitle,
++  OGDialogTrigger,
++} from '@librechat/client';
++import { useGetStartupConfig } from '~/data-provider';
++import { getSharedChatPath } from '~/utils/share';
++import { useLocalize } from '~/hooks';
++
++export default function ImportSharedChat() {
++  const { data: config } = useGetStartupConfig();
++  const localize = useLocalize();
++  const navigate = useNavigate();
++  const fieldId = useId();
++  const [invalid, setInvalid] = useState(false);
++
++  if (!config?.sharedLinksEnabled) {
++    return null;
++  }
++
++  return (
++    <OGDialog onOpenChange={() => setInvalid(false)}>
++      <OGDialogTrigger asChild>
++        <button
++          type="button"
++          className="text-text-secondary hover:bg-surface-hover mx-3 mb-1 flex shrink-0 items-center gap-2 rounded-lg px-2 py-2 text-sm"
++        >
++          <Link2 className="size-4" aria-hidden="true" />
++          {localize('com_ui_import_chat_link')}
++        </button>
++      </OGDialogTrigger>
++      <OGDialogContent className="w-11/12 max-w-md">
++        <OGDialogTitle>{localize('com_ui_import_chat_link')}</OGDialogTitle>
++        <OGDialogDescription>{localize('com_ui_import_chat_hint')}</OGDialogDescription>
++        <form
++          className="space-y-3"
++          onSubmit={(event) => {
++            event.preventDefault();
++            const path = getSharedChatPath(String(new FormData(event.currentTarget).get('link')));
++            if (path) {
++              navigate(path);
++            } else {
++              setInvalid(true);
++            }
++          }}
++        >
++          <Label htmlFor={fieldId}>{localize('com_ui_shared_link')}</Label>
++          <Input
++            id={fieldId}
++            name="link"
++            type="text"
++            inputMode="url"
++            autoComplete="off"
++            autoCapitalize="none"
++            spellCheck={false}
++            required
++            aria-invalid={invalid}
++            aria-describedby={invalid ? `${fieldId}-error` : undefined}
++            onChange={() => setInvalid(false)}
++          />
++          {invalid && (
++            <p id={`${fieldId}-error`} role="alert" className="text-text-warning text-sm">
++              {localize('com_ui_import_chat_invalid')}
++            </p>
++          )}
++          <div className="flex justify-end">
++            <Button type="submit">{localize('com_ui_preview')}</Button>
++          </div>
++        </form>
++      </OGDialogContent>
++    </OGDialog>
++  );
++}
 diff --git a/client/src/components/Nav/AccountSettings.tsx b/client/src/components/Nav/AccountSettings.tsx
 index 8907a15..5e7e1b8 100644
 --- a/client/src/components/Nav/AccountSettings.tsx
@@ -823,6 +910,26 @@ index 8907a15..5e7e1b8 100644
          <Menu.MenuItem
            onClick={() => setShowSettings(true)}
            className="select-item text-sm"
+diff --git a/client/src/components/UnifiedSidebar/ConversationsSection.tsx b/client/src/components/UnifiedSidebar/ConversationsSection.tsx
+index 0b2b123..6110248 100644
+--- a/client/src/components/UnifiedSidebar/ConversationsSection.tsx
++++ b/client/src/components/UnifiedSidebar/ConversationsSection.tsx
+@@ -25,6 +25,7 @@ import {
+ } from '~/hooks';
+ import { chatFacetParamsAtom, useFreshLocalDay } from '~/components/Conversations/facets';
+ import ProjectsSection from '~/components/Conversations/ProjectsSection';
++import ImportSharedChat from '~/components/Conversations/ImportSharedChat';
+ import ChatFilterMenu from '~/components/Conversations/ChatFilterMenu';
+ import PinnedSection from '~/components/Conversations/PinnedSection';
+ import ProjectNamesProvider from '~/Providers/ProjectNamesContext';
+@@ -224,6 +225,7 @@ const ConversationsSection = memo(() => {
+         role="region"
+         aria-label={localize('com_ui_chat_history')}
+       >
++        {isAuthenticated && <ImportSharedChat />}
+         {/* The search field owns this row alone; filtering and ordering moved beside the
+           Chats heading, where the list they act on is labelled. On mobile the field
+           itself lives in the drawer's bottom bar, within thumb reach. */}
 diff --git a/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx b/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx
 index de1a9a5..4d51ad5 100644
 --- a/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx
@@ -1435,10 +1542,18 @@ index efaec10..30732da 100644
    const files = useMemo<FileServices>(
      () => ({
 diff --git a/client/src/locales/en/translation.json b/client/src/locales/en/translation.json
-index ece65bf..8c2f3ed 100644
+index ece65bf..3408451 100644
 --- a/client/src/locales/en/translation.json
 +++ b/client/src/locales/en/translation.json
-@@ -1557,6 +1557,7 @@
+@@ -1,4 +1,7 @@
+ {
++  "com_ui_import_chat_link": "Import from link",
++  "com_ui_import_chat_hint": "Preview a shared chat, then choose “Continue this chat” to save a copy in your history.",
++  "com_ui_import_chat_invalid": "Paste a chat sharing link from this site.",
+   "com_ui_agent_actions": "Agent actions",
+   "com_ui_chat_target_failed": "Unable to load this chat’s model or agent.",
+   "com_ui_remove": "Remove",
+@@ -1557,6 +1560,7 @@
    "com_ui_azure": "Azure",
    "com_ui_azure_ad": "Entra ID",
    "com_ui_back": "Back",
@@ -1447,10 +1562,20 @@ index ece65bf..8c2f3ed 100644
    "com_ui_back_to_prompts": "Back to Prompts",
    "com_ui_background_finished": "Finished in background",
 diff --git a/client/src/locales/zh-Hans/translation.json b/client/src/locales/zh-Hans/translation.json
-index 3316633..8bc0295 100644
+index 3316633..c31b721 100644
 --- a/client/src/locales/zh-Hans/translation.json
 +++ b/client/src/locales/zh-Hans/translation.json
-@@ -1445,5 +1445,107 @@
+@@ -1,4 +1,9 @@
+ {
++  "com_ui_import_chat_link": "从链接导入",
++  "com_ui_import_chat_hint": "预览分享的对话后，点击「继续聊天」即可保存到你的聊天列表。",
++  "com_ui_import_chat_invalid": "请粘贴本站生成的聊天分享链接。",
++  "com_ui_continue_chat": "继续聊天",
++  "com_ui_shared_link": "分享链接",
+   "chat_direction_left_to_right": "从左到右",
+   "chat_direction_right_to_left": "从右到左",
+   "com_a11y_ai_composing": "AI 仍在撰写中。",
+@@ -1445,5 +1450,107 @@
    "com_ui_zoom_level": "缩放级别",
    "com_ui_zoom_out": "缩小",
    "com_user_message": "您",
@@ -1623,6 +1748,77 @@ index b7b5ab5..f15c078 100644
 +  position: absolute; inset: auto 0 0; padding: 24px 10px 9px; text-align: start;
 +  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 +  background: linear-gradient(transparent, rgb(0 0 0 / 80%)); color: white;
++}
+diff --git a/client/src/utils/__tests__/share.test.ts b/client/src/utils/__tests__/share.test.ts
+index bbf8ea3..2f8edce 100644
+--- a/client/src/utils/__tests__/share.test.ts
++++ b/client/src/utils/__tests__/share.test.ts
+@@ -3,7 +3,7 @@ jest.mock('librechat-data-provider', () => ({
+ }));
+ 
+ import { apiBaseUrl } from 'librechat-data-provider';
+-import { buildShareLinkUrl } from '../share';
++import { buildShareLinkUrl, getSharedChatPath } from '../share';
+ 
+ describe('buildShareLinkUrl', () => {
+   it('includes the base path for subdirectory deployments', () => {
+@@ -20,3 +20,26 @@ describe('buildShareLinkUrl', () => {
+     );
+   });
+ });
++
++describe('getSharedChatPath', () => {
++  beforeEach(() => (apiBaseUrl as jest.Mock).mockReturnValue('/chat'));
++
++  it('opens the native preview within the router basename', () => {
++    const link = buildShareLinkUrl('W8_Ss-FG');
++    expect(getSharedChatPath(` ${link}/?source=copy#top `)).toBe('/share/W8_Ss-FG');
++  });
++
++  it.each([
++    'invalid',
++    '/chat/share/id',
++    'https://elsewhere.test/chat/share/id',
++    'http://user@localhost:3080/chat/share/id',
++    'http://localhost:3080/share/id',
++    'http://localhost:3080/chat/c/id',
++    'http://localhost:3080/chat/share/',
++    'http://localhost:3080/chat/share/id/more',
++    'http://localhost:3080/chat/share/a%2Fb',
++  ])('rejects %s', (value) => {
++    expect(getSharedChatPath(value)).toBeNull();
++  });
++});
+diff --git a/client/src/utils/share.ts b/client/src/utils/share.ts
+index 1be1aea..b770260 100644
+--- a/client/src/utils/share.ts
++++ b/client/src/utils/share.ts
+@@ -4,3 +4,26 @@ export const buildShareLinkUrl = (shareId: string): string => {
+   const baseURL = apiBaseUrl();
+   return new URL(`${baseURL}/share/${shareId}`, window.location.origin).toString();
+ };
++
++/** Return a router-relative path only for a share created by this deployment. */
++export function getSharedChatPath(value: string): string | null {
++  let link: URL;
++  try {
++    link = new URL(value.trim());
++  } catch {
++    return null;
++  }
++
++  const prefix = new URL(buildShareLinkUrl(''));
++  if (
++    link.origin !== prefix.origin ||
++    link.username ||
++    link.password ||
++    !link.pathname.startsWith(prefix.pathname)
++  ) {
++    return null;
++  }
++
++  const match = /^([\w-]+)\/?$/.exec(link.pathname.slice(prefix.pathname.length));
++  return match ? `/share/${match[1]}` : null;
 +}
 diff --git a/client/vite.config.ts b/client/vite.config.ts
 index 5ed9b30..eeed398 100644
