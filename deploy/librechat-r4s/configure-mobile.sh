@@ -17,6 +17,8 @@ run_compose() {
     if [ -f compose.r2.yaml ]; then set -- -f compose.r2.yaml "$@"; fi
     docker compose --project-directory "$PWD" -f compose.yaml "$@"
 }
+exec 9>.pwa-release.lock
+flock -n 9 || { echo "Another mobile release is active." >&2; exit 1; }
 run_compose config --quiet
 task_mobile_backup=$(mktemp -d .mobile-backup.XXXXXX)
 task_mobile_owned='compose.mobile.yaml .librechat-mobile-index.html mobile-viewport.js mobile-viewport.css mobile-composer.js'
@@ -146,3 +148,18 @@ run_compose exec -T librechat node -e '
 ' "$task_mobile_revision" "$(cat "$task_mobile_source/mobile-viewport.js" "$task_mobile_source/mobile-viewport.css" "$task_mobile_source/mobile-composer.js" | sha256sum | cut -d ' ' -f 1)"
 task_mobile_complete=1
 printf 'iPhone viewport and touch-opened attachment menu configured. Backup: %s\n' "$task_mobile_backup"
+
+if [ -f "$task_mobile_source/maintain-pwa-releases.cjs" ]; then
+    # Maintenance failure must never roll back a healthy deployment.
+    task_mobile_live=$(run_compose ps -q librechat)
+    task_mobile_mount=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/client/dist"}}{{.Source}}{{end}}{{end}}' "$task_mobile_live")
+    task_mobile_prior=
+    if [ -f "$task_mobile_backup/compose.mobile.yaml" ]; then
+        task_mobile_prior=$(sed -n 's|^      - \./\(\.pwa-client\.[a-zA-Z0-9]*\):/app/client/dist:ro$|\1|p' "$task_mobile_backup/compose.mobile.yaml")
+    fi
+    if [ "$task_mobile_mount" = "$PWD/$task_mobile_dist" ] && [ -n "$task_mobile_dist" ]; then
+        docker run --rm --network none --read-only --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges \
+            -v "$PWD:/project" -v "$task_mobile_source/maintain-pwa-releases.cjs:/maintenance.cjs:ro" \
+            --entrypoint node "$(docker inspect -f '{{.Image}}' "$task_mobile_live")" /maintenance.cjs "$task_mobile_dist" "$task_mobile_prior"
+    fi
+fi

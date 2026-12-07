@@ -3,6 +3,27 @@ const { randomUUID, createHash } = require('node:crypto');
 const fs = require('node:fs');
 const { PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
 
+async function restoreRecords(scratch, id, file, refs) {
+  await scratch.insertOne({ _id: id + '/file', run: id, file });
+  const groups = new Map();
+  for (const ref of refs) {
+    const row = ref.collection + '/' + String(ref.id);
+    const doc = groups.get(row) || { _id: id + '/' + row, run: id, messageId: ref.messageId, conversationId: ref.conversationId };
+    doc[ref.field] ||= [];
+    doc[ref.field][ref.index] = ref.field === 'content' ? { type: 'image_file', image_file: ref.ref } : ref.ref;
+    groups.set(row, doc);
+  }
+  if (groups.size) await scratch.insertMany([...groups.values()]);
+  for (const ref of refs) {
+    const row = await scratch.findOne({ _id: id + '/' + ref.collection + '/' + String(ref.id) });
+    const entry = row?.[ref.field]?.[ref.index];
+    if ((entry?.image_file || entry)?.file_id !== file.file_id || row.messageId !== ref.messageId || row.conversationId !== ref.conversationId) throw Error('Reference restore mismatch');
+  }
+  const restored = await scratch.findOne({ _id: id + '/file' });
+  if (!restored.file._id.equals(file._id) || restored.file.file_id !== file.file_id) throw Error('File record restore mismatch');
+  return restored;
+}
+
 async function restoreDrill({ db, s3, bucket, manifest, localImage }) {
   if (!manifest.refs?.length) return false;
   const id = randomUUID();
@@ -21,23 +42,7 @@ async function restoreDrill({ db, s3, bucket, manifest, localImage }) {
     catch (error) { if (error.$metadata?.httpStatusCode !== 412) throw error; conditionEnforced = true; }
     if (!conditionEnforced) throw Error('R2 did not enforce the ETag condition');
     const file = { ...manifest.file, storageKey: key };
-    await scratch.insertOne({ _id: id + '/file', run: id, file });
-    const groups = new Map();
-    for (const ref of manifest.refs) {
-      const row = ref.collection + '/' + String(ref.id);
-      const doc = groups.get(row) || { _id: id + '/' + row, run: id, messageId: ref.messageId, conversationId: ref.conversationId };
-      doc[ref.field] ||= [];
-      doc[ref.field][ref.index] = ref.field === 'content' ? { type: 'image_file', image_file: ref.ref } : ref.ref;
-      groups.set(row, doc);
-    }
-    await scratch.insertMany([...groups.values()]);
-    for (const ref of manifest.refs) {
-      const row = await scratch.findOne({ _id: id + '/' + ref.collection + '/' + String(ref.id) });
-      const entry = row?.[ref.field]?.[ref.index];
-      if ((entry?.image_file || entry)?.file_id !== file.file_id || row.messageId !== ref.messageId || row.conversationId !== ref.conversationId) throw Error('Reference restore mismatch');
-    }
-    const restored = await scratch.findOne({ _id: id + '/file' });
-    if (!restored.file._id.equals(file._id) || restored.file.file_id !== file.file_id) throw Error('File record restore mismatch');
+    const restored = await restoreRecords(scratch, id, file, manifest.refs);
     const read = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: restored.file.storageKey }));
     const hash = createHash('sha256');
     for await (const chunk of read.Body) hash.update(chunk);
@@ -48,4 +53,4 @@ async function restoreDrill({ db, s3, bucket, manifest, localImage }) {
     if (etag) await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key, IfMatch: etag }));
   }
 }
-module.exports = { restoreDrill };
+module.exports = { restoreDrill, restoreRecords };

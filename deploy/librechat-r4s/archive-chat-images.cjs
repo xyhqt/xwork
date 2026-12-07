@@ -12,6 +12,7 @@ const run = promisify(execFile);
 const bucket = process.env.AWS_BUCKET_NAME;
 const cloudDir = '/Xwork-Chat-Backup/archive';
 const bin = '/pan/aliyunpan';
+const { archiveLocalFiles } = require('./archive-local-files.cjs');
 const { restoreDrill } = require('./image-restore-drill.cjs');
 const { due, expireOne } = require('./image-retention.cjs');
 const serialize = value => mongoose.mongo.BSON.EJSON.stringify(value, { relaxed: false });
@@ -26,16 +27,16 @@ async function digest(file) {
   for await (const block of createReadStream(file)) h.update(block);
   return h.digest('hex');
 }
-async function download(dir, name) {
-  await pan(['download', '--np', '--retry', '1', '--saveto', dir, cloudDir + '/' + name]);
+async function download(dir, name, remote = cloudDir) {
+  await pan(['download', '--np', '--retry', '1', '--saveto', dir, remote + '/' + name]);
   // The CLI mirrors the absolute drive directory under --saveto.
-  return path.join(dir, cloudDir, name);
+  return path.join(dir, remote, name);
 }
-async function copyAndCheck(dir, name) {
+async function copyAndCheck(dir, name, remote = cloudDir) {
   const file = path.join(dir, name);
   const back = await fs.mkdtemp(path.join(dir, 'download-'));
-  await pan(['upload', '--np', '--retry', '1', '--skip', file, cloudDir]);
-  const restored = await download(back, name);
+  await pan(['upload', '--np', '--retry', '1', '--skip', file, remote]);
+  const restored = await download(back, name, remote);
   if (await digest(restored) !== await digest(file)) throw Error('Cloud verification failed');
 }
 function snapshot(row) {
@@ -43,7 +44,7 @@ function snapshot(row) {
   // File paths may be short-lived signed URLs. The R2 key is canonical.
   return rest;
 }
-async function references(db, f) {
+async function references(db, f, snapshotRef = snapshot) {
   const rows = [];
   const match = { user: { $in: [f.user, String(f.user)] }, $or: [
     { 'files.file_id': f.file_id }, { 'attachments.file_id': f.file_id },
@@ -56,7 +57,7 @@ async function references(db, f) {
       for (const field of ['files', 'attachments', 'content']) {
         for (const [index, entry] of (doc[field] || []).entries()) {
           const ref = field === 'content' ? entry?.image_file : entry;
-          if (ref?.file_id === f.file_id) rows.push({ collection, id: doc._id, messageId: doc.messageId, conversationId: doc.conversationId, field, index, ref: snapshot(ref) });
+          if (ref?.file_id === f.file_id) rows.push({ collection, id: doc._id, messageId: doc.messageId, conversationId: doc.conversationId, field, index, ref: snapshotRef(ref) });
         }
       }
     }
@@ -83,7 +84,8 @@ async function archive(db, f, inspect) {
   const previous = await states.findOne({ _id: f._id });
   const metadata = { file: snapshot(f), refs, etag: head.ETag };
   const revision = fingerprint(metadata);
-  if (inspect || previous?.revision === revision) return false;
+  if (previous?.revision === revision) return 'unchanged';
+  if (inspect) return 'pending';
   const dir = await fs.mkdtemp('/tmp/image-');
   try {
     let sha256 = previous?.sha256;
@@ -102,7 +104,7 @@ async function archive(db, f, inspect) {
     await copyAndCheck(dir, manifestName);
     await states.updateOne({ _id: f._id }, { $set: { fileId: f.file_id, filename: f.filename, storageKey: f.storageKey,
       etag: head.ETag, sha256, revision, imageName, manifestName, verifiedAt: new Date() } }, { upsert: true });
-    return true;
+    return 'copied';
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
 async function verifyCloud(copy, restore) {
@@ -125,11 +127,11 @@ async function verifyCloud(copy, restore) {
 }
 async function verifyRestoreOnce(db) {
   const settings = db.collection('xwork_image_retention');
-  if (await settings.findOne({ _id: 'verification', restoreVerified: true })) return;
+  if (await settings.findOne({ _id: 'verification', restoreVerified: true })) return true;
   for await (const copy of db.collection('xwork_image_backups').find()) {
     if (await verifyCloud(copy, true)) {
       await settings.updateOne({ _id: 'verification' }, { $set: { restoreVerified: true, verifiedAt: new Date(), testedFile: copy._id } }, { upsert: true });
-      return;
+      return true;
     }
   }
 }
@@ -156,20 +158,38 @@ async function clean(db, filter) {
 }
 async function main() {
   const inspect = process.argv.includes('--inspect');
-  await mongoose.connect(process.env.MONGO_URI, { maxPoolSize: 2 });
-  let checked = 0, copied = 0, errors = 0;
+  await mongoose.connect(process.env.MONGO_URI, { maxPoolSize: 2, connectTimeoutMS: 20000, serverSelectionTimeoutMS: 45000 });
+  let checked = 0, copied = 0, unchanged = 0, skipped = 0, errors = 0;
   try {
-    if (!inspect) await pan(['mkdir', cloudDir]).catch(() => {});
     const db = mongoose.connection.db;
+    const localOnly = process.argv.includes('--video-drill');
+    const local = await archiveLocalFiles(db, { inspect, localOnly, pan, digest, download, copyAndCheck, fingerprint, serialize, references });
+    console.log(JSON.stringify({ localAttachments: local }));
+    if (local.errors) process.exitCode = 1;
+    if (localOnly) return;
+    if (!inspect) await pan(['mkdir', cloudDir]).catch(() => {});
     const filter = { source: 's3', type: /^image\//, context: { $in: ['image_generation', 'message_attachment'] } };
     for await (const f of db.collection('files').find(filter)) {
       checked++;
-      try { if (await archive(db, f, inspect)) copied++; }
-      catch (error) { errors++; console.error('Archive failed for', String(f._id), error.name); }
+      try {
+        const state = await archive(db, f, inspect);
+        if (state === 'copied') copied++;
+        else if (state === 'unchanged') unchanged++;
+        else if (!state) skipped++;
+      } catch (error) { errors++; console.error('Archive failed for', String(f._id), error.name); }
     }
-    if (!inspect && !errors) { await verifyRestoreOnce(db); await clean(db, filter); }
-    console.log(JSON.stringify({ checked, copied, errors, inspect }));
-    if (errors) process.exitCode = 1;
+    let restored = false;
+    if (!inspect && !errors) {
+      restored = !!await verifyRestoreOnce(db);
+      if (restored) await clean(db, filter);
+    }
+    const verifiedRows = await db.collection('xwork_image_backups').countDocuments({ verifiedAt: { $exists: true } });
+    console.log(JSON.stringify({ checked, copied, unchanged, skipped, errors, inspect, verifiedRows, restored }));
+    if (errors || (!inspect && copied + unchanged > 0 && !restored)) process.exitCode = 1;
   } finally { await mongoose.disconnect(); }
 }
-main().catch(error => { console.error('Archive failed:', error.name); process.exitCode = 1; });
+main().catch(error => {
+  const location = error.stack?.match(/\/(?:app|app\/node_modules)\/[^ ()]+:\d+:\d+/)?.[0];
+  console.error('Archive failed:', error.name, error.code ?? '', error.cause?.code ?? '', location ?? '');
+  process.exitCode = 1;
+});

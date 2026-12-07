@@ -2467,7 +2467,7 @@ index 1be1aea..41a40fa 100644
 +  }
 +}
 diff --git a/client/vite.config.ts b/client/vite.config.ts
-index 5ed9b30..eeed398 100644
+index 5ed9b30..061e3aa 100644
 --- a/client/vite.config.ts
 +++ b/client/vite.config.ts
 @@ -105,7 +105,7 @@ export default defineConfig(({ command }) => ({
@@ -2479,6 +2479,32 @@ index 5ed9b30..eeed398 100644
        devOptions: {
          enabled: false, // disable service worker registration in development mode
        },
+@@ -129,6 +129,8 @@ export default defineConfig(({ command }) => ({
+           'assets/rum.*.js',
+           'assets/locale-*.js',
+           'assets/query-devtools*.js',
++          'assets/mermaid.*.js',
++          'assets/heic-converter.*.js',
+         ],
+         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+         /**
+@@ -146,6 +148,16 @@ export default defineConfig(({ command }) => ({
+          * have no working code of their own to recover with. */
+         importScripts: ['sw-heal.js'],
+         runtimeCaching: [
++          {
++            urlPattern: ({ sameOrigin, url }) =>
++              sameOrigin && /\/assets\/(?:mermaid|heic-converter)\.[\w-]{8}\.js$/.test(url.pathname),
++            handler: 'CacheFirst',
++            options: {
++              cacheName: 'optional-media-chunks',
++              cacheableResponse: { statuses: [200] },
++              expiration: { maxEntries: 12, maxAgeSeconds: 30 * 24 * 60 * 60 },
++            },
++          },
+           {
+             urlPattern: ({ url }) => /\/assets\/locale-[^/]+\.js$/.test(url.pathname),
+             handler: 'StaleWhileRevalidate',
 diff --git a/packages/chat/src/components/composer/Palette.tsx b/packages/chat/src/components/composer/Palette.tsx
 index 70abfd0..1ad76db 100644
 --- a/packages/chat/src/components/composer/Palette.tsx
