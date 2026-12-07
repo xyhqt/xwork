@@ -83,10 +83,10 @@ async function archiveOne(db, file, io, root) {
 async function archiveLocalFiles(db, io, uploadRoot = '/xwork-uploads') {
   const status = { checked: 0, copied: 0, skipped: 0, errors: 0 };
   const filter = { source: 'local', filepath: /^\/uploads\// };
-  if (io.localOnly) filter.type = /^video\//;
+  if (io.videoDrill) filter.type = /^video\//;
   if (!io.inspect) await io.pan(['mkdir', remote]);
   const checks = db.collection('xwork_attachment_restore_status');
-  let needDrill = !io.inspect && (io.localOnly || !await checks.findOne({ _id: 'video' }));
+  let needDrill = !io.inspect && (io.videoDrill || !await checks.findOne({ _id: 'video' }));
   for await (const file of db.collection('files').find(filter).sort({ _id: 1 })) {
     status.checked++;
     try {
@@ -98,11 +98,11 @@ async function archiveLocalFiles(db, io, uploadRoot = '/xwork-uploads') {
         await checks.updateOne({ _id: 'video' }, { $set: evidence }, { upsert: true });
         status.restoredReferences = evidence.references;
         needDrill = false;
-        if (io.localOnly) break;
+        if (io.videoDrill) break;
       }
     } catch (error) { status.errors++; console.error('Local attachment backup failed', String(file._id), error.code || error.name); }
   }
-  if (io.localOnly && needDrill) status.errors++;
+  if (io.videoDrill && needDrill) status.errors++;
   return status;
 }
 module.exports = { archiveLocalFiles };

@@ -14,7 +14,7 @@ exec 8>.image-probe/archive.lock
 flock -n 8 || { echo "Archive already running" >&2; exit 1; }
 mode=${1:-nightly}
 case "$mode" in
---video-drill) [ -s .image-probe/first.ok ] || { echo 'First drive round trip is required.' >&2; exit 1; };;
+--video-drill|--local-only) [ -s .image-probe/first.ok ] || { echo 'First drive round trip is required.' >&2; exit 1; };;
 --inspect|nightly) ;;
 *) exit 2;;
 esac

@@ -162,11 +162,11 @@ async function main() {
   let checked = 0, copied = 0, unchanged = 0, skipped = 0, errors = 0;
   try {
     const db = mongoose.connection.db;
-    const localOnly = process.argv.includes('--video-drill');
-    const local = await archiveLocalFiles(db, { inspect, localOnly, pan, digest, download, copyAndCheck, fingerprint, serialize, references });
+    const videoDrill = process.argv.includes('--video-drill');
+    const local = await archiveLocalFiles(db, { inspect, videoDrill, pan, digest, download, copyAndCheck, fingerprint, serialize, references });
     console.log(JSON.stringify({ localAttachments: local }));
     if (local.errors) process.exitCode = 1;
-    if (localOnly) return;
+    if (videoDrill || process.argv.includes('--local-only')) return;
     if (!inspect) await pan(['mkdir', cloudDir]).catch(() => {});
     const filter = { source: 's3', type: /^image\//, context: { $in: ['image_generation', 'message_attachment'] } };
     for await (const f of db.collection('files').find(filter)) {

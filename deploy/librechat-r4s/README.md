@@ -433,6 +433,6 @@ R4S 的 `backup-bin/` 存放已授权的 aliyunpan 客户端和账号配置，�
 
 恢复演练从云盘重新下载原图与清单，使用独立 R2 键和 Mongo 测试记录还原文件及引用位置，验证内容和 R2 条件删除行为。演练通过后可在「管理后台 → 图片管理」选择保留期限。默认永久保留。有限期限从上传时刻计算，只针对启用之后上传的普通聊天图片；切回永久保留后再次开启，会从新启用时间起算。每次清理先检查云盘空间、回读副本与清单、比对当前 R2 版本，再条件删除。云盘副本保留。隔天授权失败或容量不足时，先检查 `.image-probe/nightly.log`，在设备上恢复授权或空间，再运行相同脚本重试。
 
-本地附件备份读取聊天容器挂载的上传数据卷。任务只读原件，排除临时对话和到期待删文件，将普通视频和文件连同文件记录、文件夹相对路径、消息引用写入阿里云盘私有目录 `/Xwork-Chat-Backup/local-attachments`。内容和清单按版本保存并下载校验。首次单图云盘探针通过后，可以执行 `sh archive-chat-images.sh --video-drill`，用一条已有视频在隔离目录和临时数据库记录中验证恢复。日常任务沿用隔天授权验证门槛，失败时退避重试，总共最多尝试三次，执行 `sh archive-chat-images.sh --status` 可查看运行状态及最近一次归档统计。本地附件备份不参与图片到期清理。更新时一起安装 `archive-local-files.cjs`、`image-restore-drill.cjs`、`archive-chat-images.cjs` 和 `archive-chat-images.sh`。
+本地附件备份读取聊天容器挂载的上传数据卷。任务只读原件，排除临时对话和到期待删文件，将普通视频和文件连同文件记录、文件夹相对路径、消息引用写入阿里云盘私有目录 `/Xwork-Chat-Backup/local-attachments`。内容和清单按版本保存并下载校验。首次单图云盘探针通过后，可以执行 `sh archive-chat-images.sh --video-drill`，用一条已有视频在隔离目录和临时数据库记录中验证恢复。`--local-only` 可单独执行所有普通本地附件的增量备份。日常任务沿用隔天授权验证门槛，失败时退避重试，总共最多尝试三次，执行 `sh archive-chat-images.sh --status` 可查看运行状态及最近一次归档统计。本地附件备份不参与图片到期清理。更新时一起安装 `archive-local-files.cjs`、`image-restore-drill.cjs`、`archive-chat-images.cjs` 和 `archive-chat-images.sh`。
 
 PWA 首次安装按需加载流程图和 HEIC 转换器，用过的组件加入离线缓存。将构建输出中的 `maintain-pwa-releases.cjs` 与安装脚本放在同一暂存目录，安装脚本在健康检查通过后核对运行中的挂载和回滚配置。内容与权限一致的历史静态资源通过硬链接共用空间，当前版本与上一个回滚版本保留原文件。未被运行配置或回滚配置引用的旧目录移入 `.pwa-retired/`，可以按原目录名移回。
