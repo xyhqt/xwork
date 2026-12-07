@@ -204,6 +204,20 @@ sh /root/xwork-chat/侧栏暂存目录/configure-sidebar.sh /root/xwork-chat
 
 容器日志按 5 MiB × 2 轮转。LibreChat 自身日志和用户头像等应用数据仍在 Docker volumes 中，应定期检查其占用；不要把轮转限制理解成整个服务的磁盘上限。停止服务使用 `docker compose stop`，保留数据。删除 volumes 会丢失对应应用数据。
 
+### iPhone PWA 键盘与“+”菜单
+
+`mobile-viewport.js` 与 `mobile-viewport.css` 同步 iPhone/iPad 聊天布局的可见视口，处理键盘弹出、收起、横竖屏和返回前台。`mobile-composer.js` 处理原生“+”菜单的焦点：触摸打开时将原生搜索框的自动聚焦转交给菜单本身，不唤起软键盘；正在输入时点击“+”会收起键盘。主动点击菜单搜索框时仍可输入，桌面及硬件键盘打开方式沿用原生聚焦。菜单限制在可见视口内，内容较多时可滚动，不改写草稿、上传逻辑或消息记录。
+
+将 `mobile-viewport.js`、`mobile-viewport.css`、`mobile-composer.js`、`prepare-mobile.cjs`、`compose.mobile.yaml` 和 `configure-mobile.sh` 放到 R4S 的独立暂存目录，再执行：
+
+```sh
+sh /root/xwork-chat/移动适配暂存目录/configure-mobile.sh /root/xwork-chat
+```
+
+脚本从当前挂载的 HTML 派生，保留已有入口和侧栏定制；若已启用侧栏覆盖，会同步更新两份 HTML，避免后面的挂载遮盖本次修改。先备份、校验并检查部署是否被并发修改，再保留现有 R2、图片管理、快速入口、侧栏和 AI 管理覆盖文件重建容器。启动后验证实际返回的 HTML 和三项适配资源内容版本，失败时恢复文件并重建；备份位于 `.mobile-backup.*`，不删除数据卷。此操作会短暂重启服务，应结束正在生成的回复后执行。
+
+后续重建服务需保留 `-f compose.mobile.yaml` 及其他正在使用的覆盖文件。修改任何适配资源后重新运行脚本，生成新的内容版本号。统一部署后仍需用 iPhone 在 Safari 和主屏幕 PWA 中分别验收：键盘关闭时点击“+”、输入过程中点击“+”、主动搜索、关闭并反复打开菜单、选择/取消上传、多行中文草稿、横竖屏与返回前台。桌面浏览器的视口与焦点模拟不能替代真机软键盘验收。
+
 ### 切换聊天模型
 
 聊天页顶部的模型名称是切换入口。模板使用 `librechat.yaml` 的 `modelSpecs` 直接展示四个型号，顺序为 `gpt-6-luna`、`gpt-6.2-sol`、`gpt-5.4`、`gpt-5.4-mini`；新建聊天默认选择 `gpt-6-luna`，仍可手动切换。已有聊天保留自身的模型。R4S `.env` 的后端模型列表保持相同顺序：

@@ -1,0 +1,40 @@
+/* Activated by mobile-viewport.js only for the iOS chat shell. */
+html[data-xwork-ios-viewport],
+html[data-xwork-ios-viewport] body {
+    overflow: hidden;
+    overscroll-behavior: none;
+}
+
+html[data-xwork-ios-viewport] #root {
+    position: fixed;
+    top: var(--xwork-viewport-top, 0px);
+    left: 0;
+    width: 100%;
+    height: var(--xwork-viewport-height, 100%);
+    min-height: 0;
+}
+
+html[data-xwork-ios-viewport] [data-xwork-viewport-shell] {
+    height: var(--xwork-shell-height) !important;
+    min-height: 0;
+}
+
+/* Prevent focus zoom from magnifying a small composer font on iPhone. Pinch
+   zoom stays available: the viewport meta tag is not restricted. */
+html[data-xwork-ios-viewport] #prompt-textarea {
+    font-size: max(1em, 16px);
+}
+
+html[data-xwork-ios-viewport] input[data-testid="composer-palette-search"] {
+    font-size: max(1em, 16px);
+}
+
+[data-xwork-composer-palette] {
+    max-height: calc(var(--xwork-viewport-height, 100dvh) - 16px);
+    translate: 0 var(--xwork-palette-shift, 0px);
+}
+
+[data-xwork-composer-palette] .composer-palette-rows {
+    min-height: 0;
+    overflow-y: auto;
+}

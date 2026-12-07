@@ -1,0 +1,9 @@
+# Optional iPhone Safari/PWA keyboard fix; prepare the derived HTML first.
+# Keep this overlay on every subsequent service recreation.
+services:
+  librechat:
+    volumes:
+      - ./.librechat-mobile-index.html:/app/client/dist/index.html:ro
+      - ./mobile-viewport.js:/app/client/dist/xwork-mobile-viewport.js:ro
+      - ./mobile-viewport.css:/app/client/dist/xwork-mobile-viewport.css:ro
+      - ./mobile-composer.js:/app/client/dist/xwork-mobile-composer.js:ro
