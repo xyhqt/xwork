@@ -1,0 +1,5 @@
+# Derived from the mounted HTML so other HTML customizations remain intact.
+services:
+  librechat:
+    volumes:
+      - ./.librechat-sidebar-index.html:/app/client/dist/index.html:ro

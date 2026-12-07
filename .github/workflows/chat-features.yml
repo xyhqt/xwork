@@ -23,6 +23,8 @@ jobs:
       - name: Check scripts and feature behavior
         run: |
           for script in deploy/librechat-r4s/*.sh; do sh -n "$script"; done
+          node --check deploy/librechat-r4s/sidebar-layout.js
+          node --check deploy/librechat-r4s/prepare-sidebar.cjs
           node --test deploy/librechat-r4s/chat-features.test.cjs deploy/librechat-r4s/provision-unified-chat.test.cjs deploy/librechat-r4s/chat-entry.test.cjs deploy/librechat-r4s/chat-entry-client.test.cjs
       - name: Check pinned LibreChat schema
         run: |

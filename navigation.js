@@ -219,12 +219,11 @@
         if (value && !mobile.matches && state.sidebarCollapsed) { state.sidebarCollapsed = false; persist(); }
         render();
     }
-    function setMainInert(value) {
-        for (const selector of ['.site-header', '.tool-nav', '.workspace-layout', 'footer']) document.querySelector(selector).inert = value;
-    }
-    function closeAllTools() {
-        screen.hidden = true; document.body.style.overflow = ''; setMainInert(false); setEditing(false);
-        if (mobile.matches) $('all-tools-open').focus({ preventScroll: true });
+    function closeAllTools({ returnFocus = true } = {}) {
+        screen.hidden = true;
+        $('all-tools-open').setAttribute('aria-expanded', 'false');
+        setEditing(false);
+        if (returnFocus && mobile.matches) $('all-tools-open').focus({ preventScroll: true });
     }
     function openFolderDialog(folder = null) {
         closeFlyout(false); editingFolder = folder?.id || null; dialogOpener = document.activeElement;
@@ -315,15 +314,24 @@
         changed(editingFolder ? '文件夹名称已保存。' : '文件夹已创建，可在编辑状态下移入功能。'); dialog.close();
     });
     $('all-tools-open').addEventListener('click', () => {
-        closeFlyout(false); screen.hidden = false; document.body.style.overflow = 'hidden'; setMainInert(true); $('all-tools-back').focus();
+        if (!screen.hidden) { closeAllTools(); return; }
+        closeFlyout(false); screen.hidden = false;
+        $('all-tools-open').setAttribute('aria-expanded', 'true');
+        $('all-tools-back').focus();
     });
     $('all-tools-back').addEventListener('click', closeAllTools);
-    screen.addEventListener('keydown', event => { if (event.key === 'Escape') closeAllTools(); });
     $('folder-flyout-close').addEventListener('click', () => closeFlyout());
     document.addEventListener('pointerdown', event => {
+        if (!screen.hidden && !dialog.open && !screen.contains(event.target) && !$('all-tools-open').contains(event.target)) {
+            closeAllTools({ returnFocus: false });
+        }
         if (!flyout.hidden && !flyout.contains(event.target) && !flyoutAnchor?.contains(event.target)) closeFlyout(false);
     });
-    document.addEventListener('keydown', event => { if (event.key === 'Escape' && !flyout.hidden) { closeFlyout(); event.preventDefault(); } });
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || dialog.open) return;
+        if (!flyout.hidden) { closeFlyout(); event.preventDefault(); }
+        else if (!screen.hidden) { closeAllTools(); event.preventDefault(); }
+    });
     document.addEventListener('input', event => {
         if (event.target.closest('.workspace-layout')) noteInteraction();
     });

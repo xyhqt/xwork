@@ -18,3 +18,5 @@ ai-policy.cjs
 prepare-ai.cjs
 configure-ai.sh
 compose.ai.yaml
+.librechat-sidebar-index.html
+.sidebar-layout-backup.*/

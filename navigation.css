@@ -58,7 +58,14 @@ body > .container { width: 100%; max-width: none; margin: 0; padding-left: 24px;
 }
 @media (max-width: 800px) {
     .workspace-layout { display: block; }
-    .all-tools-screen { padding-top: max(12px, env(safe-area-inset-top)); }
+    .all-tools-screen {
+        inset: 0 auto 0 0;
+        width: min(320px, calc(100vw - 56px));
+        padding-top: max(12px, env(safe-area-inset-top));
+        border-right: 1px solid var(--line);
+        box-shadow: 8px 0 24px #17223514;
+        overscroll-behavior: contain;
+    }
     .all-tools-screen .feature-select, .all-tools-screen .folder-toggle { min-height: 48px; font-size: 16px; }
     .all-tools-screen .feature-order-controls button { min-width: 44px; min-height: 44px; }
     .all-tools-screen .feature-move { min-height: 48px; font-size: 16px; }

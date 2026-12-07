@@ -30,6 +30,7 @@ fi
 if [ -f compose.admin-images.yaml ]; then task_feature_admin=1; fi
 run_compose() {
     if [ -f .ai-admin-enabled ] && [ -f compose.ai.yaml ]; then set -- -f compose.ai.yaml "$@"; fi
+    if [ -f compose.sidebar.yaml ] && [ -f .librechat-sidebar-index.html ]; then set -- -f compose.sidebar.yaml "$@"; fi
     if [ -f compose.mobile.yaml ] && [ -f .librechat-mobile-index.html ]; then set -- -f compose.mobile.yaml "$@"; fi
     if [ -f compose.entry.yaml ]; then set -- -f compose.entry.yaml "$@"; fi
     if [ "$task_feature_admin" = 1 ]; then set -- -f compose.admin-images.yaml "$@"; fi
