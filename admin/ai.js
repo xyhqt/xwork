@@ -1,7 +1,10 @@
 'use strict';
 window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) => {
     const root = document.getElementById('ai-root');
-    const models = ['gpt-6-luna', 'gpt-6.2-sol', 'gpt-5.4', 'gpt-5.4-mini'];
+    const modelKey = m => m.provider === 'openAI' ? m.model : `${m.provider}:${m.model}`;
+    const catalog = () => draft?.models.catalog || [];
+    const emptyModel = () => ({ provider:'openAI', model:'', label:'', description:'' });
+    let newModel = emptyModel();
     const features = { chat: '聊天', generate: '生成图片', edit: '修改图片', search: '联网搜索', createAgents: '创建私人 Agent' };
     const kinds = { chat: '聊天提交次数', image: '生图与改图调用次数', search: '搜索工具调用次数' };
     const providers = { openAI: 'OpenAI', anthropic: 'Claude', google: 'Gemini' };
@@ -11,7 +14,7 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
     const element = (tag, text, className) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (className) e.className = className; return e; };
     const button = (label, action, className = '') => { const e = element('button', label, className); e.type = 'button'; e.addEventListener('click', action); return e; };
     function note(parent, text) { parent.append(element('p', text, 'notice')); }
-    function field(parent, label, value, onChange, { type = 'text', options, min, max, hint } = {}) {
+    function field(parent, label, value, onChange, { type = 'text', options, min, max, maxLength, hint } = {}) {
         const wrap = element('label', undefined, 'ai-field'); wrap.append(element('span', label));
         const input = element(options ? 'select' : type === 'textarea' ? 'textarea' : 'input');
         if (options) for (const [v, text] of options) { const option = element('option', text); option.value = v; input.append(option); }
@@ -19,6 +22,7 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
         if (type === 'checkbox') input.checked = !!value; else input.value = value ?? '';
         if (min !== undefined) input.min = min;
         if (max !== undefined) { if (type === 'textarea') input.maxLength = max; else input.max = max; }
+        if (maxLength !== undefined) input.maxLength = maxLength;
         input.disabled = saving; input.setAttribute('aria-label', label);
         if (type === 'password') { input.autocomplete = 'new-password'; input.placeholder = '留空保留现有 Key'; input.maxLength = 512; }
         input.addEventListener(options || type === 'checkbox' ? 'change' : 'input', () => onChange(type === 'checkbox' ? input.checked : type === 'number' ? input.value === '' ? null : Number(input.value) : input.value));
@@ -39,7 +43,7 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
     }
     function reset() {
         epoch++; snapshot = null; draft = null; userDraft = null; selected = ''; loading = false; saving = false; dirty = userDirty = false;
-        keys = {}; restores = {}; root.replaceChildren();
+        keys = {}; restores = {}; newModel = emptyModel(); root.replaceChildren();
     }
     async function load(force = false) {
         if (!context().ready || loading || snapshot && !force) return;
@@ -49,7 +53,7 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
         try {
             const result = await api('ai');
             if (expected !== epoch || identity !== context().generation) return;
-            snapshot = result; draft = structuredClone(result.settings); dirty = userDirty = false; keys = {}; restores = {};
+            snapshot = result; draft = structuredClone(result.settings); dirty = userDirty = false; keys = {}; restores = {}; newModel = emptyModel();
             if (!result.users.some(u => u.id === selected)) selected = result.users[0]?.id || '';
             userDraft = structuredClone(result.users.find(u => u.id === selected)?.policy || null); render();
         } catch (err) {
@@ -61,7 +65,8 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
     }
     async function save() {
         if (saving || !snapshot) return;
-        if (new Set(draft.models.order).size !== models.length) { notify('模型顺序不能重复，请为四个位置选择不同模型。', true); return; }
+        if (newModel.model.trim() || newModel.label.trim() || newModel.description.trim()) { notify('请先点击“新增模型”，或清空尚未添加的模型信息。', true); return; }
+        if (new Set(draft.models.order).size !== draft.models.order.length) { notify('模型顺序不能重复。', true); return; }
         if (!draft.models.enabled.includes(draft.models.default)) { notify('默认模型必须处于开放状态。', true); return; }
         if (Object.keys(restores).some(k => restores[k] && keys[k])) { notify('同一服务商请只选择替换 Key 或恢复设备配置其中一种。', true); return; }
         if ([...root.querySelectorAll('input')].some(input => !input.reportValidity())) return;
@@ -120,16 +125,81 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
         }
         p.append(button('保存此账号策略', savePolicy, 'primary'));
     }
+    async function removeModel(key) {
+        const entries = catalog(), entry = entries.find(m => modelKey(m) === key), expected = epoch;
+        if (!entry || entries.length <= 1) { notify('至少保留一个聊天模型。', true); return; }
+        const replacement = draft.models.order.find(k => k !== key && draft.models.enabled.includes(k) &&
+            draft.models.providers.includes(entries.find(m => modelKey(m) === k)?.provider) && snapshot.keyStatus[entries.find(m => modelKey(m) === k)?.provider]?.configured);
+        if (draft.models.default === key && !replacement) { notify('请先开放另一个可用模型，再删除当前默认模型。', true); return; }
+        const text = `从聊天列表删除 ${entry.label}？历史对话会保留，新的调用将停用。${draft.models.default === key ? `默认模型将改为 ${entries.find(m => modelKey(m) === replacement).label}。` : ''}保存后生效。`;
+        if (!await confirmChange(text) || expected !== epoch || !snapshot) return;
+        draft.models.catalog = entries.filter(m => modelKey(m) !== key);
+        draft.models.order = draft.models.order.filter(k => k !== key); draft.models.enabled = draft.models.enabled.filter(k => k !== key);
+        if (draft.models.default === key) draft.models.default = replacement;
+        dirty = true; render();
+    }
+    function addModel() {
+        const entry = Object.fromEntries(Object.entries(newModel).map(([k,v]) => [k, v.trim()]));
+        if (!/^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,119}$/.test(entry.model) || entry.model.startsWith('sk-') || entry.model.includes('://')) { notify('请填写有效的服务商模型 ID，不要填写 Key 或网址。', true); return; }
+        if (!entry.label || entry.label.length > 80 || entry.description.length > 300) { notify('请填写显示名称（最多 80 字），说明最多 300 字。', true); return; }
+        const key = modelKey(entry);
+        if (catalog().some(m => modelKey(m) === key)) { notify('同一服务商的模型 ID 已存在。', true); return; }
+        if (catalog().length >= 40) { notify('最多管理 40 个聊天模型。', true); return; }
+        draft.models.catalog.push(entry); draft.models.order.push(key);
+        if (draft.models.providers.includes(entry.provider) && snapshot.keyStatus[entry.provider]?.configured) draft.models.enabled.push(key);
+        newModel = emptyModel(); dirty = true; render(); notify('模型已加入草稿，保存后对用户生效。');
+    }
     function renderModels(p) {
-        note(p, '四个默认模型支持排序、隐藏和设置默认值。Claude、Gemini 还需要配置服务商 Key，缺少 Key 时不会向用户显示。');
-        const grid = element('div', undefined, 'ai-grid'); p.append(grid);
-        field(grid, '默认模型', draft.models.default, changed(v => draft.models.default = v), { options: models.map(m => [m, m]) });
-        models.forEach((model, i) => {
-            field(grid, `模型顺序 ${i + 1}`, draft.models.order[i], changed(v => draft.models.order[i] = v), { options: models.map(m => [m, m]) });
-            field(grid, `开放 ${model}`, draft.models.enabled.includes(model), changed(v => { draft.models.enabled = v ? [...new Set([...draft.models.enabled, model])] : draft.models.enabled.filter(m => m !== model); }), { type: 'checkbox' });
-        });
+        const entries = catalog();
+        if (!snapshot.capabilities?.modelCatalog || !entries.length) {
+            note(p, '聊天模型管理需要先更新 R4S 配套服务。其他 AI 设置仍可使用。');
+            field(p, '默认模型', draft.models.default, changed(v => draft.models.default = v), { options: draft.models.order.map(m => [m,m]) });
+        } else {
+            note(p, '新增时填写服务商实际提供的模型 ID，可设置显示名称、排序和默认模型。模型需支持聊天与工具调用；填写 ID 不代表 API 项目已有权限。删除会从可选列表停用，历史对话保留。');
+            field(p, '默认模型', draft.models.default, value => {
+                const entry = entries.find(m => modelKey(m) === value);
+                if (!snapshot.keyStatus[entry.provider]?.configured) { notify('请先保存此服务商 Key，再设为默认。',true); render(); return; }
+                draft.models.default = value; draft.models.providers = [...new Set([...draft.models.providers,entry.provider])]; dirty = true; render();
+            }, {
+                options: draft.models.order.filter(key => draft.models.enabled.includes(key)).map(key => [key, entries.find(m => modelKey(m) === key).label]) });
+            const list = element('div', undefined, 'ai-model-list'); p.append(list);
+            draft.models.order.forEach((key, index) => {
+                const entry = entries.find(m => modelKey(m) === key), row = element('section', undefined, 'ai-model-row'); list.append(row);
+                row.append(element('h3', `${entry.label}${draft.models.default === key ? ' · 默认' : ''}`), element('p', `${providers[entry.provider]} · ${entry.model}`, 'muted ai-model-id'));
+                const grid = element('div', undefined, 'ai-grid'); row.append(grid);
+                field(grid, `显示名称：${key}`, entry.label, changed(v => entry.label = v), { maxLength:80 });
+                field(grid, `模型说明：${key}`, entry.description, changed(v => entry.description = v), { maxLength:300 });
+                field(grid, `开放模型：${key}`, draft.models.enabled.includes(key), value => {
+                    if (!value && draft.models.default === key) { notify('请先选择其他默认模型，再停用此模型。', true); render(); return; }
+                    draft.models.enabled = value ? [...new Set([...draft.models.enabled,key])] : draft.models.enabled.filter(k => k !== key); dirty = true; render();
+                }, { type:'checkbox' });
+                if (!snapshot.keyStatus[entry.provider]?.configured) row.append(element('p', '尚未配置此服务商 Key，用户暂时看不到该模型。', 'muted'));
+                const actions = element('div', undefined, 'ai-model-actions'); row.append(actions);
+                const move = direction => { const next = index + direction; [draft.models.order[index], draft.models.order[next]] = [draft.models.order[next], draft.models.order[index]]; dirty = true; render(); };
+                const up = button('上移', () => move(-1)); up.disabled = index === 0; up.setAttribute('aria-label', `上移 ${entry.label}`);
+                const down = button('下移', () => move(1)); down.disabled = index === entries.length - 1; down.setAttribute('aria-label', `下移 ${entry.label}`);
+                const prefer = button('设为默认', () => {
+                    if (!snapshot.keyStatus[entry.provider]?.configured) { notify('请先保存此服务商 Key，再设为默认。',true); return; }
+                    draft.models.default = key; draft.models.enabled = [...new Set([...draft.models.enabled,key])];
+                    draft.models.providers = [...new Set([...draft.models.providers,entry.provider])]; dirty = true; render();
+                }); prefer.disabled = draft.models.default === key; prefer.setAttribute('aria-label', `默认使用 ${entry.label}`);
+                const remove = button('删除', () => removeModel(key)); remove.setAttribute('aria-label', `删除 ${entry.label}`);
+                actions.append(up,down,prefer,remove);
+            });
+            p.append(element('h2', '新增聊天模型'));
+            const add = element('div', undefined, 'ai-grid'); p.append(add);
+            field(add, '新模型服务商', newModel.provider, v => newModel.provider = v, { options:Object.entries(providers) });
+            field(add, '新模型 ID', newModel.model, v => {newModel.model = v; dirty = true;}, { maxLength:120, hint:'填写服务商接口中的完整模型 ID，例如 gpt-6.2-sol。' });
+            field(add, '新模型显示名称', newModel.label, v => {newModel.label = v; dirty = true;}, { maxLength:80 });
+            field(add, '新模型说明', newModel.description, v => {newModel.description = v; dirty = true;}, { maxLength:300 });
+            const addButton = button('新增模型',addModel); addButton.disabled = entries.length >= 40; p.append(addButton);
+        }
+        const grid = element('div', undefined, 'ai-grid'); p.append(element('h2','服务商开放范围'),grid);
         for (const [provider, name] of Object.entries(providers)) {
-            const input = field(grid, `开放 ${name}`, draft.models.providers.includes(provider), changed(v => draft.models.providers = v ? [...new Set([...draft.models.providers, provider])] : draft.models.providers.filter(p => p !== provider)), { type: 'checkbox' });
+            const input = field(grid, `开放 ${name}`, draft.models.providers.includes(provider), value => {
+                if (!value && entries.find(m => modelKey(m) === draft.models.default)?.provider === provider) { notify('请先选择其他服务商的默认模型。',true); render(); return; }
+                draft.models.providers = value ? [...new Set([...draft.models.providers,provider])] : draft.models.providers.filter(p => p !== provider); dirty = true;
+            }, { type:'checkbox' });
             if (provider === 'openAI') input.disabled = true;
         }
         p.append(element('h2', '服务商 Key'));
@@ -168,10 +238,10 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
         note(p, '选择 Tavily 后，搜索与网页提取一起切换。Tavily Key 在“模型与 Key”中填写。');
     }
     function renderAgent(p) {
-        field(p, '默认通用助手指令', draft.agent.instructions, changed(v => draft.agent.instructions = v), { type:'textarea', max:8000, hint:'留空恢复部署默认指令，只影响四个通用助手，不修改用户私人 Agent。' });
+        field(p, '默认通用助手指令', draft.agent.instructions, changed(v => draft.agent.instructions = v), { type:'textarea', max:8000, hint:'留空恢复部署默认指令，只影响后台管理的通用助手，不修改用户私人 Agent。' });
         const grid = element('div', undefined, 'ai-grid'); p.append(grid);
         field(grid, '自动生成聊天标题', draft.interface.autoTitle, changed(v => draft.interface.autoTitle = v), { type:'checkbox' });
-        field(grid, '标题生成模型', draft.interface.titleModel, changed(v => draft.interface.titleModel = v), { options:models.map(m=>[m,m]) });
+        field(grid, '标题生成模型', draft.interface.titleModel, changed(v => draft.interface.titleModel = v), { maxLength:120, hint:'使用 OpenAI Key，独立于聊天列表；移除聊天模型不会删除标题模型。' });
         field(grid, '开放收藏与标签', draft.interface.bookmarks, changed(v => draft.interface.bookmarks = v), { type:'checkbox' });
     }
     function renderUsage(p) {

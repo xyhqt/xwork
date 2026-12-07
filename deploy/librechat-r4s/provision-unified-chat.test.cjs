@@ -89,8 +89,13 @@ test('an explicit existing owner works without promoting an account to administr
   assert.equal(f.writes.length, 4);
 });
 
-test('the container entry point keeps its definitions when native imports replace eval module exports', async () => {
+for (const managed of [false,true]) test(`container entry point preserves definitions${managed ? ' and AI-managed models' : ''}`, async () => {
   const f = fixture(), exits = [], logs = [];
+  if (managed) {
+    await provisionUnifiedChat(f); f.writes.length = 0; f.grants.length = 0;
+    for (const agent of f.records.values()) agent.name = '后台设置的名称';
+    f.mongoose.connection = { db: { collection: () => ({ findOne: async () => ({version:3,value:{agent:{instructions:'保存的指令'}}}) }) } };
+  }
   f.mongoose.set = () => {};
   f.mongoose.connect = async () => {};
   f.mongoose.disconnect = async () => {};
@@ -113,5 +118,6 @@ test('the container entry point keeps its definitions when native imports replac
   vm.runInNewContext(source, context);
   await finished;
   assert.deepEqual(exits, [0], logs.join('\n'));
-  assert.equal(f.writes.length, 4);
+  assert.equal(f.writes.length, managed ? 0 : 4);
+  if (managed) {assert.equal(f.grants.length,0);assert.ok(logs.some(value=>value.includes('managedByAI')));}
 });
