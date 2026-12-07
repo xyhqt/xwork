@@ -30,6 +30,43 @@
             $('image-more').disabled = loading || working;
             for (const control of $('image-grid').querySelectorAll('[data-delete-image]')) control.disabled = working;
         }
+        const retention = $('retention-days'), custom = $('retention-custom');
+        let retentionLoaded = false;
+        function showRetention(value) {
+            retentionLoaded = true;
+            const days = value.days == null ? '' : String(value.days);
+            retention.value = ['', '30', '90'].includes(days) ? days : 'custom';
+            custom.value = retention.value === 'custom' ? days : '';
+            $('retention-custom-label').hidden = retention.value !== 'custom';
+            retention.disabled = $('retention-save').disabled = !value.ready;
+            $('retention-status').textContent = value.ready
+                ? '期限从上传日算起。只清理启用后上传且云盘副本已校验的图片。'
+                : '默认永久保留，等待备份和恢复验证。历史图片仅备份，临时聊天沿用 30 天规则。';
+        }
+        retention.addEventListener('change', () => {
+            $('retention-custom-label').hidden = retention.value !== 'custom';
+            custom.required = retention.value === 'custom';
+        });
+        async function loadRetention() {
+            const version = context().generation;
+            try {
+                const value = await api('images/retention');
+                if (current(version)) showRetention(value);
+            } catch (error) { if (current(version)) $('retention-status').textContent = error.message; }
+        }
+        $('retention-form').addEventListener('submit', async event => {
+            event.preventDefault();
+            if (retention.disabled || !retentionLoaded || !context().ready) return;
+            const version = context().generation;
+            const days = retention.value === '' ? null : Number(retention.value === 'custom' ? custom.value : retention.value);
+            if (days !== null && !await confirmChange('按上传日期清理启用后新增且已完成备份校验的到期图片？', '保存期限')) return;
+            if (!current(version)) return;
+            retention.disabled = $('retention-save').disabled = true;
+            try {
+                const result = await api('images/retention-policy', { days });
+                if (current(version)) { showRetention(result); notify('保留期限已保存。'); }
+            } catch (error) { failure(error, version); if (current(version)) loadRetention(); }
+        });
         function render() {
             $('image-grid').replaceChildren();
             for (const item of items) {
@@ -107,16 +144,20 @@
             finally { if (current(version)) { working = false; controls(); if (!loaded) load(); } }
         }
         $('image-search-form').addEventListener('submit', event => { event.preventDefault(); if (!working) { search = $('image-search').value.trim(); load(); } });
-        $('image-reload').addEventListener('click', () => load()); $('image-more').addEventListener('click', () => { if (!loading && cursor) load(true); });
+        $('image-reload').addEventListener('click', () => { load(); loadRetention(); }); $('image-more').addEventListener('click', () => { if (!loading && cursor) load(true); });
         return {
             busy: () => working,
             open() {
                 if (!context().ready) return;
                 controls();
                 if (!context().enabled) { $('image-status').hidden = false; $('image-status').textContent = '图片管理服务尚未连接，请先完成聊天图片管理服务配置。'; return; }
+                if (!retentionLoaded) loadRetention();
                 if (!loaded && !loading && !working) load();
             },
             reset() {
+                retentionLoaded = false; retention.value = ''; custom.value = ''; custom.required = false;
+                retention.disabled = $('retention-save').disabled = $('retention-custom-label').hidden = true;
+                $('retention-status').textContent = '';
                 requestId++; previewId++; items = []; cursor = ''; search = ''; loaded = false; loading = false; working = false; selected = null;
                 $('image-grid').replaceChildren(); $('image-count').textContent = ''; $('image-search-form').reset();
                 $('image-preview').removeAttribute('src'); $('image-preview').hidden = true; $('image-preview-title').textContent = '图片预览'; $('image-preview-meta').textContent = ''; $('image-preview-status').textContent = ''; $('image-status').textContent = ''; $('image-more').hidden = true;

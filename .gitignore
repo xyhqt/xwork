@@ -8,5 +8,5 @@ node_modules/
 _site/
 image-api/data/
 image-api/
-
-
+deploy/librechat-r4s/backup-bin/
+deploy/librechat-r4s/.image-probe/

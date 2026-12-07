@@ -51,6 +51,11 @@
                 <section data-panel="images" hidden>
                     <div class="page-heading"><h1>图片管理</h1><p>查看现有聊天图片，删除不再需要的图片。</p></div>
                     <p class="notice">删除会移除图片和聊天附件引用，聊天文字保留；此操作无法撤销。</p>
+                    <section class="section"><h2>普通聊天的新图片</h2>
+                        <form id="retention-form" class="toolbar"><label>保留期限 <select id="retention-days" disabled><option value="">永久保留</option><option value="30">30 天</option><option value="90">90 天</option><option value="custom">自定义</option></select></label>
+                        <label id="retention-custom-label" hidden>天数 <input id="retention-custom" type="number" min="1" max="36500" step="1"></label>
+                        <button id="retention-save" type="submit" disabled>保存期限</button></form>
+                        <p id="retention-status" class="muted" role="status"></p></section>
                     <form id="image-search-form" class="toolbar image-toolbar"><label class="search-label" for="image-search">搜索图片<input id="image-search" type="search" maxlength="120" placeholder="输入文件名或所属账号邮箱" autocomplete="off"></label><button id="image-search-submit" type="submit">搜索</button><button id="image-reload" type="button">刷新图片</button><span id="image-count" class="muted" aria-live="polite"></span></form>
                     <p id="image-status" class="image-status" role="status" aria-live="polite">正在加载图片…</p>
                     <div id="image-grid" class="image-grid" aria-label="聊天图片列表"></div>
@@ -79,6 +84,6 @@
         <div class="auth-heading"><h2 id="auth-title">登录账号</h2><button type="button" id="auth-close" class="header-icon" aria-label="关闭登录">×</button></div><p id="auth-hint">仅限受邀邮箱登录。</p><p id="auth-account" hidden></p>
         <form id="auth-form"><div id="auth-email-field"><label for="auth-email">邮箱</label><input id="auth-email" class="input-field" type="email" autocomplete="email" maxlength="254" required></div><div id="auth-code-field" hidden><label for="auth-code">邮件验证码</label><input id="auth-code" class="input-field" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" placeholder="输入邮件中的验证码"></div><div class="auth-actions"><button id="auth-submit" class="btn-primary primary" type="submit">发送验证码</button><button id="auth-resend" class="copy-btn" type="button" hidden>重新发送</button><button id="auth-signout" class="copy-btn" type="button" hidden>退出登录</button></div></form><p id="auth-message" role="status" aria-live="polite"></p>
     </dialog>
-    <script src="../image-config.js"></script><script src="../chat-config.js?v=20261204-1"></script><script src="../image-auth.js?v=6"></script><script src="images.js?v=2"></script><script src="ai.js?v=3"></script><script src="admin.js?v=5"></script>
+    <script src="../image-config.js"></script><script src="../chat-config.js?v=20261204-1"></script><script src="../image-auth.js?v=6"></script><script src="images.js?v=3"></script><script src="ai.js?v=3"></script><script src="admin.js?v=5"></script>
 </body>
 </html>

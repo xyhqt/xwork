@@ -35,7 +35,7 @@ index 0eab016..1bda29a 100644
    const pastedTextEdit = usePastedTextEdit({ index, files, setFiles, textAreaRef });
  
 diff --git a/client/src/components/Chat/Input/Composer/Bar.tsx b/client/src/components/Chat/Input/Composer/Bar.tsx
-index 9236c3c..557b6f8 100644
+index 9236c3c..6fc6ae0 100644
 --- a/client/src/components/Chat/Input/Composer/Bar.tsx
 +++ b/client/src/components/Chat/Input/Composer/Bar.tsx
 @@ -3,6 +3,11 @@ import * as Ariakit from '@ariakit/react';
@@ -50,7 +50,15 @@ index 9236c3c..557b6f8 100644
  import { IconButton, TooltipAnchor, SendIcon } from '@librechat/client';
  import type { TConversation, EModelEndpoint, EndpointFileConfig } from 'librechat-data-provider';
  import type { PaletteEntry, PaletteMode } from '~/hooks/Input/usePaletteEntries';
-@@ -266,7 +271,45 @@ function Bar({
+@@ -17,6 +22,7 @@ import TokenUsage from '../TokenUsage';
+ import { useLocalize } from '~/hooks';
+ import Thinking from './Thinking';
+ import Palette from '../Palette';
++import MobileActions from './MobileActions';
+ import { cn } from '~/utils';
+ 
+ /** Stable identity so the memo below is not defeated when tools are hidden. */
+@@ -266,11 +272,50 @@ function Bar({
    const mcpConfigProps = context?.mcpServerManager?.getConfigDialogProps();
    /* `usePaletteEntries` already returns nothing once `enabled` is false, so the
       gate lives in one place rather than being re-applied to its result here. */
@@ -97,7 +105,12 @@ index 9236c3c..557b6f8 100644
  
    /* Catalog skills are excluded: a picked skill is staged context for the next
       turn, so it belongs in the tray above the textarea with files and quotes.
-@@ -335,6 +378,18 @@ function Bar({
+      Built-in tool pins remain visible while off. */
++  const ActionMenu = mobilePwa ? MobileActions : Palette;
+   const barEntries = useMemo(() => projectBarEntries(entries), [entries]);
+   /* Catalog order puts long skill and MCP names mid-row, stranding the rest of
+      that row; packing widest-first fills the rows instead. */
+@@ -335,6 +380,18 @@ function Bar({
        </IconButton>
      ) : null;
  
@@ -116,7 +129,7 @@ index 9236c3c..557b6f8 100644
      return (
        <Chip
          key={entry.key}
-@@ -360,7 +415,7 @@ function Bar({
+@@ -360,7 +417,7 @@ function Bar({
    };
  
    return (
@@ -125,7 +138,16 @@ index 9236c3c..557b6f8 100644
        {/* Full-width rows, so the chips run right across the composer including
            the corner the `+` sits in. Labelled the same as the row below: one
            set of tools that happens to need two rows to fit.
-@@ -466,7 +521,14 @@ function Bar({
+@@ -398,7 +455,7 @@ function Bar({
+         {/* Never unmounted, so its glyph can turn into the close mark rather
+             than one icon being swapped for another. */}
+         <span ref={plusRef} className="shrink-0">
+-          <Palette
++          <ActionMenu
+             index={index}
+             entries={entries}
+             disabled={disabled}
+@@ -466,7 +523,14 @@ function Bar({
                  disabled={disabled}
                  hasAddedConversation={hasAddedConversation}
                />
@@ -141,6 +163,135 @@ index 9236c3c..557b6f8 100644
              </div>
              {/* Arrives and leaves in depth. The elapsed time is not one of the
                  things that stepped aside, so it has nowhere to travel from:
+diff --git a/client/src/components/Chat/Input/Composer/MobileActions.spec.tsx b/client/src/components/Chat/Input/Composer/MobileActions.spec.tsx
+new file mode 100644
+index 0000000..a57c62c
+--- /dev/null
++++ b/client/src/components/Chat/Input/Composer/MobileActions.spec.tsx
+@@ -0,0 +1,43 @@
++import { render, screen, within } from '@testing-library/react';
++import userEvent from '@testing-library/user-event';
++import type { ComposerPaletteProps } from '@librechat/chat/components';
++import MobileActions from './MobileActions';
++
++const mockUpload = jest.fn();
++jest.mock('~/hooks/Input/useAttachItems', () => ({
++  __esModule: true,
++  default: () => ({ entries: [{ id: 'local:unified', primary: true, onSelect: mockUpload }] }),
++}));
++jest.mock('~/utils', () => ({ isUnifiedUploadMode: () => true }));
++
++it('opens only three mobile actions and delegates them to the current composer', async () => {
++  const user = userEvent.setup();
++  const search = jest.fn();
++  const usage = jest.fn();
++  const props = {
++    canAttach: true,
++    entries: [
++      { key: 'xwork:search', active: true, onSelect: search },
++      { key: 'xwork:usage', onSelect: usage },
++    ],
++  } as unknown as ComposerPaletteProps;
++  render(<MobileActions {...props} />);
++  const open = async () => {
++    await user.click(screen.getByTestId('composer-palette-button'));
++    return within(await screen.findByRole('menu'));
++  };
++  let menu = await open();
++  expect(menu.queryByRole('textbox')).toBeNull();
++  expect(
++    Array.from(screen.getByRole('menu').querySelectorAll('[role^=menuitem]')).map(
++      (row) => row.textContent,
++    ),
++  ).toEqual(['上传图片或文件', '联网搜索已开启', '对话用量']);
++  await user.click(menu.getByRole('menuitemcheckbox', { checked: true }));
++  expect(search).toHaveBeenCalledTimes(1);
++  await user.click(menu.getByText('上传图片或文件'));
++  expect(mockUpload).toHaveBeenCalledTimes(1);
++  menu = await open();
++  await user.click(menu.getByText('对话用量'));
++  expect(usage).toHaveBeenCalledTimes(1);
++});
+diff --git a/client/src/components/Chat/Input/Composer/MobileActions.tsx b/client/src/components/Chat/Input/Composer/MobileActions.tsx
+new file mode 100644
+index 0000000..06f6202
+--- /dev/null
++++ b/client/src/components/Chat/Input/Composer/MobileActions.tsx
+@@ -0,0 +1,74 @@
++import * as Ariakit from '@ariakit/react';
++import { FileUpload, IconButton } from '@librechat/client';
++import { Gauge, Globe, Paperclip, Plus, X } from 'lucide-react';
++import type { ComposerPaletteProps } from '@librechat/chat/components';
++import useAttachItems from '~/hooks/Input/useAttachItems';
++import { isUnifiedUploadMode } from '~/utils';
++
++const row =
++  'flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-start hover:bg-surface-hover';
++
++export default function MobileActions(props: ComposerPaletteProps) {
++  const attach = useAttachItems({
++    ...props,
++    isUnifiedMode: isUnifiedUploadMode(props.endpointFileConfig, props.canAttach),
++  });
++  const upload = attach.entries.find((entry) => entry.primary && entry.id.startsWith('local:'));
++  const search = props.entries.find((entry) => entry.key === 'xwork:search');
++  const usage = props.entries.find((entry) => entry.key === 'xwork:usage');
++  const menu = Ariakit.useMenuStore({ placement: 'top-start' });
++  if (props.dictating) {
++    return (
++      <IconButton label="取消录音" onClick={props.onCancel}>
++        <X />
++      </IconButton>
++    );
++  }
++  return (
++    <FileUpload ref={attach.inputRef} handleFileChange={attach.onFileChange}>
++      <Ariakit.MenuProvider store={menu}>
++        <Ariakit.MenuButton
++          disabled={props.disabled}
++          data-testid="composer-palette-button"
++          render={<IconButton label="更多操作" size="md" shape="theme" />}
++        >
++          <Plus className="size-5" />
++        </Ariakit.MenuButton>
++        <Ariakit.Menu
++          portal
++          unmountOnHide
++          gutter={6}
++          data-chat-pane-portal={props.index}
++          className="border-border-light bg-surface-primary z-50 min-w-56 rounded-xl border p-1 shadow-lg"
++        >
++          <Ariakit.MenuItem
++            className={row}
++            disabled={!props.canAttach || !upload}
++            onClick={upload?.onSelect}
++          >
++            <Paperclip className="size-4" />
++            上传图片或文件
++          </Ariakit.MenuItem>
++          <Ariakit.MenuItem
++            className={row}
++            role="menuitemcheckbox"
++            aria-checked={!!search?.active}
++            disabled={!search}
++            hideOnClick={false}
++            onClick={() => search?.onSelect()}
++          >
++            <Globe className="size-4" />
++            联网搜索
++            <span className="text-text-secondary ms-auto">
++              {!search ? '不可用' : search.active ? '已开启' : '已关闭'}
++            </span>
++          </Ariakit.MenuItem>
++          <Ariakit.MenuItem className={row} disabled={!usage} onClick={() => usage?.onSelect()}>
++            <Gauge className="size-4" />
++            对话用量
++          </Ariakit.MenuItem>
++        </Ariakit.Menu>
++      </Ariakit.MenuProvider>
++    </FileUpload>
++  );
++}
 diff --git a/client/src/components/Chat/Input/TokenUsage/index.spec.tsx b/client/src/components/Chat/Input/TokenUsage/index.spec.tsx
 index a81475a..aafc2e0 100644
 --- a/client/src/components/Chat/Input/TokenUsage/index.spec.tsx
