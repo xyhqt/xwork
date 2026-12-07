@@ -9,6 +9,7 @@ function response() {
     set(key, value) { Object.assign(this.headers, typeof key === 'object' ? key : { [key]: value }); return this; },
     status(code) { this.statusCode = code; return this; }, send(body) { this.body = body; return this; },
     json(body) { this.body = body; return this; },
+    type(value) { this.headers['Content-Type']=value;return this; },
     redirect(code, url) { this.statusCode = code; this.location = url; return this; } };
 }
 function setup(overrides = {}) {
@@ -25,7 +26,7 @@ function setup(overrides = {}) {
   };
   const resume = async (prepared, token = 'chat-' + subjectA, overrideState) => {
     const res = response(), state = overrideState || new URL(prepared.body.entryURL).searchParams.get('state');
-    await handlers.continue({ query: { state }, cookies: { refreshToken: token } }, res); return res;
+    await handlers.continue({ query: { state }, cookies: { refreshToken: token,token_provider:'librechat' } }, res); return res;
   };
   return { handlers, prepare, resume, request, advance(ms) { now += ms; }, verified: () => verified };
 }
@@ -43,6 +44,16 @@ test('verified same-account session resumes without issuing authentication crede
 test('switching to B with A chat cookies always uses full OIDC and clears browser auth', async () => {
   const s = setup(), result = await s.resume(await s.prepare('supabase-B'));
   assert.equal(result.location, '/oauth/openid'); assert.equal(result.authCleared, true);
+});
+test('a cross-site arrival without Strict cookies gets a nonce-protected same-origin relay before consuming the handoff',async()=>{
+ const s=setup(),p=await s.prepare(),state=new URL(p.body.entryURL).searchParams.get('state'),relay=response();
+ await s.handlers.continue({query:{state},cookies:{}},relay);
+ assert.equal(relay.statusCode,200);assert.equal(relay.headers['Content-Type'],'html');
+ assert.ok(relay.body.includes('location.replace('));assert.ok(relay.headers['Content-Security-Policy'].includes("script-src 'nonce-"));
+ const verified=response();await s.handlers.verify({query:{state},cookies:{refreshToken:'chat-'+subjectA,token_provider:'librechat'}},verified);
+ assert.equal(verified.location,'/c/new');
+ const replay=response();await s.handlers.verify({query:{state},cookies:{refreshToken:'chat-'+subjectA}},replay);
+ assert.equal(replay.location,'/oauth/openid');
 });
 test('simultaneous tabs have separate handoffs and each handoff can be consumed only once', async () => {
   const s = setup(), a = await s.prepare('supabase-A'), b = await s.prepare('supabase-B');

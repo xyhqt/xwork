@@ -43,7 +43,7 @@ function createEntryHandlers(config, deps) {
     res.set('Server-Timing', 'xwork_entry;desc="reauth"');
     return res.redirect(303, '/oauth/openid');
   }
-  return {
+  const handlers = {
     options(req, res) {
       if (!cors(req, res)) return;
       res.set({ 'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -69,7 +69,7 @@ function createEntryHandlers(config, deps) {
         const state = randomBytes(24).toString('base64url');
         tickets.set(state, { sub: identity.id, exp: now() + PROOF_TTL });
         res.set('Server-Timing', 'xwork_entry;desc="verified"');
-        // The browser then navigates with its own SameSite=Lax chat cookies.
+        // A chat-origin relay makes native Strict cookies available before verification.
         return res.json({ entryURL: `${config.chatOrigin}${ENTRY_PATH}/continue?state=${state}` });
       } catch {
         deps.onResult?.('identity_unavailable');
@@ -77,6 +77,21 @@ function createEntryHandlers(config, deps) {
       }
     },
     async continue(req, res) {
+      headers(res);
+      const state = req.query?.state;
+      if (typeof state !== 'string' || !STATE.test(state)) return reauthenticate(res);
+      prune();
+      if (!tickets.has(state)) return reauthenticate(res);
+      if (req.cookies?.refreshToken && req.cookies?.token_provider) return handlers.verify(req, res);
+      // Native cookies are SameSite=Strict. Commit a document on the chat origin
+      // before its same-origin navigation, without changing the cookie policy.
+      const nonce = randomBytes(18).toString('base64url');
+      const next = `${ENTRY_PATH}/verify?state=${state}`;
+      res.set({ 'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'`,
+        'Server-Timing': 'xwork_entry;desc="relay"' });
+      return res.type('html').send(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>正在进入聊天</title><style>body{font:16px system-ui;margin:40px;color:#52617b}</style><p role="status">正在进入聊天…</p><script nonce="${nonce}">location.replace(${JSON.stringify(next)});</script><noscript><a href="${next}">继续聊天</a></noscript></html>`);
+    },
+    async verify(req, res) {
       const started = now();
       headers(res);
       const state = req.query?.state;
@@ -96,6 +111,7 @@ function createEntryHandlers(config, deps) {
       return reauthenticate(res, true);
     },
   };
+  return handlers;
 }
 
 async function matchesNativeSession(subject, cookies) {
@@ -150,6 +166,11 @@ function mount(app) {
     try { req.cookies = cookie.parse(req.headers.cookie || ''); }
     catch { req.cookies = {}; }
     return handlers.continue(req, res);
+  });
+  router.get('/verify', (req, res) => {
+    try { req.cookies = cookie.parse(req.headers.cookie || ''); }
+    catch { req.cookies = {}; }
+    return handlers.verify(req, res);
   });
   router.use((error, req, res, next) => {
     if (res.headersSent) return next(error);
