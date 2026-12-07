@@ -20,3 +20,5 @@ configure-ai.sh
 compose.ai.yaml
 .librechat-sidebar-index.html
 .sidebar-layout-backup.*/
+.librechat-mobile-index.html*
+.mobile-backup.*/
