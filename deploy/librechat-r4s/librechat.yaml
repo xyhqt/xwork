@@ -41,12 +41,27 @@ registration:
   socialLogins:
     - openid
 fileConfig:
+  serverFileSizeLimit: 51
   endpoints:
     openAI:
       disabled: false
-      fileLimit: 3
-      fileSizeLimit: 5
-      totalSizeLimit: 15
+      fileLimit: 100
+      fileSizeLimit: 50
+      totalSizeLimit: 50
       supportedMimeTypes:
-        - "^image/(jpeg|png|webp)$"
-  serverFileSizeLimit: 5
+        - "^image/(jpeg|png|webp|gif|avif|heic|heif)$"
+        - "^video/(mp4|quicktime|webm|x-m4v)$"
+        - "^audio/(mpeg|mp4|aac|wav|x-wav|ogg|webm|flac|x-m4a)$"
+        - "^text/.*$"
+        - "^application/(octet-stream|pdf|json|xml|zip|x-zip-compressed|gzip|x-gzip|x-tar|x-7z-compressed|msword|vnd[.]ms-(excel|powerpoint)|vnd[.]openxmlformats-officedocument[.].+)$"
+      defaultLLMDeliveryPath:
+        overrides:
+          "video/*": none
+          "audio/*": none
+          "application/octet-stream": none
+          "application/zip": none
+          "application/x-zip-compressed": none
+          "application/gzip": none
+          "application/x-gzip": none
+          "application/x-tar": none
+          "application/x-7z-compressed": none

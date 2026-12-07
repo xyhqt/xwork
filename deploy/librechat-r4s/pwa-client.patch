@@ -165,7 +165,7 @@ index 9236c3c..6fc6ae0 100644
                  things that stepped aside, so it has nowhere to travel from:
 diff --git a/client/src/components/Chat/Input/Composer/MobileActions.spec.tsx b/client/src/components/Chat/Input/Composer/MobileActions.spec.tsx
 new file mode 100644
-index 0000000..a57c62c
+index 0000000..ae13b4f
 --- /dev/null
 +++ b/client/src/components/Chat/Input/Composer/MobileActions.spec.tsx
 @@ -0,0 +1,43 @@
@@ -181,7 +181,7 @@ index 0000000..a57c62c
 +}));
 +jest.mock('~/utils', () => ({ isUnifiedUploadMode: () => true }));
 +
-+it('opens only three mobile actions and delegates them to the current composer', async () => {
++it('opens the mobile actions and delegates them to the current composer', async () => {
 +  const user = userEvent.setup();
 +  const search = jest.fn();
 +  const usage = jest.fn();
@@ -203,10 +203,10 @@ index 0000000..a57c62c
 +    Array.from(screen.getByRole('menu').querySelectorAll('[role^=menuitem]')).map(
 +      (row) => row.textContent,
 +    ),
-+  ).toEqual(['上传图片或文件', '联网搜索已开启', '对话用量']);
++  ).toEqual(['上传图片、视频或文件', '上传文件夹', '联网搜索已开启', '对话用量']);
 +  await user.click(menu.getByRole('menuitemcheckbox', { checked: true }));
 +  expect(search).toHaveBeenCalledTimes(1);
-+  await user.click(menu.getByText('上传图片或文件'));
++  await user.click(menu.getByText('上传图片、视频或文件'));
 +  expect(mockUpload).toHaveBeenCalledTimes(1);
 +  menu = await open();
 +  await user.click(menu.getByText('对话用量'));
@@ -214,13 +214,14 @@ index 0000000..a57c62c
 +});
 diff --git a/client/src/components/Chat/Input/Composer/MobileActions.tsx b/client/src/components/Chat/Input/Composer/MobileActions.tsx
 new file mode 100644
-index 0000000..06f6202
+index 0000000..fa73d61
 --- /dev/null
 +++ b/client/src/components/Chat/Input/Composer/MobileActions.tsx
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,94 @@
++import { useRef } from 'react';
 +import * as Ariakit from '@ariakit/react';
 +import { FileUpload, IconButton } from '@librechat/client';
-+import { Gauge, Globe, Paperclip, Plus, X } from 'lucide-react';
++import { FolderOpen, Gauge, Globe, Paperclip, Plus, X } from 'lucide-react';
 +import type { ComposerPaletteProps } from '@librechat/chat/components';
 +import useAttachItems from '~/hooks/Input/useAttachItems';
 +import { isUnifiedUploadMode } from '~/utils';
@@ -236,6 +237,7 @@ index 0000000..06f6202
 +  const upload = attach.entries.find((entry) => entry.primary && entry.id.startsWith('local:'));
 +  const search = props.entries.find((entry) => entry.key === 'xwork:search');
 +  const usage = props.entries.find((entry) => entry.key === 'xwork:usage');
++  const directory = useRef<HTMLInputElement | null>(null);
 +  const menu = Ariakit.useMenuStore({ placement: 'top-start' });
 +  if (props.dictating) {
 +    return (
@@ -246,6 +248,16 @@ index 0000000..06f6202
 +  }
 +  return (
 +    <FileUpload ref={attach.inputRef} handleFileChange={attach.onFileChange}>
++      <input
++        type="file"
++        hidden
++        multiple
++        ref={(node) => {
++          directory.current = node;
++          node?.setAttribute('webkitdirectory', '');
++        }}
++        onChange={attach.onFileChange}
++      />
 +      <Ariakit.MenuProvider store={menu}>
 +        <Ariakit.MenuButton
 +          disabled={props.disabled}
@@ -267,7 +279,15 @@ index 0000000..06f6202
 +            onClick={upload?.onSelect}
 +          >
 +            <Paperclip className="size-4" />
-+            上传图片或文件
++            上传图片、视频或文件
++          </Ariakit.MenuItem>
++          <Ariakit.MenuItem
++            className={row}
++            disabled={!props.canAttach || !upload}
++            onClick={() => directory.current?.click()}
++          >
++            <FolderOpen className="size-4" />
++            上传文件夹
 +          </Ariakit.MenuItem>
 +          <Ariakit.MenuItem
 +            className={row}
@@ -294,13 +314,18 @@ index 0000000..06f6202
 +}
 diff --git a/client/src/components/Chat/Input/Files/MobileFileGallery.tsx b/client/src/components/Chat/Input/Files/MobileFileGallery.tsx
 new file mode 100644
-index 0000000..afad827
+index 0000000..ca628aa
 --- /dev/null
 +++ b/client/src/components/Chat/Input/Files/MobileFileGallery.tsx
-@@ -0,0 +1,139 @@
-+import { useMemo, useState } from 'react';
-+import { Check, FileText, ImageOff } from 'lucide-react';
-+import { Button, FilterInput } from '@librechat/client';
+@@ -0,0 +1,205 @@
++import { useSetAtom } from 'jotai';
++import { filesFamily } from '@librechat/chat/react';
++import { useState } from 'react';
++import { Check, FileText, ImageOff, Video } from 'lucide-react';
++import { Button, FilterInput, useToastContext } from '@librechat/client';
++import { useInfiniteQuery } from '@tanstack/react-query';
++import { request } from 'librechat-data-provider';
++import useDeleteFilesFromTable from '~/hooks/Files/useDeleteFilesFromTable';
 +import type { TFile } from 'librechat-data-provider';
 +import { useChatContext } from '~/Providers/ChatContext';
 +import useAttachExisting from '~/hooks/Files/useAttachExisting';
@@ -317,6 +342,7 @@ index 0000000..afad827
 +  toggle: () => void;
 +}) {
 +  const [failedUrl, setFailedUrl] = useState<string>();
++  const poster = (file as TFile & { xworkPoster?: string }).xworkPoster;
 +  const image = file.type?.startsWith('image/');
 +  return (
 +    <button
@@ -334,6 +360,18 @@ index 0000000..afad827
 +          decoding="async"
 +          onError={() => setFailedUrl(file.filepath)}
 +        />
++      ) : file.type?.startsWith('video/') && poster ? (
++        <img src={poster} loading="lazy" alt="" />
++      ) : file.type?.startsWith('video/') && file.filepath && failedUrl !== file.filepath ? (
++        <video
++          src={file.filepath + '#t=0.01'}
++          muted
++          playsInline
++          preload="metadata"
++          onError={() => setFailedUrl(file.filepath)}
++        />
++      ) : file.type?.startsWith('video/') ? (
++        <Video aria-hidden="true" />
 +      ) : image ? (
 +        <ImageOff aria-hidden="true" />
 +      ) : (
@@ -342,47 +380,72 @@ index 0000000..afad827
 +      <span className="xwork-file-check" aria-hidden="true">
 +        {selected && <Check size={15} />}
 +      </span>
-+      <span className="xwork-file-name">{file.filename}</span>
++      <span className="xwork-file-name">
++        {(file.metadata as { relativePath?: string })?.relativePath || file.filename}
++      </span>
 +    </button>
 +  );
 +}
 +
-+export default function MobileFileGallery({
-+  data,
-+  loading,
-+  error,
-+  retry,
-+  onApply,
-+  onManage,
-+}: {
-+  data: TFile[];
-+  loading: boolean;
-+  error: boolean;
-+  retry: () => void;
-+  onApply: () => void;
-+  onManage: () => void;
-+}) {
++type Page = { files: TFile[]; next: string | null };
++
++function ApplyFiles({ chosen, done }: { chosen: TFile[]; done: () => void }) {
 +  const { files, setFiles, conversation } = useChatContext();
 +  const { requiresKey } = useRequiresKey();
 +  const target = useAttachTarget(conversation, !!requiresKey);
 +  const attach = useAttachExisting({ files, setFiles, conversation, ...target });
-+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
-+  const [query, setQuery] = useState('');
-+  const filtered = useMemo(
-+    () => data.filter((f) => f.filename?.toLowerCase().includes(query.trim().toLowerCase())),
-+    [data, query],
-+  );
-+  const chosen = data.filter((f) => selected.has(f.file_id));
++  const { showToast } = useToastContext();
 +  function apply() {
 +    const staged = new Map(files);
-+    const rejected = new Set<string>();
++    const sizes = new Map(Array.from(files, ([id, file]) => [id, file.size]));
++    for (const file of chosen) sizes.set(file.file_id, file.bytes);
++    if ([...sizes.values()].reduce((a, b) => a + b, 0) > 50 * 1024 ** 2) {
++      showToast({ message: '每条消息的附件合计最多 50 MB，请减少所选文件。', status: 'error' });
++      return;
++    }
 +    for (const file of chosen) {
 +      const item = attach(file, staged);
-+      if (item) staged.set(item.file_id, item);
-+      else rejected.add(file.file_id);
++      if (!item) return;
++      staged.set(item.file_id, item);
 +    }
-+    setSelected(rejected);
-+    if (!rejected.size) onApply();
++    done();
++  }
++  return (
++    <Button disabled={!target.canAttach} onClick={apply}>
++      应用
++    </Button>
++  );
++}
++
++export default function MobileFileGallery({ onApply }: { onApply?: () => void }) {
++  const setFiles = useSetAtom(filesFamily(0));
++  const [manage, setManage] = useState(!onApply);
++  const [selected, setSelected] = useState<Map<string, TFile>>(() => new Map());
++  const [query, setQuery] = useState('');
++  const search = query.trim();
++  const pages = useInfiniteQuery<Page>({
++    queryKey: ['xwork-file-gallery', search],
++    queryFn: ({ pageParam }) => {
++      const params = new URLSearchParams({ q: search });
++      if (pageParam) params.set('after', pageParam);
++      return request.get('/api/files/gallery?' + params.toString());
++    },
++    getNextPageParam: (last) => last.next ?? undefined,
++    cacheTime: 0,
++    refetchOnWindowFocus: false,
++  });
++  const { deleteFiles } = useDeleteFilesFromTable(() => {
++    void pages.refetch();
++  });
++  const rows = pages.data?.pages.flatMap((page) => page.files) ?? [];
++  const chosen = [...selected.values()];
++  function toggle(file: TFile) {
++    setSelected((previous) => {
++      const next = new Map(previous);
++      if (next.has(file.file_id)) next.delete(file.file_id);
++      else next.set(file.file_id, file);
++      return next;
++    });
 +  }
 +  return (
 +    <div className="flex min-h-0 flex-col gap-3">
@@ -395,64 +458,103 @@ index 0000000..afad827
 +          surface="dialog"
 +          containerClassName="min-w-0 flex-1"
 +        />
-+        <Button variant="outline" onClick={onManage}>
-+          管理
-+        </Button>
++        {onApply && (
++          <Button
++            variant="outline"
++            onClick={() => {
++              setSelected(new Map());
++              setManage(!manage);
++            }}
++          >
++            {manage ? '返回选择' : '管理'}
++          </Button>
++        )}
 +      </div>
-+      {error ? (
-+        <Button variant="outline" onClick={retry}>
-+          重新加载文件
-+        </Button>
-+      ) : loading ? (
++      {pages.isLoading ? (
 +        <p role="status">正在加载…</p>
-+      ) : !filtered.length ? (
-+        <p role="status">{query ? '没有匹配的文件' : '暂无文件'}</p>
-+      ) : (
++      ) : rows.length > 0 ? (
 +        <div className="xwork-file-gallery">
-+          {filtered.map((file) => (
++          {rows.map((file) => (
 +            <FileCard
 +              key={file.file_id}
 +              file={file}
 +              selected={selected.has(file.file_id)}
-+              toggle={() =>
-+                setSelected((previous) => {
-+                  const next = new Set(previous);
-+                  if (next.has(file.file_id)) next.delete(file.file_id);
-+                  else next.add(file.file_id);
-+                  return next;
-+                })
-+              }
++              toggle={() => toggle(file)}
 +            />
 +          ))}
++          {pages.hasNextPage && (
++            <Button
++              className="col-span-2"
++              variant="outline"
++              disabled={pages.isFetching}
++              onClick={() => pages.fetchNextPage()}
++            >
++              {pages.isFetchingNextPage ? '正在加载…' : '拉取更多'}
++            </Button>
++          )}
 +        </div>
++      ) : (
++        !pages.isError && <p role="status">{search ? '没有匹配的文件' : '暂无文件'}</p>
++      )}
++      {pages.isError && (
++        <Button variant="outline" onClick={() => pages.refetch()}>
++          重新加载文件
++        </Button>
 +      )}
 +      {chosen.length > 0 && (
 +        <div className="flex items-center justify-between gap-3">
 +          <span aria-live="polite">已选 {chosen.length} 项</span>
-+          <Button disabled={!target.canAttach} onClick={apply}>
-+            应用
-+          </Button>
++          {manage ? (
++            <Button
++              variant="destructive"
++              onClick={() => {
++                if (!window.confirm(`确定删除选中的 ${chosen.length} 个文件吗？`)) return;
++                deleteFiles({ files: chosen, setFiles });
++                setSelected(new Map());
++              }}
++            >
++              删除
++            </Button>
++          ) : (
++            onApply && <ApplyFiles chosen={chosen} done={onApply} />
++          )}
 +        </div>
 +      )}
 +    </div>
 +  );
 +}
+diff --git a/client/src/components/Chat/Input/Files/MyFilesModal.spec.tsx b/client/src/components/Chat/Input/Files/MyFilesModal.spec.tsx
+index b253a82..31662ca 100644
+--- a/client/src/components/Chat/Input/Files/MyFilesModal.spec.tsx
++++ b/client/src/components/Chat/Input/Files/MyFilesModal.spec.tsx
+@@ -11,10 +11,7 @@ jest.mock('~/hooks', () => ({
+   useLocalize: () => (key: string) => key,
+ }));
+ 
+-jest.mock('./Table', () => ({
+-  columns: [],
+-  DataTable: () => <div data-testid="files-table" />,
+-}));
++jest.mock('./MobileFileGallery', () => () => <input placeholder="筛选文件" />);
+ 
+ function Harness({ trigger }: { trigger: HTMLElement }) {
+   const [open, setOpen] = useState(true);
 diff --git a/client/src/components/Chat/Input/Files/MyFilesModal.tsx b/client/src/components/Chat/Input/Files/MyFilesModal.tsx
-index f2680c2..e7d44ab 100644
+index f2680c2..76fcb61 100644
 --- a/client/src/components/Chat/Input/Files/MyFilesModal.tsx
 +++ b/client/src/components/Chat/Input/Files/MyFilesModal.tsx
-@@ -1,7 +1,9 @@
+@@ -1,56 +1,48 @@
 -import { useCallback, useRef } from 'react';
-+import { useCallback, useRef, useState } from 'react';
- import { FileSources, FileContext } from 'librechat-data-provider';
+-import { FileSources, FileContext } from 'librechat-data-provider';
++import { useRef } from 'react';
  import { OGDialog, OGDialogContent, OGDialogHeader, OGDialogTitle } from '@librechat/client';
- import type { TFile } from 'librechat-data-provider';
+-import type { TFile } from 'librechat-data-provider';
+-import { useGetFiles } from '~/data-provider';
+-import { DataTable, columns } from './Table';
 +import MobileFileGallery from './MobileFileGallery';
-+import { Button } from '@librechat/client';
- import { useGetFiles } from '~/data-provider';
- import { DataTable, columns } from './Table';
  import { useLocalize } from '~/hooks';
-@@ -10,11 +12,14 @@ export function MyFilesModal({
+ 
+ export function MyFilesModal({
    open,
    onOpenChange,
    triggerRef,
@@ -463,48 +565,61 @@ index f2680c2..e7d44ab 100644
 +  onApply?: () => void;
    triggerRef?: React.RefObject<HTMLElement | null>;
  }) {
-+  const [manage, setManage] = useState(false);
    const localize = useLocalize();
    const returnFocusRef = useRef<HTMLElement | null>(null);
- 
-@@ -31,7 +36,12 @@ export function MyFilesModal({
-       : (triggerRef?.current ?? null);
-   }, [triggerRef]);
- 
+-
+-  const captureReturnFocus = useCallback(() => {
+-    const activeElement = document.activeElement;
+-    const canRestoreShortcutFocus =
+-      activeElement instanceof HTMLElement &&
+-      activeElement !== document.body &&
+-      activeElement.isConnected &&
+-      activeElement.closest('[inert]') == null &&
+-      activeElement.closest('[role="menu"]') == null;
+-    returnFocusRef.current = canRestoreShortcutFocus
+-      ? activeElement
+-      : (triggerRef?.current ?? null);
+-  }, [triggerRef]);
+-
 -  const { data: files = [] } = useGetFiles<TFile[]>({
-+  const {
-+    data: files = [],
-+    isLoading,
-+    isError,
-+    refetch,
-+  } = useGetFiles<TFile[]>({
-     select: (files) =>
-       files.map((file) => {
-         file.context = file.context ?? FileContext.unknown;
-@@ -50,7 +60,25 @@ export function MyFilesModal({
+-    select: (files) =>
+-      files.map((file) => {
+-        file.context = file.context ?? FileContext.unknown;
+-        file.filterSource = file.source === FileSources.firebase ? FileSources.local : file.source;
+-        return file;
+-      }),
+-  });
+-
++  const heading = useRef<HTMLSpanElement>(null);
+   return (
+     <OGDialog open={open} onOpenChange={onOpenChange} triggerRef={returnFocusRef}>
+       <OGDialogContent
+         title={localize('com_nav_my_files')}
+-        onOpenAutoFocus={captureReturnFocus}
+         className="text-text-primary w-11/12 shadow-2xl"
++        onOpenAutoFocus={(event) => {
++          const active = document.activeElement;
++          returnFocusRef.current =
++            active instanceof HTMLElement &&
++            active !== document.body &&
++            active.isConnected &&
++            !active.closest('[inert], [role="menu"]')
++              ? active
++              : (triggerRef?.current ?? null);
++          event.preventDefault();
++          heading.current?.focus({ preventScroll: true });
++        }}
+       >
          <OGDialogHeader>
-           <OGDialogTitle>{localize('com_nav_my_files')}</OGDialogTitle>
+-          <OGDialogTitle>{localize('com_nav_my_files')}</OGDialogTitle>
++          <OGDialogTitle>
++            <span tabIndex={-1} ref={heading}>
++              {localize('com_nav_my_files')}
++            </span>
++          </OGDialogTitle>
          </OGDialogHeader>
 -        <DataTable columns={columns} data={files} />
-+        {onApply && !manage ? (
-+          <MobileFileGallery
-+            data={files}
-+            loading={isLoading}
-+            error={isError}
-+            retry={refetch}
-+            onApply={onApply}
-+            onManage={() => setManage(true)}
-+          />
-+        ) : (
-+          <>
-+            {onApply && (
-+              <Button variant="outline" onClick={() => setManage(false)}>
-+                返回图片选择
-+              </Button>
-+            )}
-+            <DataTable columns={columns} data={files} />
-+          </>
-+        )}
++        {open && <MobileFileGallery onApply={onApply} />}
        </OGDialogContent>
      </OGDialog>
    );
@@ -1310,6 +1425,75 @@ index 0000000..6fe3114
 +export function useSearchChoice(key: string, fallback: boolean) {
 +  return useSyncExternalStore(subscribe, () => searchChoice(key) ?? fallback);
 +}
+diff --git a/client/src/hooks/Files/__tests__/useFileHandling.test.ts b/client/src/hooks/Files/__tests__/useFileHandling.test.ts
+index 467b149..d1cd1c0 100644
+--- a/client/src/hooks/Files/__tests__/useFileHandling.test.ts
++++ b/client/src/hooks/Files/__tests__/useFileHandling.test.ts
+@@ -682,14 +682,14 @@ describe('useFileHandling', () => {
+       expect(mockMutate).toHaveBeenCalledTimes(1);
+     });
+ 
+-    it('rejects an image still at the individual size limit after resizing', async () => {
++    it('rejects an image still above the individual size limit after resizing', async () => {
+       jest.useFakeTimers();
+       try {
+         mockFileConfig = mergeFileConfig({
+           endpoints: { default: { fileSizeLimit: 5 } },
+         });
+         const originalFile = makeSizedFile('photo.jpg', 'image/jpeg', 6 * megabyte);
+-        const resizedFile = makeSizedFile('photo.jpg', 'image/jpeg', 5 * megabyte);
++        const resizedFile = makeSizedFile('photo.jpg', 'image/jpeg', 5 * megabyte + 1);
+         mockResizeImageIfNeeded.mockResolvedValueOnce({ file: resizedFile, resized: true });
+         const useFileHandling = await loadHook();
+         const { result } = renderHook(() => useFileHandling());
+@@ -753,6 +753,23 @@ describe('useFileHandling', () => {
+       }
+     });
+ 
++    it('accepts exactly 50 MiB and rejects an entire selection one byte over before uploading', async () => {
++      mockFileConfig = mergeFileConfig({
++        endpoints: { default: { fileSizeLimit: 50, totalSizeLimit: 50 } },
++      });
++      const useFileHandling = await loadHook();
++      const { result } = renderHook(() => useFileHandling());
++      const exact = makeSizedFile('large.zip', 'application/zip', 50 * megabyte);
++      await act(async () => {
++        await result.current.handleFiles([exact, makeSizedFile('tiny.txt', 'text/plain', 1)]);
++      });
++      expect(mockMutate).not.toHaveBeenCalled();
++      await act(async () => {
++        await result.current.handleFiles([exact]);
++      });
++      expect(mockMutate).toHaveBeenCalledTimes(1);
++    });
++
+     it('names every oversized file it skipped', async () => {
+       jest.useFakeTimers();
+       try {
+@@ -762,7 +779,7 @@ describe('useFileHandling', () => {
+         const batch = [
+           makeSizedFile('huge.txt', 'text/plain', 21 * megabyte),
+           makeSizedFile('small.txt', 'text/plain', 1 * megabyte),
+-          makeSizedFile('massive.txt', 'text/plain', 40 * megabyte),
++          makeSizedFile('massive.txt', 'text/plain', 22 * megabyte),
+         ];
+         const useFileHandling = await loadHook();
+         const { result } = renderHook(() => useFileHandling());
+@@ -1327,8 +1344,12 @@ describe('useFileHandling', () => {
+           jest.advanceTimersByTime(250);
+         });
+ 
+-        expect(mockValidateFileSizes).toHaveBeenCalledTimes(2);
+-        expect(mockValidateFileSizes.mock.calls[1][0].files.size).toBe(1);
++        const finalChecks = mockValidateFileSizes.mock.calls.filter(
++          ([params]: [{ endpointFileConfig: { totalSizeLimit?: number } }]) =>
++            params.endpointFileConfig.totalSizeLimit === 7 * megabyte,
++        );
++        expect(finalChecks).toHaveLength(2);
++        expect(finalChecks[1][0].files.size).toBe(1);
+         expect(mockMutate).toHaveBeenCalledTimes(1);
+         expect(mockShowToast).toHaveBeenCalledWith({
+           message: 'Total file size limit exceeded: 7 MB',
 diff --git a/client/src/hooks/Files/useAttachExisting.ts b/client/src/hooks/Files/useAttachExisting.ts
 index cf6812e..4d63d90 100644
 --- a/client/src/hooks/Files/useAttachExisting.ts
@@ -1381,6 +1565,64 @@ index cf6812e..4d63d90 100644
      },
      [
        addFile,
+diff --git a/client/src/hooks/Files/useFileHandling.ts b/client/src/hooks/Files/useFileHandling.ts
+index a83c63b..a9d5340 100644
+--- a/client/src/hooks/Files/useFileHandling.ts
++++ b/client/src/hooks/Files/useFileHandling.ts
+@@ -1,3 +1,4 @@
++import { videoContactSheet } from '~/utils/videoContactSheet';
+ import React, { useCallback, useEffect, useRef, useMemo, useState } from 'react';
+ import { v4 } from 'uuid';
+ import debounce from 'lodash/debounce';
+@@ -600,6 +601,18 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
+     if (usesResponsesApi === true) {
+       formData.append('useResponsesApi', 'true');
+     }
++    if (extendedFile.file?.type.startsWith('video/')) {
++      const sheet = await videoContactSheet(extendedFile.file);
++      if (!canStageUpload(extendedFile.file_id, uploadLifecycle)) return;
++      if (sheet) formData.append('videoFrames', sheet);
++      else
++        showToast({
++          message: '视频将作为附件上传。当前浏览器无法提取画面供模型分析。',
++          status: 'warning',
++        });
++    }
++    if (extendedFile.file?.webkitRelativePath)
++      formData.append('relativePath', extendedFile.file.webkitRelativePath);
+     formData.append('file', extendedFile.file as File, encodeURIComponent(filename));
+     formData.append('file_id', extendedFile.file_id);
+     if (
+@@ -779,6 +792,18 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
+         ? selection.keptIndices.map((index) => fileList[index])
+         : fileList;
+ 
++    if (
++      isConversationUpload &&
++      !validateFileSizes({
++        files: filesForValidation,
++        fileList: acceptedFileList,
++        endpointFileConfig: { totalSizeLimit: 50 * megabyte },
++        setError: () => setError('每条消息的附件合计最多 50 MB，请减少所选文件。'),
++      })
++    ) {
++      setFilesLoading(false);
++      return false;
++    }
+     /* Validate files */
+     let filesAreValid: boolean;
+     try {
+@@ -937,6 +962,10 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
+         if (!canStageUpload(file_id, recovery)) continue;
+         // If file was processed (HEIC converted or resized), update with new file and preview
+         if (finalProcessedFile !== originalFile) {
++          if (originalFile.webkitRelativePath)
++            Object.defineProperty(finalProcessedFile, 'webkitRelativePath', {
++              value: originalFile.webkitRelativePath,
++            });
+           URL.revokeObjectURL(initialPreview); // Clean up original preview
+           const newPreview = URL.createObjectURL(finalProcessedFile);
+           currentPreview = newPreview;
 diff --git a/client/src/hooks/Input/usePwaRefresh.tsx b/client/src/hooks/Input/usePwaRefresh.tsx
 new file mode 100644
 index 0000000..5516023
@@ -1827,10 +2069,10 @@ index 3316633..a424e2f 100644
 +  "com_ui_all_projects": "所有项目"
  }
 diff --git a/client/src/style.css b/client/src/style.css
-index b7b5ab5..f15c078 100644
+index b7b5ab5..957c9f3 100644
 --- a/client/src/style.css
 +++ b/client/src/style.css
-@@ -2181,3 +2181,60 @@ html[data-input-modality='keyboard']
+@@ -2181,3 +2181,64 @@ html[data-input-modality='keyboard']
  .ReactVirtualized__Grid {
    direction: inherit !important;
  }
@@ -1859,6 +2101,8 @@ index b7b5ab5..f15c078 100644
 +}
 +
 +.xwork-file-gallery {
++  grid-auto-rows: max-content;
++  align-items: start;
 +  display: grid;
 +  grid-template-columns: repeat(2, minmax(0, 1fr));
 +  align-content: start;
@@ -1869,6 +2113,8 @@ index b7b5ab5..f15c078 100644
 +  overscroll-behavior: contain;
 +}
 +.xwork-file-card {
++  width: 100%;
++  min-width: 0;
 +  position: relative;
 +  display: grid;
 +  place-items: center;
@@ -1879,7 +2125,7 @@ index b7b5ab5..f15c078 100644
 +  color: var(--text-secondary);
 +}
 +.xwork-file-card[aria-pressed='true'] { outline: 3px solid var(--text-primary); outline-offset: -1px; }
-+.xwork-file-card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
++.xwork-file-card img, .xwork-file-card video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 +.xwork-file-check {
 +  position: absolute; top: 8px; right: 8px; width: 23px; height: 23px;
 +  display: grid; place-items: center; border: 2px solid white; border-radius: 50%;
@@ -1931,6 +2177,102 @@ index bbf8ea3..2f8edce 100644
 +    expect(getSharedChatPath(value)).toBeNull();
 +  });
 +});
+diff --git a/client/src/utils/files.ts b/client/src/utils/files.ts
+index 7ff58f6..1aa8111 100644
+--- a/client/src/utils/files.ts
++++ b/client/src/utils/files.ts
+@@ -184,7 +184,7 @@ export const validateFileSizes = ({
+ 
+   if (fileSizeLimit != null) {
+     for (const file of fileList) {
+-      if (file.size >= fileSizeLimit) {
++      if (file.size > fileSizeLimit) {
+         setError(`File size limit exceeded: ${fileSizeLimit / megabyte} MB`);
+         return false;
+       }
+@@ -260,7 +260,7 @@ export const partitionUploads = ({
+   for (const existingFile of files.values()) {
+     signatures.add(
+       getFileSignature(
+-        existingFile.file?.name ?? existingFile.filename,
++        existingFile.file?.webkitRelativePath || existingFile.file?.name || existingFile.filename,
+         existingFile.size,
+         existingFile.type,
+       ),
+@@ -269,14 +269,14 @@ export const partitionUploads = ({
+ 
+   for (let i = 0; i < fileList.length; i++) {
+     const file = fileList[i];
+-    const signature = getFileSignature(file.name, file.size, file.type);
++    const signature = getFileSignature(file.webkitRelativePath || file.name, file.size, file.type);
+     if (signatures.has(signature)) {
+       skipped.push({ index: i, file, reason: 'duplicate' });
+       continue;
+     }
+     signatures.add(signature);
+ 
+-    if (fileSizeLimit != null && file.size >= fileSizeLimit) {
++    if (fileSizeLimit != null && file.size > fileSizeLimit) {
+       skipped.push({ index: i, file, reason: 'fileSize' });
+       continue;
+     }
+@@ -300,10 +300,14 @@ export const validateFileDuplicates = ({
+ }: FileDuplicateValidationParams): boolean => {
+   const combinedFilesInfo = [
+     ...Array.from(files.values()).map((file) =>
+-      getFileSignature(file.file?.name ?? file.filename, file.size, file.type),
++      getFileSignature(
++        file.file?.webkitRelativePath || file.file?.name || file.filename,
++        file.size,
++        file.type,
++      ),
+     ),
+     ...fileList.map((file: File | undefined) =>
+-      getFileSignature(file?.name, file?.size, file?.type),
++      getFileSignature(file?.webkitRelativePath || file?.name, file?.size, file?.type),
+     ),
+   ];
+ 
+@@ -357,7 +361,27 @@ export const validateFiles = ({
+ 
+   for (let i = 0; i < fileList.length; i++) {
+     let originalFile = fileList[i];
+-    const fileType = inferMimeType(originalFile.name, originalFile.type);
++    const inferred = inferMimeType(originalFile.name, originalFile.type);
++    const mediaTypes: Record<string, string> = {
++      mp4: 'video/mp4',
++      m4v: 'video/mp4',
++      mov: 'video/quicktime',
++      webm: 'video/webm',
++      mp3: 'audio/mpeg',
++      m4a: 'audio/mp4',
++      wav: 'audio/wav',
++    };
++    const extension = originalFile.name.split('.').pop()?.toLowerCase() ?? '';
++    const fileType =
++      inferred === 'video/mov'
++        ? 'video/quicktime'
++        : inferred && inferred !== 'application/octet-stream'
++          ? inferred
++          : mediaTypes[extension] ||
++            inferred ||
++            (checkType('application/octet-stream', supportedMimeTypes)
++              ? 'application/octet-stream'
++              : '');
+ 
+     // Check if the file type is still empty after the extension check
+     if (!fileType) {
+@@ -368,6 +392,10 @@ export const validateFiles = ({
+     // Replace empty type with inferred type
+     if (originalFile.type !== fileType) {
+       const newFile = new File([originalFile], originalFile.name, { type: fileType });
++      if (originalFile.webkitRelativePath)
++        Object.defineProperty(newFile, 'webkitRelativePath', {
++          value: originalFile.webkitRelativePath,
++        });
+       originalFile = newFile;
+       fileList[i] = newFile;
+     }
 diff --git a/client/src/utils/share.ts b/client/src/utils/share.ts
 index 1be1aea..41a40fa 100644
 --- a/client/src/utils/share.ts
@@ -1974,6 +2316,72 @@ index 1be1aea..41a40fa 100644
 +    );
 +  } catch {
 +    return null;
++  }
++}
+diff --git a/client/src/utils/videoContactSheet.ts b/client/src/utils/videoContactSheet.ts
+new file mode 100644
+index 0000000..f84d159
+--- /dev/null
++++ b/client/src/utils/videoContactSheet.ts
+@@ -0,0 +1,60 @@
++// Derive three ordered stills locally. The original movie remains the uploaded attachment.
++export async function videoContactSheet(file: File): Promise<string | undefined> {
++  const player = document.createElement('video');
++  const url = URL.createObjectURL(file);
++  player.muted = true;
++  player.playsInline = true;
++  player.preload = 'auto';
++  const wait = (event: string, action: () => void) =>
++    new Promise<void>((resolve, reject) => {
++      const finish = (ok: boolean) => {
++        clearTimeout(timer);
++        player.removeEventListener(event, success);
++        player.removeEventListener('error', fail);
++        ok ? resolve() : reject(new Error('无法读取视频画面'));
++      };
++      const success = () => finish(true);
++      const fail = () => finish(false);
++      const timer = setTimeout(fail, 4500);
++      player.addEventListener(event, success);
++      player.addEventListener('error', fail);
++      action();
++    });
++  try {
++    await wait('loadeddata', () => {
++      player.src = url;
++    });
++    if (!Number.isFinite(player.duration) || player.duration <= 0 || !player.videoWidth) return;
++    const scale = Math.min(1, 512 / Math.max(player.videoWidth, player.videoHeight));
++    const w = Math.max(1, Math.round(player.videoWidth * scale));
++    const h = Math.max(1, Math.round(player.videoHeight * scale));
++    const canvas = document.createElement('canvas');
++    canvas.width = w * 3;
++    canvas.height = h;
++    const ctx = canvas.getContext('2d');
++    if (!ctx) return;
++    for (const [i, t] of [0.1, 0.5, 0.9].entries()) {
++      await wait('seeked', () => {
++        player.currentTime = player.duration * t;
++      });
++      // WebKit can dispatch seeked before the decoded frame reaches the canvas.
++      await new Promise<void>((resolve) => {
++        const timeout = setTimeout(resolve, 200);
++        requestAnimationFrame(() =>
++          requestAnimationFrame(() => {
++            clearTimeout(timeout);
++            resolve();
++          }),
++        );
++      });
++      ctx.drawImage(player, i * w, 0, w, h);
++    }
++    return canvas.toDataURL('image/jpeg', 0.78).split(',')[1];
++  } catch {
++    return;
++  } finally {
++    player.removeAttribute('src');
++    player.load();
++    URL.revokeObjectURL(url);
 +  }
 +}
 diff --git a/client/vite.config.ts b/client/vite.config.ts

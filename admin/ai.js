@@ -227,8 +227,6 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
         field(grid, '生图模型', draft.image.model, changed(v => draft.image.model = v));
         field(grid, '默认图片质量', draft.image.quality, changed(v => draft.image.quality = v), { options: [['auto','自动'],['low','低'],['medium','中'],['high','高']] });
         field(grid, '默认图片尺寸', draft.image.size, changed(v => draft.image.size = v), { options: [['auto','自动'],['1024x1024','正方形 1024×1024'],['1536x1024','横图 1536×1024'],['1024x1536','竖图 1024×1536']] });
-        field(grid, '每次参考图上传张数', draft.image.fileLimit, changed(v => draft.image.fileLimit = v), { type:'number', min:1, max:10 });
-        field(grid, '每张参考图大小上限（MiB）', draft.image.fileSizeMB, changed(v => draft.image.fileSizeMB = v), { type:'number', min:1, max:20 });
     }
     function renderSearch(p) {
         const grid = element('div', undefined, 'ai-grid'); p.append(grid);

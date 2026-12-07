@@ -24,7 +24,7 @@ test('existing users keep Luna, model ordering, SSO, and R2 while agents become 
   assert.equal(result.interface.bookmarks, true);
   assert.deepEqual(result.fileStrategies, before.fileStrategies);
   assert.deepEqual(result.registration, before.registration);
-  assert.deepEqual(result.fileConfig.endpoints.openAI, before.fileConfig.endpoints.openAI);
+  assert.deepEqual(result.fileConfig.endpoints.openAI, result.fileConfig.endpoints.agents);
   assert.equal(result.fileConfig.imageGeneration.percentage, 100);
   assert.equal(result.endpoints.all.titleConvo, true);
   assert.equal(result.endpoints.all.titleEndpoint, 'openAI');
@@ -79,7 +79,8 @@ test('removed document and code features stay disabled even if the input enabled
   assert.equal(result.interface.fileSearch, false);
   assert.deepEqual(result.endpoints.agents.capabilities, ['tools', 'web_search']);
   assert.deepEqual(result.includedTools, ['image_gen_oai']);
-  assert.deepEqual(result.fileConfig.endpoints.agents.supportedMimeTypes, ['^image/(jpeg|png|webp)$']);
+  assert.equal(result.fileConfig.endpoints.agents.totalSizeLimit, 50);
+  assert.ok(result.fileConfig.endpoints.agents.supportedMimeTypes.some(pattern => new RegExp(pattern).test('video/mp4')));
   assert.deepEqual(result.interface.agents, { use: true, create: true, share: false, public: false });
 });
 

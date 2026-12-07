@@ -86,10 +86,34 @@ function buildConfig(input, env) {
     keenableSearchOptions: { attributionTitle: 'Xwork', maxResults: 5, timeout: 15000 },
     keenableScraperOptions: { attributionTitle: 'Xwork', timeout: 15000 },
   };
-  const imageFiles = { disabled: false, fileLimit: 3, fileSizeLimit: 5, totalSizeLimit: 15,
-    supportedMimeTypes: ['^image/(jpeg|png|webp)$'] };
-  config.fileConfig = { ...config.fileConfig,
-    endpoints: { ...config.fileConfig?.endpoints, agents: imageFiles },
+  const attachments = {
+    "disabled": false,
+    "fileLimit": 100,
+    "fileSizeLimit": 50,
+    "totalSizeLimit": 50,
+    "supportedMimeTypes": [
+        "^image/(jpeg|png|webp|gif|avif|heic|heif)$",
+        "^video/(mp4|quicktime|webm|x-m4v)$",
+        "^audio/(mpeg|mp4|aac|wav|x-wav|ogg|webm|flac|x-m4a)$",
+        "^text/.*$",
+        "^application/(octet-stream|pdf|json|xml|zip|x-zip-compressed|gzip|x-gzip|x-tar|x-7z-compressed|msword|vnd[.]ms-(excel|powerpoint)|vnd[.]openxmlformats-officedocument[.].+)$"
+    ],
+    "defaultLLMDeliveryPath": {
+        "overrides": {
+            "video/*": "none",
+            "audio/*": "none",
+            "application/octet-stream": "none",
+            "application/zip": "none",
+            "application/x-zip-compressed": "none",
+            "application/gzip": "none",
+            "application/x-gzip": "none",
+            "application/x-tar": "none",
+            "application/x-7z-compressed": "none"
+        }
+    }
+};
+  config.fileConfig = { ...config.fileConfig, serverFileSizeLimit: 51,
+    endpoints: { ...config.fileConfig?.endpoints, agents: attachments, openAI: attachments },
     imageGeneration: { percentage: 100 } };
   return config;
 }
