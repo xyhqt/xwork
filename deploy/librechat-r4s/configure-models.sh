@@ -30,6 +30,8 @@ fi
 if [ -f compose.entry.yaml ]; then
     set -- "$@" -f compose.entry.yaml
 fi
+if [ -f compose.mobile.yaml ] && [ -f .librechat-mobile-index.html ]; then set -- "$@" -f compose.mobile.yaml; fi
+if [ -f .ai-admin-enabled ] && [ -f compose.ai.yaml ]; then set -- "$@" -f compose.ai.yaml; fi
 "$@" config --quiet
 task_model_backup=$(mktemp -d .model-order-backup.XXXXXX)
 cp -p .env "$task_model_backup/.env"

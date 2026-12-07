@@ -85,7 +85,12 @@ if (process.argv.includes('xwork-features-provision')) {
       const db = require('/app/api/models');
       const { grantPermission } = require('/app/api/server/services/PermissionService');
       const constants = require('librechat-data-provider');
-      const result = await provisionUnifiedChat({ agents,
+      const aiSettings = mongoose.connection?.db
+        ? await mongoose.connection.db.collection('xwork_ai_settings').findOne({ _id: 'settings' }) : null;
+      const managedInstructions = aiSettings?.value?.agent?.instructions;
+      const definitions = typeof managedInstructions === 'string' && managedInstructions.length <= 8000 && managedInstructions
+        ? agents.map(agent => ({ ...agent, instructions: managedInstructions })) : agents;
+      const result = await provisionUnifiedChat({ agents: definitions,
         db, mongoose, grantPermission, constants, ownerId: process.env.XWORK_CHAT_OWNER_ID || undefined });
       console.log(JSON.stringify(result));
     } finally {

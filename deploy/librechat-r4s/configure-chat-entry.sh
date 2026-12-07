@@ -11,6 +11,8 @@ if [ "$task_entry_source" = "$PWD" ]; then
     printf '%s\n' 'Stage new entry files in a separate directory before applying them.' >&2; exit 1
 fi
 run_compose() {
+    if [ -f .ai-admin-enabled ] && [ -f compose.ai.yaml ]; then set -- -f compose.ai.yaml "$@"; fi
+    if [ -f compose.mobile.yaml ] && [ -f .librechat-mobile-index.html ]; then set -- -f compose.mobile.yaml "$@"; fi
     if [ -f compose.entry.yaml ]; then set -- -f compose.entry.yaml "$@"; fi
     if [ -f compose.admin-images.yaml ]; then set -- -f compose.admin-images.yaml "$@"; fi
     if [ -f compose.r2.yaml ]; then set -- -f compose.r2.yaml "$@"; fi
