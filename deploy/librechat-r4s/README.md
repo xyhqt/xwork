@@ -418,3 +418,9 @@ window.XWORK_CHAT = {
 - [LibreChat S3 存储](https://www.librechat.ai/docs/configuration/cdn/s3)
 - [Cloudflare R2 计费](https://developers.cloudflare.com/r2/pricing/)
 - [Cloudflare R2 签名链接](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)
+
+### 手机 PWA 聊天界面
+
+`build-pwa-client.sh <输出目录>` 在构建机上检出锁定的 LibreChat v0.8.9 源码，应用 `pwa-client.patch` 并生成客户端压缩包和 SHA-256 校验文件。将这两个文件与本目录的移动端安装模块放在同一个暂存目录，再运行该目录的 `configure-mobile.sh /root/xwork-chat`。它保留侧栏启动脚本，并让原有 Compose 备份继续指向安装前的客户端。配套的私有 AI 管理运行时负责执行每轮搜索工具策略，管理页从运行时能力字段判断是否显示「新对话默认开启联网搜索」。
+
+手机 PWA 从侧栏头像的「更多」菜单刷新，从聊天输入框的「＋」查看对话用量和切换联网搜索。对话用量达到已知上下文上限的 90% 时，输入栏显示可点开的提醒。搜索开启后可点输入栏的小地球关闭。刷新会尝试保留同一标签页的草稿和已上传附件。

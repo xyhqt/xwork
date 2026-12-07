@@ -1,0 +1,1029 @@
+diff --git a/client/src/components/Chat/Input/ChatForm.tsx b/client/src/components/Chat/Input/ChatForm.tsx
+index 0eab016..1bda29a 100644
+--- a/client/src/components/Chat/Input/ChatForm.tsx
++++ b/client/src/components/Chat/Input/ChatForm.tsx
+@@ -1,3 +1,4 @@
++import { useRefreshComposer } from '~/hooks/Input/usePwaRefresh';
+ import { memo, useRef, useMemo, useEffect, useState, Suspense, useCallback } from 'react';
+ import { useRecoilValue } from 'recoil';
+ import { useWatch } from 'react-hook-form';
+@@ -217,6 +218,7 @@ const ChatForm = memo(function ChatForm({
+     () => conversation?.conversationId ?? Constants.NEW_CONVO,
+     [conversation?.conversationId],
+   );
++  const { auth } = useChatSettings();
+   const isNewConversation = conversationId === '' || conversationId === Constants.NEW_CONVO;
+   /**
+    * The quote feature merges excerpts server-side in `BaseClient.sendMessage`,
+@@ -300,6 +302,18 @@ const ChatForm = memo(function ChatForm({
+     onPromptSettled: settleText,
+   });
+ 
++  useRefreshComposer(
++    index,
++    auth.user?.id,
++    conversationId,
++    conversation?.spec,
++    methods,
++    files,
++    isSubmitting,
++    setFiles,
++    Boolean(conversation && target.ready && !routePending && !isPreparingFromUrl),
++    modelSpec?.webSearch,
++  );
+   const discardFiles = useDiscardPastedFiles(index, conversationId);
+   const pastedTextEdit = usePastedTextEdit({ index, files, setFiles, textAreaRef });
+ 
+diff --git a/client/src/components/Chat/Input/Composer/Bar.tsx b/client/src/components/Chat/Input/Composer/Bar.tsx
+index 9236c3c..557b6f8 100644
+--- a/client/src/components/Chat/Input/Composer/Bar.tsx
++++ b/client/src/components/Chat/Input/Composer/Bar.tsx
+@@ -3,6 +3,11 @@ import * as Ariakit from '@ariakit/react';
+ import { useElementSize } from '@librechat/chat/react';
+ import { ComposerChip as Chip } from '@librechat/chat/components';
+ import { Mic, Plus, Check, Square, ChevronDown } from 'lucide-react';
++import { Globe, Gauge } from 'lucide-react';
++import { useChatSettings } from '~/Providers/ChatSettingsContext';
++import { managedSpec, searchKey, saveSearch, useSearchChoice } from '~/hooks/Chat/xworkSearch';
++import { useGetStartupConfig } from '~/data-provider';
++import { useMobilePwa } from '~/hooks/Input/usePwaRefresh';
+ import { IconButton, TooltipAnchor, SendIcon } from '@librechat/client';
+ import type { TConversation, EModelEndpoint, EndpointFileConfig } from 'librechat-data-provider';
+ import type { PaletteEntry, PaletteMode } from '~/hooks/Input/usePaletteEntries';
+@@ -266,7 +271,45 @@ function Bar({
+   const mcpConfigProps = context?.mcpServerManager?.getConfigDialogProps();
+   /* `usePaletteEntries` already returns nothing once `enabled` is false, so the
+      gate lives in one place rather than being re-applied to its result here. */
+-  const entries = allEntries;
++  const mobilePwa = useMobilePwa();
++  const { auth } = useChatSettings();
++  const { data: startup } = useGetStartupConfig();
++  const spec = managedSpec(conversation, startup?.modelSpecs?.list);
++  const key = searchKey(auth.user?.id ?? '', conversationId, index);
++  const search = useSearchChoice(key, spec?.webSearch ?? false);
++  const [usageOpen, setUsageOpen] = useState(false);
++  const entries = useMemo(() => {
++    const list = [...allEntries];
++    if (auth.user && spec && startup?.interface?.webSearch !== false) {
++      list.push({
++        key: 'xwork:search',
++        itemType: 'builtin',
++        itemId: 'xwork-search',
++        label: '联网搜索',
++        section: 'tool',
++        icon: <Globe className="size-4" />,
++        pinned: false,
++        favoritable: false,
++        active: search,
++        onSelect: () => saveSearch(key, !search),
++      });
++    }
++    if (mobilePwa && (startup?.interface?.contextUsage !== false || startup?.balance?.enabled)) {
++      list.push({
++        key: 'xwork:usage',
++        itemType: 'builtin',
++        itemId: 'xwork-usage',
++        label: '对话用量',
++        section: 'tool',
++        icon: <Gauge className="size-4" />,
++        pinned: false,
++        favoritable: false,
++        active: false,
++        onSelect: () => setUsageOpen(true),
++      });
++    }
++    return list;
++  }, [allEntries, auth.user, spec, startup, key, search, mobilePwa]);
+ 
+   /* Catalog skills are excluded: a picked skill is staged context for the next
+      turn, so it belongs in the tray above the textarea with files and quotes.
+@@ -335,6 +378,18 @@ function Bar({
+       </IconButton>
+     ) : null;
+ 
++    if (entry.key === 'xwork:search')
++      return (
++        <IconButton
++          key={entry.key}
++          label="关闭本对话的联网搜索"
++          size="md"
++          shape="composer"
++          onClick={entry.onSelect}
++        >
++          <Globe className="text-text-primary size-4" />
++        </IconButton>
++      );
+     return (
+       <Chip
+         key={entry.key}
+@@ -360,7 +415,7 @@ function Bar({
+   };
+ 
+   return (
+-    <div ref={rootRef} className={barClass}>
++    <div ref={rootRef} className={barClass} data-xwork-mobile-composer={mobilePwa || undefined}>
+       {/* Full-width rows, so the chips run right across the composer including
+           the corner the `+` sits in. Labelled the same as the row below: one
+           set of tools that happens to need two rows to fit.
+@@ -466,7 +521,14 @@ function Bar({
+                 disabled={disabled}
+                 hasAddedConversation={hasAddedConversation}
+               />
+-              <TokenUsage index={index} conversation={conversation} isSubmitting={isSubmitting} />
++              <TokenUsage
++                paletteMode={mobilePwa}
++                open={usageOpen}
++                setOpen={setUsageOpen}
++                index={index}
++                conversation={conversation}
++                isSubmitting={isSubmitting}
++              />
+             </div>
+             {/* Arrives and leaves in depth. The elapsed time is not one of the
+                 things that stepped aside, so it has nowhere to travel from:
+diff --git a/client/src/components/Chat/Input/TokenUsage/index.spec.tsx b/client/src/components/Chat/Input/TokenUsage/index.spec.tsx
+index a81475a..aafc2e0 100644
+--- a/client/src/components/Chat/Input/TokenUsage/index.spec.tsx
++++ b/client/src/components/Chat/Input/TokenUsage/index.spec.tsx
+@@ -104,6 +104,19 @@ describe('TokenUsage gauge', () => {
+     jest.clearAllMocks();
+   });
+ 
++  it('only displays the phone warning at 90 percent of a known context limit', () => {
++    mockStartupConfig.mockReturnValue(config({ balanceEnabled: false }));
++    mockTokenUsage.mockReturnValue(usage(179999));
++    const tree = (submitting = false) => (
++      <TokenUsage paletteMode index={0} conversation={conversation} isSubmitting={submitting} />
++    );
++    const { rerender } = render(tree());
++    expect(screen.queryByText(/上下文.*%/)).not.toBeInTheDocument();
++    mockTokenUsage.mockReturnValue(usage(180000));
++    rerender(tree(true));
++    expect(screen.getByText('上下文 90%')).toBeInTheDocument();
++  });
++
+   it('stays hidden on a fresh chat when balance is off', () => {
+     mockStartupConfig.mockReturnValue(config({ balanceEnabled: false }));
+     renderGauge();
+diff --git a/client/src/components/Chat/Input/TokenUsage/index.tsx b/client/src/components/Chat/Input/TokenUsage/index.tsx
+index 4bc083a..80e7070 100644
+--- a/client/src/components/Chat/Input/TokenUsage/index.tsx
++++ b/client/src/components/Chat/Input/TokenUsage/index.tsx
+@@ -1,4 +1,5 @@
+ import { memo } from 'react';
++import * as Ariakit from '@ariakit/react';
+ import { Spinner } from '@librechat/client';
+ import { useAtom, useAtomValue } from 'jotai';
+ import { Constants } from 'librechat-data-provider';
+@@ -20,7 +21,38 @@ import { contextBreakdownExpandedAtom } from './store';
+ import { formatTokens } from '~/utils';
+ import { useLocalize } from '~/hooks';
+ 
+-interface TokenUsageProps {
++interface MobileUsageProps {
++  paletteMode?: boolean;
++  open?: boolean;
++  setOpen?: (value: boolean) => void;
++}
++function MobileUsage({
++  open = false,
++  setOpen,
++  index,
++  children,
++}: MobileUsageProps & { index: number; children: React.ReactNode }) {
++  const store = Ariakit.useDialogStore({ open, setOpen });
++  return (
++    <Ariakit.Dialog
++      store={store}
++      unmountOnHide
++      aria-label="对话用量"
++      finalFocus={document.querySelector<HTMLElement>(
++        `[data-chat-pane="${index}"] [data-testid="composer-palette-button"]`,
++      )}
++      backdrop={<div className="fixed inset-0 z-[130] bg-black/40" />}
++      className="bg-surface-primary text-text-primary fixed inset-x-3 top-1/2 z-[131] max-h-[80dvh] -translate-y-1/2 overflow-auto rounded-xl p-4 shadow-lg"
++    >
++      <header className="mb-3 flex items-center justify-between">
++        <Ariakit.DialogHeading>对话用量</Ariakit.DialogHeading>
++        <Ariakit.DialogDismiss className="p-2">关闭</Ariakit.DialogDismiss>
++      </header>
++      {children}
++    </Ariakit.Dialog>
++  );
++}
++interface TokenUsageProps extends MobileUsageProps {
+   index: number;
+   conversation: TConversation | null;
+   isSubmitting: boolean;
+@@ -94,6 +126,9 @@ function TokenUsageIndicator({
+   currency,
+   langfuseConnectionAccess,
+   compactionEnabled,
++  paletteMode,
++  open,
++  setOpen,
+   balanceEnabled,
+ }: TokenUsageProps & {
+   showCost: boolean;
+@@ -115,7 +150,7 @@ function TokenUsageIndicator({
+   /** Without balance, hide until the branch has data — keeps a fresh,
+    *  message-less chat clean and lets the indicator animate into view once the
+    *  first tokens land. With balance, the card always has something to show. */
+-  if (!hasContext && !balanceEnabled) {
++  if (!paletteMode && !hasContext && !balanceEnabled) {
+     return null;
+   }
+ 
+@@ -134,6 +169,44 @@ function TokenUsageIndicator({
+     ? localize('com_ui_context_compacting')
+     : usageAriaLabel;
+ 
++  const card = (
++    <div className="space-y-3" data-testid="token-usage-card">
++      {!hasContext && !balanceEnabled && <p>当前对话暂无用量记录。</p>}
++      {hasContext && (
++        <ContextCard
++          view={view}
++          conversationId={conversationId}
++          isSubmitting={isSubmitting}
++          showCost={showCost}
++          currency={currency}
++          langfuseConnectionAccess={langfuseConnectionAccess}
++          compaction={compaction}
++          compactionAvailable={compactionAvailable}
++        />
++      )}
++      {balanceEnabled && (
++        <Balance className={hasContext ? 'border-border-light border-t pt-3' : undefined} />
++      )}
++    </div>
++  );
++  if (paletteMode)
++    return (
++      <>
++        {hasMax && view.percent >= 90 && (
++          <button
++            type="button"
++            className="text-status-warning px-1 text-xs"
++            onClick={() => setOpen?.(true)}
++            aria-label={ariaLabel}
++          >
++            上下文 {Math.round(view.percent)}%
++          </button>
++        )}
++        <MobileUsage index={index} open={open} setOpen={setOpen}>
++          {card}
++        </MobileUsage>
++      </>
++    );
+   return (
+     <UsagePopover
+       resetKey={conversationId}
+@@ -158,32 +231,28 @@ function TokenUsageIndicator({
+         )
+       }
+     >
+-      <div className="space-y-3" data-testid="token-usage-card">
+-        {hasContext && (
+-          <ContextCard
+-            view={view}
+-            conversationId={conversationId}
+-            isSubmitting={isSubmitting}
+-            showCost={showCost}
+-            currency={currency}
+-            langfuseConnectionAccess={langfuseConnectionAccess}
+-            compaction={compaction}
+-            compactionAvailable={compactionAvailable}
+-          />
+-        )}
+-        {balanceEnabled && (
+-          <Balance className={hasContext ? 'border-border-light border-t pt-3' : undefined} />
+-        )}
+-      </div>
++      {card}
+     </UsagePopover>
+   );
+ }
+ 
+ /** The gauge for a deployment that turned context usage off but meters credits:
+  *  its ring is the share of the balance allotment spent. */
+-function BalanceIndicator({ conversationId }: { conversationId: string }) {
++function BalanceIndicator({
++  conversationId,
++  paletteMode,
++  index,
++  open,
++  setOpen,
++}: MobileUsageProps & { conversationId: string; index: number }) {
+   const localize = useLocalize();
+   const { state, currency } = useBalanceSummary();
++  if (paletteMode)
++    return (
++      <MobileUsage index={index} open={open} setOpen={setOpen}>
++        <BalanceSummary state={state} currency={currency} />
++      </MobileUsage>
++    );
+   if (state.status === 'empty') {
+     return null;
+   }
+@@ -236,7 +305,7 @@ const TokenUsage = memo(function TokenUsage(props: TokenUsageProps) {
+   const balanceEnabled = startupConfig.balance?.enabled === true;
+   if (startupConfig.interface?.contextUsage === false) {
+     return balanceEnabled ? (
+-      <BalanceIndicator conversationId={props.conversation?.conversationId ?? ''} />
++      <BalanceIndicator {...props} conversationId={props.conversation?.conversationId ?? ''} />
+     ) : null;
+   }
+   return (
+diff --git a/client/src/components/Conversations/ChatFilterMenu.tsx b/client/src/components/Conversations/ChatFilterMenu.tsx
+index 506b379..58a00dd 100644
+--- a/client/src/components/Conversations/ChatFilterMenu.tsx
++++ b/client/src/components/Conversations/ChatFilterMenu.tsx
+@@ -2,7 +2,7 @@ import { memo, useCallback, useId, useMemo, useRef, useState } from 'react';
+ import * as Ariakit from '@ariakit/react';
+ import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+ import { BookmarkFilledIcon, BookmarkIcon } from '@radix-ui/react-icons';
+-import { TooltipAnchor, buttonVariants, usePopoverZIndex } from '@librechat/client';
++import { TooltipAnchor, buttonVariants, useMediaQuery, usePopoverZIndex } from '@librechat/client';
+ import { alternateName, PermissionTypes, Permissions } from 'librechat-data-provider';
+ import {
+   Archive,
+@@ -153,11 +153,24 @@ const PropertyRow = ({
+ }: PropertyRowProps) => {
+   const zIndex = usePopoverZIndex();
+   const submenuSide = inlineSide(useDirection(), 'end');
++  const narrow = useMediaQuery('(max-width: 767px)');
++  const trigger = useRef<HTMLDivElement>(null);
++  const [open, setOpen] = useState(false);
++  const localize = useLocalize();
++  const anchor = () => {
++    const rect = trigger.current?.closest('[role="menu"]')?.getBoundingClientRect();
++    return rect ? { x: rect.left, y: rect.top, width: rect.width, height: 0 } : null;
++  };
+ 
+   return (
+-    <Ariakit.MenuProvider placement={`${submenuSide}-start`} focusLoop={true}>
++    <Ariakit.MenuProvider
++      open={open}
++      setOpen={setOpen}
++      placement={narrow ? 'bottom-start' : `${submenuSide}-start`}
++      focusLoop={true}
++    >
+       <Ariakit.MenuButton
+-        render={<Ariakit.MenuItem />}
++        render={<Ariakit.MenuItem ref={trigger} />}
+         data-testid={testId}
+         className={rowClassName}
+       >
+@@ -176,14 +189,31 @@ const PropertyRow = ({
+       </Ariakit.MenuButton>
+       <Ariakit.Menu
+         portal={true}
+-        gutter={4}
+-        shift={-8}
++        gutter={narrow ? 0 : 4}
++        shift={narrow ? 0 : -8}
++        getAnchorRect={narrow ? anchor : undefined}
++        data-xwork-filter-panel={narrow || undefined}
++        sameWidth={narrow}
++        flip={!narrow}
++        slide={true}
+         unmountOnHide={true}
+-        initialFocus={initialFocus}
++        initialFocus={narrow ? undefined : initialFocus}
+         /** Portaled beside modal dialog layers, which disable pointer events on body. */
+         className="popover-ui pointer-events-auto max-w-72 min-w-48"
+-        style={{ zIndex }}
++        style={{
++          zIndex,
++          ...(narrow && { maxHeight: 'var(--popover-available-height)', overflowY: 'auto' }),
++        }}
+       >
++        {narrow && (
++          <Ariakit.MenuItem
++            hideOnClick={false}
++            onClick={() => setOpen(false)}
++            className={itemClassName}
++          >
++            ‹ {localize('com_ui_go_back')}
++          </Ariakit.MenuItem>
++        )}
+         {children}
+       </Ariakit.Menu>
+     </Ariakit.MenuProvider>
+@@ -883,6 +913,7 @@ const ChatFilterMenu = () => {
+       />
+       <Ariakit.Menu
+         id={menuId}
++        data-xwork-filter-panel
+         portal={true}
+         gutter={8}
+         unmountOnHide={true}
+diff --git a/client/src/components/Nav/AccountSettings.tsx b/client/src/components/Nav/AccountSettings.tsx
+index 8907a15..5e7e1b8 100644
+--- a/client/src/components/Nav/AccountSettings.tsx
++++ b/client/src/components/Nav/AccountSettings.tsx
+@@ -22,6 +22,7 @@ import { useAuthContext } from '~/hooks/AuthContext';
+ import { openInNewTab, policyUrls } from '~/utils';
+ import { settingsOpenAtom } from './Settings';
+ import { useLocalize } from '~/hooks';
++import { PwaRefreshItem, useMobilePwa } from '~/hooks/Input/usePwaRefresh';
+ import store from '~/store';
+ 
+ function HelpSubmenu({
+@@ -99,6 +100,7 @@ function HelpSubmenu({
+ }
+ 
+ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
++  const mobilePwa = useMobilePwa();
+   const localize = useLocalize();
+   const { user, logout } = useAuthContext();
+   const { data: startupConfig } = useGetStartupConfig();
+@@ -116,7 +118,7 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
+     <Menu.MenuProvider placement={collapsed ? `${railSide}-end` : undefined}>
+       <Menu.MenuButton
+         ref={accountSettingsButtonRef}
+-        aria-label={localize('com_nav_account_settings')}
++        aria-label={mobilePwa ? '更多' : localize('com_nav_account_settings')}
+         data-testid="nav-user"
+         className={
+           collapsed
+@@ -174,6 +176,7 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
+           <Files className="icon-md" aria-hidden="true" />
+           {localize('com_nav_my_files')}
+         </Menu.MenuItem>
++        {mobilePwa && <PwaRefreshItem />}
+         <Menu.MenuItem
+           onClick={() => setShowSettings(true)}
+           className="select-item text-sm"
+diff --git a/client/src/hooks/Chat/services.ts b/client/src/hooks/Chat/services.ts
+index 46d26b8..b3a4639 100644
+--- a/client/src/hooks/Chat/services.ts
++++ b/client/src/hooks/Chat/services.ts
+@@ -21,6 +21,7 @@ import { useAgentsMapContext } from '~/Providers/AgentsMapContext';
+ import { useChatSettings } from '~/Providers/ChatSettingsContext';
+ import useCodeWorkspace from '~/hooks/Agents/useCodeWorkspace';
+ import { cancelUploads } from '~/hooks/Files/useFileHandling';
++import { managedSpec, searchChoice, searchKey } from './xworkSearch';
+ import useUserKey from '~/hooks/Input/useUserKey';
+ import { isTargetReady } from './ask/guards';
+ 
+@@ -75,7 +76,13 @@ export default function useTurnServices({
+     modelSpecs: config.modelSpecs,
+     getEndpointsConfig: () => queryClient.getQueryData<TEndpointsConfig>([QueryKeys.endpoints]),
+     agentsMap,
+-    getEphemeralAgent,
++    getEphemeralAgent: (id) => {
++      const original = getEphemeralAgent(id);
++      const spec = managedSpec(conversation, config.modelSpecs);
++      if (!auth.user || !spec) return original;
++      const enabled = searchChoice(searchKey(auth.user.id, id, index)) ?? spec.webSearch ?? false;
++      return { ...original, web_search: enabled };
++    },
+     getUserKey: getExpiry,
+     getRouteProjectId: getRouteChatProjectId,
+     canSubmit: (submitted) => {
+diff --git a/client/src/hooks/Chat/xworkSearch.ts b/client/src/hooks/Chat/xworkSearch.ts
+new file mode 100644
+index 0000000..6fe3114
+--- /dev/null
++++ b/client/src/hooks/Chat/xworkSearch.ts
+@@ -0,0 +1,56 @@
++import { useSyncExternalStore } from 'react';
++import type { TConversation, TModelSpec } from 'librechat-data-provider';
++import { getNewConversationDraftRevision } from '~/utils/drafts';
++
++export function managedSpec(conversation: TConversation | null, specs?: TModelSpec[]) {
++  return specs?.find(
++    (spec) =>
++      spec.preset?.agent_id?.startsWith('agent_xwork_chat_') &&
++      (conversation?.agent_id
++        ? spec.preset.agent_id === conversation.agent_id
++        : spec.name === conversation?.spec),
++  );
++}
++
++export function searchKey(userId: string, conversationId: string, index: number) {
++  const id =
++    !conversationId || conversationId === 'new'
++      ? 'draft:' + getNewConversationDraftRevision(index)
++      : conversationId;
++  return 'xwork:search:' + userId + ':' + id;
++}
++
++const changes = new EventTarget();
++const memory = new Map<string, boolean>();
++function storageFor(key: string) {
++  return key.includes(':draft:') ? sessionStorage : localStorage;
++}
++export function searchChoice(key: string) {
++  try {
++    const value = storageFor(key).getItem(key);
++    if (value !== null) return value === '1';
++  } catch {
++    /* Storage may be restricted. */
++  }
++  return memory.get(key);
++}
++export function saveSearch(key: string, enabled: boolean) {
++  try {
++    storageFor(key).setItem(key, enabled ? '1' : '0');
++  } catch {
++    /* Keep the live choice. */
++  }
++  memory.set(key, enabled);
++  changes.dispatchEvent(new Event('change'));
++}
++function subscribe(listener: () => void) {
++  changes.addEventListener('change', listener);
++  window.addEventListener('storage', listener);
++  return () => {
++    changes.removeEventListener('change', listener);
++    window.removeEventListener('storage', listener);
++  };
++}
++export function useSearchChoice(key: string, fallback: boolean) {
++  return useSyncExternalStore(subscribe, () => searchChoice(key) ?? fallback);
++}
+diff --git a/client/src/hooks/Input/usePwaRefresh.tsx b/client/src/hooks/Input/usePwaRefresh.tsx
+new file mode 100644
+index 0000000..5516023
+--- /dev/null
++++ b/client/src/hooks/Input/usePwaRefresh.tsx
+@@ -0,0 +1,233 @@
++import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
++import * as Menu from '@ariakit/react';
++import { useActiveJobs } from '~/data-provider';
++import { searchKey, searchChoice, saveSearch } from '../Chat/xworkSearch';
++import { RotateCw } from 'lucide-react';
++import { useMediaQuery } from '@librechat/client';
++import type { UseFormReturn } from 'react-hook-form';
++import type { ChatFormValues, ExtendedFile, FileSetter } from '~/common';
++
++export function useMobilePwa() {
++  const phone = useMediaQuery('(max-width: 767px), (pointer: coarse) and (max-height: 600px)');
++  const installed = useMediaQuery('(display-mode: standalone)');
++  return (
++    phone && (installed || (navigator as Navigator & { standalone?: boolean }).standalone === true)
++  );
++}
++type Snapshot = { text: string; files: ExtendedFile[]; search?: boolean };
++type Composer = {
++  key: string;
++  busy: string;
++  spec?: string | null;
++  capture: () => { data: Snapshot; lost: boolean };
++};
++const composers = new Map<number, Composer>();
++const changes = new EventTarget();
++const notify = () => changes.dispatchEvent(new Event('change'));
++const blocked = () =>
++  !navigator.onLine
++    ? '离线，暂时无法刷新'
++    : ([...composers.values()].find((c) => c.busy)?.busy ?? '');
++function subscribe(callback: () => void) {
++  changes.addEventListener('change', callback);
++  window.addEventListener('online', callback);
++  window.addEventListener('offline', callback);
++  return () => {
++    changes.removeEventListener('change', callback);
++    window.removeEventListener('online', callback);
++    window.removeEventListener('offline', callback);
++  };
++}
++
++export function useRefreshComposer(
++  index: number,
++  user: string | undefined,
++  id: string,
++  spec: string | null | undefined,
++  methods: Pick<UseFormReturn<ChatFormValues>, 'getValues' | 'setValue'>,
++  files: Map<string, ExtendedFile>,
++  submitting: boolean,
++  setFiles: FileSetter,
++  ready: boolean,
++  defaultSearch?: boolean,
++) {
++  const enabled = useMobilePwa();
++  const key = 'xwork:refresh:' + JSON.stringify([user, id, index, location.pathname]);
++  const busy = !ready
++    ? '页面就绪后可刷新'
++    : submitting
++      ? '回复完成后可刷新'
++      : [...files.values()].some((f) => f.progress < 1)
++        ? '文件上传结束后可刷新'
++        : '';
++  useLayoutEffect(() => {
++    if (!enabled || !user) return;
++    composers.set(index, {
++      key,
++      spec,
++      busy,
++      capture() {
++        const saved: ExtendedFile[] = [];
++        let lost = false;
++        for (const file of files.values()) {
++          if (!file.file_id || !file.filepath || file.progress < 1) {
++            lost = true;
++            continue;
++          }
++          const { file: _binary, preview: _preview, ...persistable } = file;
++          saved.push(persistable);
++        }
++        return {
++          data: {
++            text: methods.getValues('text'),
++            files: saved,
++            search:
++              defaultSearch == null
++                ? undefined
++                : (searchChoice(searchKey(user, id, index)) ?? defaultSearch),
++          },
++          lost,
++        };
++      },
++    });
++    notify();
++    return () => {
++      composers.delete(index);
++      notify();
++    };
++  }, [enabled, user, id, index, key, spec, busy, methods, files, defaultSearch]);
++
++  useEffect(() => {
++    if (!enabled || !user || !ready) return;
++    try {
++      const raw = sessionStorage.getItem(key);
++      if (!raw) return;
++      const data: Snapshot = JSON.parse(raw);
++      if (typeof data.search === 'boolean') saveSearch(searchKey(user, id, index), data.search);
++      if (typeof data.text === 'string') methods.setValue('text', data.text);
++      if (data.files?.length)
++        setFiles((prev) => {
++          const next = new Map(prev);
++          for (const file of data.files) next.set(file.file_id, file);
++          return next;
++        });
++      sessionStorage.removeItem(key);
++    } catch {
++      /* A blocked store cannot supply a saved draft. */
++    }
++  }, [enabled, user, id, index, key, methods, setFiles, ready]);
++}
++
++function saveDrafts() {
++  const lost = new Set<string>();
++  const written: string[] = [];
++  for (const composer of composers.values()) {
++    const { data, lost: missing } = composer.capture();
++    if (missing) lost.add('部分附件');
++    try {
++      sessionStorage.removeItem(composer.key);
++      const saved = JSON.stringify(data);
++      sessionStorage.setItem(composer.key, saved);
++      written.push(composer.key);
++    } catch {
++      if (data.text || data.files.length) lost.add('未发送的草稿');
++    }
++  }
++  if (!lost.size || window.confirm([...lost].join('和') + '可能无法恢复，仍然刷新？')) return true;
++  for (const key of written) sessionStorage.removeItem(key);
++  return false;
++}
++
++export function PwaRefreshItem() {
++  const localReason = useSyncExternalStore(subscribe, blocked);
++  const { data: jobs } = useActiveJobs();
++  const background = useRef(false);
++  background.current = Boolean(jobs?.activeJobIds?.length);
++  const reason = localReason || (background.current ? '回复完成后可刷新' : '');
++  const [waiting, setWaiting] = useState<ServiceWorker | null>(null);
++  const [loading, setLoading] = useState(false);
++  const [failed, setFailed] = useState(false);
++  const locked = useRef(false);
++  useEffect(() => {
++    if (!('serviceWorker' in navigator)) return;
++    const events = new AbortController();
++    const options = { signal: events.signal };
++    void navigator.serviceWorker
++      .getRegistration()
++      .then((reg) => {
++        if (!reg || events.signal.aborted) return;
++        const read = () => setWaiting(reg.waiting);
++        const watch = () => {
++          reg.installing?.addEventListener('statechange', read, options);
++          read();
++        };
++        reg.addEventListener('updatefound', watch, options);
++        watch();
++        if (navigator.onLine) void reg.update().catch(() => {});
++      })
++      .catch(() => {});
++    return () => events.abort();
++  }, []);
++  async function refresh() {
++    if (locked.current || background.current || blocked()) return;
++    locked.current = true;
++    setLoading(true);
++    setFailed(false);
++    let navigating = false;
++    try {
++      if (waiting && waiting.state !== 'activated') {
++        await new Promise<void>((resolve, reject) => {
++          const finish = (ok: boolean) => {
++            clearTimeout(timer);
++            waiting.removeEventListener('statechange', check);
++            if (ok) resolve();
++            else reject(Error('update'));
++          };
++          const check = () => {
++            if (waiting.state === 'activated') finish(true);
++            else if (waiting.state === 'redundant') finish(false);
++          };
++          const timer = setTimeout(() => finish(false), 10000);
++          waiting.addEventListener('statechange', check);
++          waiting.postMessage({ type: 'SKIP_WAITING' });
++          check();
++        });
++      }
++      if (background.current || blocked() || !saveDrafts()) return;
++      const spec = composers.get(0)?.spec;
++      if (spec && location.pathname.endsWith('/c/new')) {
++        const url = new URL(location.href);
++        url.searchParams.set('spec', spec);
++        history.replaceState(history.state, '', url);
++      }
++      location.reload();
++      navigating = true;
++    } catch {
++      setFailed(true);
++    } finally {
++      if (!navigating) {
++        locked.current = false;
++        setLoading(false);
++      }
++    }
++  }
++  return (
++    <Menu.MenuItem
++      className="select-item text-sm"
++      hideOnClick={false}
++      disabled={Boolean(reason || loading)}
++      onClick={refresh}
++      data-testid="pwa-refresh"
++    >
++      <RotateCw className="icon-md" aria-hidden="true" />
++      {reason ||
++        (loading
++          ? '正在刷新…'
++          : failed
++            ? '更新失败，点此重试'
++            : waiting
++              ? '更新并刷新'
++              : '刷新页面')}
++    </Menu.MenuItem>
++  );
++}
+diff --git a/client/src/hooks/SSE/services.ts b/client/src/hooks/SSE/services.ts
+index efaec10..30732da 100644
+--- a/client/src/hooks/SSE/services.ts
++++ b/client/src/hooks/SSE/services.ts
+@@ -40,6 +40,7 @@ import {
+   markTitleGenerationProcessed,
+   useReconcileConversationCodeEnvironmentMutation,
+ } from '~/data-provider';
++import { saveSearch, searchChoice, searchKey } from '../Chat/xworkSearch';
+ import { transferFileSearchPreference, withFileSearchPreference } from '~/hooks/Files/search';
+ import useFocusRegeneratedResponse from '~/hooks/Chat/useFocusRegeneratedResponse';
+ import { getFailedCodeDecisionRequest } from '~/hooks/Agents/codeDecision';
+@@ -101,7 +102,7 @@ export default function useEventServices({ setConversation }: EventServicesParam
+   const showRegenerated = useFocusRegeneratedResponse();
+   const { mutate: reconcileCodeDecision } =
+     useReconcileConversationCodeEnvironmentMutation(setConversation);
+-  const { token } = useChatSettings().auth;
++  const { token, user } = useChatSettings().auth;
+   const chatTransport = useChatTransport();
+ 
+   const conversations = useMemo(() => createConversationCache(queryClient), [queryClient]);
+@@ -120,20 +121,32 @@ export default function useEventServices({ setConversation }: EventServicesParam
+   );
+   const templates = useMemo<TemplateServices>(
+     () => ({
+-      apply: ({ targetId, sourceId, ephemeralAgent, specName }) =>
+-        applyAgentTemplate({
++      apply: ({ targetId, sourceId, ephemeralAgent, specName }) => {
++        const startupConfig = queryClient.getQueryData<TStartupConfig>(startupConfigKey(true));
++        const spec = startupConfig?.modelSpecs?.list?.find((item) => item.name === specName);
++        if (
++          user &&
++          targetId !== 'new' &&
++          spec?.preset?.agent_id?.startsWith('agent_xwork_chat_') &&
++          typeof ephemeralAgent?.web_search === 'boolean'
++        ) {
++          const key = searchKey(user.id, targetId, 0);
++          if (searchChoice(key) === undefined) saveSearch(key, ephemeralAgent.web_search);
++        }
++        return applyAgentTemplate({
+           targetId,
+           sourceId,
+           ephemeralAgent: withFileSearchPreference(targetId, ephemeralAgent),
+           specName,
+-          startupConfig: queryClient.getQueryData<TStartupConfig>(startupConfigKey(true)),
+-        }),
++          startupConfig,
++        });
++      },
+       reconcileFailedCode: (submission, failedConversationId) => {
+         const request = getFailedCodeDecisionRequest(submission, failedConversationId);
+         if (request != null) reconcileCodeDecision(request);
+       },
+     }),
+-    [applyAgentTemplate, reconcileCodeDecision, queryClient],
++    [applyAgentTemplate, reconcileCodeDecision, queryClient, user],
+   );
+   const files = useMemo<FileServices>(
+     () => ({
+diff --git a/client/src/locales/en/translation.json b/client/src/locales/en/translation.json
+index ece65bf..8c2f3ed 100644
+--- a/client/src/locales/en/translation.json
++++ b/client/src/locales/en/translation.json
+@@ -1557,6 +1557,7 @@
+   "com_ui_azure": "Azure",
+   "com_ui_azure_ad": "Entra ID",
+   "com_ui_back": "Back",
++  "com_ui_go_back": "Back",
+   "com_ui_back_to_builder": "Back to builder",
+   "com_ui_back_to_prompts": "Back to Prompts",
+   "com_ui_background_finished": "Finished in background",
+diff --git a/client/src/locales/zh-Hans/translation.json b/client/src/locales/zh-Hans/translation.json
+index 3316633..8bc0295 100644
+--- a/client/src/locales/zh-Hans/translation.json
++++ b/client/src/locales/zh-Hans/translation.json
+@@ -1445,5 +1445,107 @@
+   "com_ui_zoom_level": "缩放级别",
+   "com_ui_zoom_out": "缩小",
+   "com_user_message": "您",
+-  "com_ui_feedback_tag_other_issue": "其他问题"
++  "com_ui_feedback_tag_other_issue": "其他问题",
++  "com_ui_active_chats": "使用中的对话",
++  "com_ui_active_count": "已启用 {{count}} 项",
++  "com_ui_any": "不限",
++  "com_ui_any_time": "不限时间",
++  "com_ui_attachments": "附件",
++  "com_ui_balance_credits": "{{0}} 点额度",
++  "com_ui_balance_empty": "额度已用完",
++  "com_ui_balance_error": "无法加载额度",
++  "com_ui_balance_no_refill": "不自动补充",
++  "com_ui_balance_refill_amount_in": "{{1}}可增加 {{0}} 点",
++  "com_ui_balance_refill_amount_when_empty": "用完时补充 {{0}} 点",
++  "com_ui_balance_refill_in": "{{0}}可补充额度",
++  "com_ui_balance_refill_when_empty": "用完时自动补充",
++  "com_ui_balance_reset_amount_due": "下次请求时重置为 {{0}}",
++  "com_ui_balance_reset_amount_in": "{{1}}重置为 {{0}}",
++  "com_ui_balance_reset_due": "下次请求时重置用量",
++  "com_ui_balance_reset_in": "{{0}}重置用量",
++  "com_ui_balance_usage_limit": "额度上限",
++  "com_ui_balance_usage_unavailable": "暂无用量数据",
++  "com_ui_balance_used": "已用 {{0}}%",
++  "com_ui_balance_used_label": "额度使用比例",
++  "com_ui_cache_read": "读取缓存",
++  "com_ui_cache_write": "写入缓存",
++  "com_ui_chat_list": "对话列表",
++  "com_ui_clear_filters": "清除筛选",
++  "com_ui_context_cache_last_call": "本次上下文中的缓存输入",
++  "com_ui_context_cache_write": "写入缓存",
++  "com_ui_context_cached": "已缓存",
++  "com_ui_context_compact": "压缩上下文",
++  "com_ui_context_compact_info": "将此前的对话整理为摘要。你仍可查看原消息，后续发给模型的是摘要。",
++  "com_ui_context_compacting": "正在压缩上下文…",
++  "com_ui_context_compaction": "现在生成摘要预计可释放约 {{0}} 个词元",
++  "com_ui_context_cost": "费用",
++  "com_ui_context_cost_branch": "当前分支费用",
++  "com_ui_context_cost_current_turn": "本轮累计费用",
++  "com_ui_context_cost_last_turn": "上轮费用",
++  "com_ui_context_cost_total": "所有分支",
++  "com_ui_context_current_turn": "本轮累计",
++  "com_ui_context_dynamic_instructions": "助手指令",
++  "com_ui_context_estimated": "估算值",
++  "com_ui_context_free": "剩余空间",
++  "com_ui_context_insights": "上下文分析",
++  "com_ui_context_largest_tool": "占用最多的工具：{{0}}（{{1}}）",
++  "com_ui_context_last_turn": "上一轮",
++  "com_ui_context_messages": "消息",
++  "com_ui_context_pressure_danger": "上下文即将用尽",
++  "com_ui_context_pressure_warn": "上下文空间逐渐减少",
++  "com_ui_context_runway": "按当前增速估计还可对话约 {{0}} 轮",
++  "com_ui_context_subagents": "子助手",
++  "com_ui_context_subagents_all": "所有分支的子助手",
++  "com_ui_context_summary": "摘要",
++  "com_ui_context_system": "系统提示词",
++  "com_ui_context_this_branch": "当前分支",
++  "com_ui_context_tool_breakdown": "按工具查看",
++  "com_ui_context_tool_calls": "工具调用",
++  "com_ui_context_tools": "工具定义",
++  "com_ui_context_tools_mcp": "MCP 工具",
++  "com_ui_context_tools_mcp_deferred": "延迟加载的 MCP 工具",
++  "com_ui_context_tools_system": "系统工具",
++  "com_ui_context_tools_system_deferred": "延迟加载的系统工具",
++  "com_ui_context_totals": "合计",
++  "com_ui_context_unavailable_usage": "本轮暂无用量数据",
++  "com_ui_context_uncached_input": "未缓存的输入",
++  "com_ui_context_unknown": "上下文上限未知",
++  "com_ui_context_usage": "对话用量",
++  "com_ui_context_usage_label": "上下文已用 {{0}} / {{1}} 个词元（{{2}}%）",
++  "com_ui_context_usage_label_unknown": "上下文已用 {{0}} 个词元",
++  "com_ui_context_waiting_usage": "正在等待模型返回用量…",
++  "com_ui_context_window": "上下文窗口",
++  "com_ui_date_previous_year": "过去一年",
++  "com_ui_endpoint_filter_limit": "已达到服务筛选上限（{{count}}）",
++  "com_ui_estimated": "根据历史消息估算",
++  "com_ui_filter": "筛选",
++  "com_ui_filter_and_sort_chats": "筛选和排序对话",
++  "com_ui_filters_active": "已启用 {{count}} 个筛选条件",
++  "com_ui_has_attachments": "含附件",
++  "com_ui_langfuse_view_session": "在 Langfuse 查看会话",
++  "com_ui_new_project": "新建项目",
++  "com_ui_no_bookmarks_title": "暂无书签",
++  "com_ui_output": "输出",
++  "com_ui_project": "项目",
++  "com_ui_project_name_placeholder": "新建项目",
++  "com_ui_projects": "项目",
++  "com_ui_search_filters": "搜索筛选条件",
++  "com_ui_selected_count": "已选择 {{count}} 项",
++  "com_ui_shared_only": "仅已分享",
++  "com_ui_sharing": "分享",
++  "com_ui_show_project_chats": "显示项目中的对话",
++  "com_ui_skills": "技能",
++  "com_ui_sort": "排序",
++  "com_ui_sort_a_z": "字母升序",
++  "com_ui_sort_chats_by": "排序依据",
++  "com_ui_sort_created": "创建时间",
++  "com_ui_sort_newest": "最新优先",
++  "com_ui_sort_oldest": "最早优先",
++  "com_ui_sort_order": "排列顺序",
++  "com_ui_sort_title": "标题",
++  "com_ui_sort_updated": "更新时间",
++  "com_ui_sort_z_a": "字母降序",
++  "com_ui_composer_palette": "附件与工具",
++  "com_ui_composer_palette_search": "搜索工具、技能或服务",
++  "com_ui_all_projects": "所有项目"
+ }
+diff --git a/client/src/style.css b/client/src/style.css
+index b7b5ab5..55fcf6c 100644
+--- a/client/src/style.css
++++ b/client/src/style.css
+@@ -2181,3 +2181,26 @@ html[data-input-modality='keyboard']
+ .ReactVirtualized__Grid {
+   direction: inherit !important;
+ }
++
++/* Leave an extra finger's clearance above the home gesture in an installed phone app.
++   The native composer already accounts for the device safe area. */
++form:has([data-xwork-mobile-composer]) {
++  padding-bottom: 10px;
++}
++[data-xwork-mobile-composer] [data-testid='composer-palette-button'] {
++  min-width: 44px;
++  min-height: 44px;
++}
++
++@media (max-width: 767px) {
++  /* The submenu is portaled, so the parent can keep its anchor geometry
++     while only the active level is visible and receives taps. */
++  [data-xwork-filter-panel]:has([aria-haspopup='menu'][aria-expanded='true']) {
++    opacity: 0 !important;
++    pointer-events: none;
++  }
++  [data-xwork-filter-panel] {
++    animation: none;
++    transition: none;
++  }
++}
+diff --git a/client/vite.config.ts b/client/vite.config.ts
+index 5ed9b30..eeed398 100644
+--- a/client/vite.config.ts
++++ b/client/vite.config.ts
+@@ -105,7 +105,7 @@ export default defineConfig(({ command }) => ({
+        *  the loading canvas, cannot paint until most of the bundle has downloaded.
+        *  Registration itself waits for `load` either way. */
+       injectRegister: 'script-defer',
+-      registerType: 'autoUpdate', // 'prompt' | 'autoUpdate'
++      registerType: 'prompt', // The refresh menu applies waiting updates after saving drafts.
+       devOptions: {
+         enabled: false, // disable service worker registration in development mode
+       },
+diff --git a/packages/chat/src/components/composer/Palette.tsx b/packages/chat/src/components/composer/Palette.tsx
+index 70abfd0..1ad76db 100644
+--- a/packages/chat/src/components/composer/Palette.tsx
++++ b/packages/chat/src/components/composer/Palette.tsx
+@@ -776,6 +776,10 @@ function Palette({
+       /* Every catalog row is a toggle, so the palette stays open and several can
+          be flipped in one visit. Only an attach destination, which hands off to
+          a file picker, dismisses it. */
++      if (row.entry.key === 'xwork:usage') {
++        openingCatalogRef.current = true;
++        popover.hide();
++      }
+       row.entry.onSelect();
+     },
+     [rows, popover, attachFile, showAllAttach, anchorRef],

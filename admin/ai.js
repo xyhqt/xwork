@@ -232,6 +232,9 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
     }
     function renderSearch(p) {
         const grid = element('div', undefined, 'ai-grid'); p.append(grid);
+        if (snapshot.capabilities?.searchDefault) {
+            field(grid, '新对话默认开启联网搜索', draft.search.defaultEnabled, changed(v => draft.search.defaultEnabled = v), { type: 'checkbox' });
+        }
         field(grid, '搜索服务商', draft.search.provider, changed(v => draft.search.provider = v), { options: [['keenable','Keenable · 免 Key'], ['tavily','Tavily · 需要 Key']] });
         field(grid, '每次最多搜索结果数', draft.search.maxResults, changed(v => draft.search.maxResults = v), { type:'number', min:1, max:10 });
         field(grid, '搜索与网页提取超时（毫秒）', draft.search.timeoutMs, changed(v => draft.search.timeoutMs = v), { type:'number', min:3000, max:30000 });

@@ -53,7 +53,29 @@ for task_mobile_file in mobile-viewport.js mobile-composer.js prepare-mobile.cjs
     run_compose exec -T librechat node --check < "$task_mobile_source/$task_mobile_file"
 done
 task_mobile_revision=$(cat "$task_mobile_source/mobile-viewport.js" "$task_mobile_source/mobile-viewport.css" "$task_mobile_source/mobile-composer.js" | sha256sum | cut -d ' ' -f 1)
-run_compose exec -T librechat node - "$task_mobile_revision" < "$task_mobile_source/prepare-mobile.cjs" > "$task_mobile_backup/index.new"
+# Keep the compiled client in its own immutable directory. The backed-up
+# compose file points to the previous release during rollback.
+task_mobile_dist=
+if [ -f "$task_mobile_source/pwa-client.tar.gz" ]; then
+    (cd "$task_mobile_source" && sha256sum -c pwa-client.sha256)
+    task_mobile_dist=$(mktemp -d .pwa-client.XXXXXX)
+    tar -xzf "$task_mobile_source/pwa-client.tar.gz" -C "$task_mobile_dist"
+    test -s "$task_mobile_dist/sw.js" && test -s "$task_mobile_dist/index.html"
+    chmod 755 "$task_mobile_dist"
+    chmod -R a+rX "$task_mobile_dist"
+    task_mobile_revision=$(cat "$task_mobile_dist/index.html" "$task_mobile_source/mobile-viewport.js" "$task_mobile_source/mobile-viewport.css" "$task_mobile_source/mobile-composer.js" | sha256sum | cut -d ' ' -f 1)
+    run_compose exec -T librechat node -e "$(cat "$task_mobile_source/prepare-mobile.cjs")" xwork-pwa-shell "$task_mobile_revision" < "$task_mobile_dist/index.html" > "$task_mobile_backup/index.new"
+elif [ -f compose.mobile.yaml ]; then
+    task_mobile_dist=$(sed -n 's|^      - \./\(\.pwa-client\.[A-Za-z0-9]*\):/app/client/dist:ro$|\1|p' compose.mobile.yaml)
+fi
+if [ ! -f "$task_mobile_backup/index.new" ]; then
+    run_compose exec -T librechat node - "$task_mobile_revision" < "$task_mobile_source/prepare-mobile.cjs" > "$task_mobile_backup/index.new"
+fi
+cp "$task_mobile_source/compose.mobile.yaml" "$task_mobile_backup/compose.new"
+if [ -n "$task_mobile_dist" ]; then
+    test -d "$task_mobile_dist"
+    printf '      - ./%s:/app/client/dist:ro\n' "$task_mobile_dist" >> "$task_mobile_backup/compose.new"
+fi
 for task_mobile_file in $task_mobile_owned $task_mobile_originals; do
     if [ -f "$task_mobile_backup/$task_mobile_file" ]; then
         cmp -s "$task_mobile_file" "$task_mobile_backup/$task_mobile_file" || {
@@ -64,7 +86,8 @@ for task_mobile_file in $task_mobile_owned $task_mobile_originals; do
     fi
 done
 task_mobile_applied=1
-for task_mobile_file in mobile-viewport.js mobile-viewport.css mobile-composer.js compose.mobile.yaml; do
+cp "$task_mobile_backup/compose.new" compose.mobile.yaml
+for task_mobile_file in mobile-viewport.js mobile-viewport.css mobile-composer.js; do
     cp "$task_mobile_source/$task_mobile_file" "$task_mobile_file"
     chmod 644 "$task_mobile_file"
 done
@@ -79,7 +102,7 @@ run_compose up -d --no-deps --force-recreate librechat
 run_compose exec -T librechat node -e '
     const { createHash } = require("node:crypto");
     (async () => {
-        const revision = process.argv[1];
+        const revision = process.argv[1], assetHash = process.argv[2];
         for (let attempt = 0; attempt < 60; attempt++) {
             try {
                 const read = async path => {
@@ -89,14 +112,18 @@ run_compose exec -T librechat node -e '
                 };
                 const html = await read("/c/new");
                 if (!html.includes(`xwork-mobile-composer.js?v=${revision}`)) throw Error("Mobile HTML not active");
+                const script = html.match(/<script[^>]+type="module"[^>]+src="([^"]+)"/)?.[1];
+                if (!script) throw Error("Missing chat entry module");
+                const bundle = await read(new URL(script, "http://127.0.0.1:3080/").pathname);
+                if (bundle.trimStart().startsWith("<") || !bundle.length) throw Error("Chat entry module unavailable");
                 const parts = await Promise.all(["xwork-mobile-viewport.js", "xwork-mobile-viewport.css", "xwork-mobile-composer.js"].map(name => read("/" + name + "?v=" + revision)));
-                if (createHash("sha256").update(parts.join("")).digest("hex") !== revision) throw Error("Mobile asset revision mismatch");
+                if (createHash("sha256").update(parts.join("")).digest("hex") !== assetHash) throw Error("Mobile asset revision mismatch");
                 return;
             } catch {}
             await new Promise(resolve => setTimeout(resolve, 2000));
         }
         throw Error("Mobile HTML and assets did not recover");
     })().catch(error => { console.error(error.message); process.exitCode = 1; });
-' "$task_mobile_revision"
+' "$task_mobile_revision" "$(cat "$task_mobile_source/mobile-viewport.js" "$task_mobile_source/mobile-viewport.css" "$task_mobile_source/mobile-composer.js" | sha256sum | cut -d ' ' -f 1)"
 task_mobile_complete=1
 printf 'iPhone viewport and touch-opened attachment menu configured. Backup: %s\n' "$task_mobile_backup"

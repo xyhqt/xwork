@@ -19,7 +19,13 @@ function prepareMobileHTML(source, revision) {
 }
 
 module.exports = { prepareMobileHTML };
-if (!module.parent && (require.main === module || process.argv[1] === '-')) {
+if (process.argv[1] === 'xwork-pwa-shell') {
+    const active = fs.readFileSync('/app/client/dist/index.html', 'utf8');
+    const sidebar = active.match(/<!-- xwork-sidebar-layout:start -->[\s\S]*?<!-- xwork-sidebar-layout:end -->/);
+    const source = fs.readFileSync(0, 'utf8');
+    const html = sidebar ? source.replace('<head>', () => '<head>' + sidebar[0]) : source;
+    process.stdout.write(prepareMobileHTML(html, process.argv[2]));
+} else if (!module.parent && (require.main === module || process.argv[1] === '-')) {
     const source = fs.readFileSync(process.argv[3] || '/app/client/dist/index.html', 'utf8');
     process.stdout.write(prepareMobileHTML(source, process.argv[2]));
 }
