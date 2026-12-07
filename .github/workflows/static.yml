@@ -22,8 +22,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Single deploy job since we're just deploying
+  validate:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/chat-features.yml
   deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: validate
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -31,16 +37,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Prepare public files
-        run: |
-          mkdir -p _site
-          cp index.html tools.js navigation.js navigation.css image-config.js image-auth.js image-auth.css image-downloader.js image-downloader.css _site/
-          cp chat-config.js chat-shared.js chat.js chat.css chat-authorize.html chat-authorize.js _site/
-          cp -R vendor _site/
-          cp admin-entry.js _site/
-          cp -R admin _site/
+        run: npm run build
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
