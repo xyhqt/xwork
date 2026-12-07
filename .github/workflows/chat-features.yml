@@ -25,7 +25,7 @@ jobs:
           for script in deploy/librechat-r4s/*.sh; do sh -n "$script"; done
           node --check deploy/librechat-r4s/sidebar-layout.js
           node --check deploy/librechat-r4s/prepare-sidebar.cjs
-          node --test deploy/librechat-r4s/image-retention.test.cjs deploy/librechat-r4s/chat-features.test.cjs deploy/librechat-r4s/provision-unified-chat.test.cjs deploy/librechat-r4s/chat-entry.test.cjs deploy/librechat-r4s/chat-entry-client.test.cjs
+          node --test deploy/librechat-r4s/chatgpt-share.test.cjs deploy/librechat-r4s/image-retention.test.cjs deploy/librechat-r4s/chat-features.test.cjs deploy/librechat-r4s/provision-unified-chat.test.cjs deploy/librechat-r4s/chat-entry.test.cjs deploy/librechat-r4s/chat-entry-client.test.cjs
       - name: Check pinned LibreChat schema
         run: |
           npm install --prefix "$RUNNER_TEMP/xwork-chat-schema" --ignore-scripts --no-audit --no-fund librechat-data-provider@0.8.531 js-yaml@4.3.2 dotenv@16.6.1

@@ -80,6 +80,21 @@ if [ -n "$task_mobile_dist" ]; then
     test -d "$task_mobile_dist"
     printf '      - ./%s:/app/client/dist:ro\n' "$task_mobile_dist" >> "$task_mobile_backup/compose.new"
 fi
+# Keep the authenticated preview route together with its versioned implementation.
+if [ -f "$task_mobile_source/chatgpt-share.cjs" ]; then
+    task_import_dir=$(mktemp -d .chatgpt-share.XXXXXX)
+    cp "$task_mobile_source/chatgpt-share.cjs" "$task_import_dir/xwork-chatgpt-share.cjs"
+    run_compose exec -T librechat node - xwork-prepare-import < "$task_import_dir/xwork-chatgpt-share.cjs" > "$task_import_dir/convos.js"
+    test -s "$task_import_dir/convos.js"
+    run_compose exec -T librechat node --check < "$task_import_dir/convos.js"
+    chmod 755 "$task_import_dir"
+    chmod 644 "$task_import_dir"/*.js "$task_import_dir"/*.cjs
+    for task_import_file in convos.js xwork-chatgpt-share.cjs; do
+        printf '      - ./%s/%s:/app/api/server/routes/%s:ro\n' "$task_import_dir" "$task_import_file" "$task_import_file" >> "$task_mobile_backup/compose.new"
+    done
+elif [ -f compose.mobile.yaml ]; then
+    sed -n '/^      - \.\/\.chatgpt-share\.[a-zA-Z0-9]*\//p' compose.mobile.yaml >> "$task_mobile_backup/compose.new"
+fi
 for task_mobile_file in $task_mobile_owned $task_mobile_originals; do
     if [ -f "$task_mobile_backup/$task_mobile_file" ]; then
         cmp -s "$task_mobile_file" "$task_mobile_backup/$task_mobile_file" || {

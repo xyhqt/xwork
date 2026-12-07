@@ -21,5 +21,5 @@ npm run build:client
 # The server injects mobile and sidebar customizations into index.html.
 rm -f client/dist/index.html.gz client/dist/index.html.br
 COPYFILE_DISABLE=1 tar -czf "$work/pwa-client.tar.gz" -C client/dist .
-cp "$work/pwa-client.tar.gz" "$out/"
+cp "$work/pwa-client.tar.gz" "$patch_dir/chatgpt-share.cjs" "$out/"
 (cd "$out" && shasum -a 256 pwa-client.tar.gz > pwa-client.sha256)

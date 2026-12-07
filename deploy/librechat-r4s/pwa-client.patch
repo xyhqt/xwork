@@ -788,13 +788,14 @@ index 506b379..58a00dd 100644
          unmountOnHide={true}
 diff --git a/client/src/components/Conversations/ImportSharedChat.tsx b/client/src/components/Conversations/ImportSharedChat.tsx
 new file mode 100644
-index 0000000..aede9b1
+index 0000000..9b1713f
 --- /dev/null
 +++ b/client/src/components/Conversations/ImportSharedChat.tsx
-@@ -0,0 +1,81 @@
-+import { useId, useState } from 'react';
+@@ -0,0 +1,219 @@
++import { useEffect, useId, useRef, useState } from 'react';
 +import { useNavigate } from 'react-router-dom';
 +import { Link2 } from 'lucide-react';
++import { apiBaseUrl, request } from 'librechat-data-provider';
 +import {
 +  Button,
 +  Input,
@@ -804,46 +805,158 @@ index 0000000..aede9b1
 +  OGDialogDescription,
 +  OGDialogTitle,
 +  OGDialogTrigger,
++  useToastContext,
 +} from '@librechat/client';
-+import { useGetStartupConfig } from '~/data-provider';
-+import { getSharedChatPath } from '~/utils/share';
++import { useGetStartupConfig, useUploadConversationsMutation } from '~/data-provider';
++import { getChatGPTShareId, getSharedChatPath } from '~/utils/share';
 +import { useLocalize } from '~/hooks';
 +
-+export default function ImportSharedChat() {
-+  const { data: config } = useGetStartupConfig();
++type SharedTranscript = {
++  title: string;
++  conversationId: string;
++  messages: { messageId: string; isCreatedByUser: boolean; text: string }[];
++};
++
++function ImportDialog({ close }: { close: () => void }) {
 +  const localize = useLocalize();
 +  const navigate = useNavigate();
++  const { showToast } = useToastContext();
 +  const fieldId = useId();
-+  const [invalid, setInvalid] = useState(false);
++  const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
++  const title = useRef<HTMLHeadingElement>(null);
++  const pending = useRef<AbortController | null>(null);
++  const [loading, setLoading] = useState(false);
++  const [error, setError] = useState('');
++  const [preview, setPreview] = useState<SharedTranscript | null>(null);
++  const upload = useUploadConversationsMutation({
++    onSuccess: () => {
++      showToast({ message: localize('com_ui_import_conversation_success'), status: 'success' });
++      close();
++    },
++    onError: () => setError(localize('com_ui_import_conversation_error')),
++  });
 +
-+  if (!config?.sharedLinksEnabled) {
-+    return null;
++  useEffect(() => {
++    const viewport = window.visualViewport;
++    if (!dialog || !viewport) return;
++    const resize = () => {
++      if (Math.abs(viewport.scale - 1) > 0.01) return;
++      dialog.style.top = `${viewport.offsetTop + viewport.height / 2}px`;
++      dialog.style.maxHeight = `${Math.max(0, viewport.height - 24)}px`;
++    };
++    resize();
++    viewport?.addEventListener('resize', resize);
++    viewport?.addEventListener('scroll', resize);
++    return () => {
++      viewport?.removeEventListener('resize', resize);
++      viewport?.removeEventListener('scroll', resize);
++    };
++  }, [dialog]);
++
++  useEffect(() => () => pending.current?.abort(), []);
++
++  async function openLink(value: string) {
++    const path = getSharedChatPath(value);
++    if (path) {
++      navigate(path);
++      return;
++    }
++    const shareId = getChatGPTShareId(value);
++    if (!shareId) {
++      setError(localize('com_ui_import_chat_invalid'));
++      return;
++    }
++    if (pending.current) return;
++    const controller = new AbortController();
++    pending.current = controller;
++    setLoading(true);
++    setError('');
++    try {
++      const data: SharedTranscript = await request.post(
++        `${apiBaseUrl()}/api/convos/chatgpt/preview`,
++        { shareId },
++        { signal: controller.signal },
++      );
++      if (!controller.signal.aborted) {
++        setPreview(data);
++        title.current?.focus({ preventScroll: true });
++      }
++    } catch {
++      if (!controller.signal.aborted) setError(localize('com_ui_import_chat_unavailable'));
++    } finally {
++      pending.current = null;
++      if (!controller.signal.aborted) setLoading(false);
++    }
++  }
++
++  function save() {
++    if (!preview || upload.isLoading) return;
++    setError('');
++    const data = new FormData();
++    data.append(
++      'file',
++      new Blob([JSON.stringify(preview)], { type: 'application/json' }),
++      'conversation.json',
++    );
++    upload.mutate(data);
 +  }
 +
 +  return (
-+    <OGDialog onOpenChange={() => setInvalid(false)}>
-+      <OGDialogTrigger asChild>
-+        <button
-+          type="button"
-+          className="text-text-secondary hover:bg-surface-hover mx-3 mb-1 flex shrink-0 items-center gap-2 rounded-lg px-2 py-2 text-sm"
-+        >
-+          <Link2 className="size-4" aria-hidden="true" />
-+          {localize('com_ui_import_chat_link')}
-+        </button>
-+      </OGDialogTrigger>
-+      <OGDialogContent className="w-11/12 max-w-md">
-+        <OGDialogTitle>{localize('com_ui_import_chat_link')}</OGDialogTitle>
-+        <OGDialogDescription>{localize('com_ui_import_chat_hint')}</OGDialogDescription>
++    <OGDialogContent
++      ref={setDialog}
++      className="w-11/12 max-w-md"
++      onOpenAutoFocus={(event) => {
++        if (window.matchMedia('(pointer: coarse)').matches) {
++          event.preventDefault();
++          title.current?.focus({ preventScroll: true });
++        }
++      }}
++    >
++      <OGDialogTitle ref={title} tabIndex={-1} className="pe-6">
++        {preview?.title || localize('com_ui_import_chat_link')}
++      </OGDialogTitle>
++      <OGDialogDescription>
++        {preview
++          ? localize('com_ui_import_chat_count', { 0: preview.messages.length })
++          : localize('com_ui_import_chat_hint')}
++      </OGDialogDescription>
++      {preview ? (
++        <>
++          <div
++            tabIndex={0}
++            className="border-border-light max-h-64 space-y-3 overflow-y-auto rounded-lg border p-3"
++          >
++            {preview.messages.map((turn) => (
++              <div key={turn.messageId}>
++                <strong className="text-sm">
++                  {turn.isCreatedByUser ? localize('com_ui_user') : 'ChatGPT'}
++                </strong>
++                <p className="text-sm break-words whitespace-pre-wrap">{turn.text}</p>
++              </div>
++            ))}
++          </div>
++          <div className="flex justify-end gap-2">
++            <Button
++              variant="outline"
++              disabled={upload.isLoading}
++              onClick={() => {
++                setPreview(null);
++                setError('');
++              }}
++            >
++              {localize('com_ui_back')}
++            </Button>
++            <Button disabled={upload.isLoading} onClick={save}>
++              {localize('com_ui_import')}
++            </Button>
++          </div>
++        </>
++      ) : (
 +        <form
 +          className="space-y-3"
 +          onSubmit={(event) => {
 +            event.preventDefault();
-+            const path = getSharedChatPath(String(new FormData(event.currentTarget).get('link')));
-+            if (path) {
-+              navigate(path);
-+            } else {
-+              setInvalid(true);
-+            }
++            void openLink(String(new FormData(event.currentTarget).get('link') ?? ''));
 +          }}
 +        >
 +          <Label htmlFor={fieldId}>{localize('com_ui_shared_link')}</Label>
@@ -856,20 +969,45 @@ index 0000000..aede9b1
 +            autoCapitalize="none"
 +            spellCheck={false}
 +            required
-+            aria-invalid={invalid}
-+            aria-describedby={invalid ? `${fieldId}-error` : undefined}
-+            onChange={() => setInvalid(false)}
++            readOnly={loading}
++            className="text-base"
++            aria-invalid={Boolean(error)}
++            aria-describedby={error ? `${fieldId}-error` : undefined}
++            onChange={() => setError('')}
 +          />
-+          {invalid && (
-+            <p id={`${fieldId}-error`} role="alert" className="text-text-warning text-sm">
-+              {localize('com_ui_import_chat_invalid')}
-+            </p>
-+          )}
 +          <div className="flex justify-end">
-+            <Button type="submit">{localize('com_ui_preview')}</Button>
++            <Button type="submit" disabled={loading}>
++              {localize(loading ? 'com_ui_loading' : 'com_ui_preview')}
++            </Button>
 +          </div>
 +        </form>
-+      </OGDialogContent>
++      )}
++      {error && (
++        <p id={`${fieldId}-error`} role="alert" className="text-text-warning text-sm">
++          {error}
++        </p>
++      )}
++    </OGDialogContent>
++  );
++}
++
++export default function ImportSharedChat() {
++  const { data: config } = useGetStartupConfig();
++  const localize = useLocalize();
++  const [open, setOpen] = useState(false);
++  if (!config?.sharedLinksEnabled) return null;
++  return (
++    <OGDialog open={open} onOpenChange={setOpen}>
++      <OGDialogTrigger asChild>
++        <button
++          type="button"
++          className="text-text-secondary hover:bg-surface-hover mx-3 mb-1 flex shrink-0 items-center gap-2 rounded-lg px-2 py-2 text-sm"
++        >
++          <Link2 className="size-4" aria-hidden="true" />
++          {localize('com_ui_import_chat_link')}
++        </button>
++      </OGDialogTrigger>
++      {open && <ImportDialog close={() => setOpen(false)} />}
 +    </OGDialog>
 +  );
 +}
@@ -1542,18 +1680,20 @@ index efaec10..30732da 100644
    const files = useMemo<FileServices>(
      () => ({
 diff --git a/client/src/locales/en/translation.json b/client/src/locales/en/translation.json
-index ece65bf..3408451 100644
+index ece65bf..f59fab6 100644
 --- a/client/src/locales/en/translation.json
 +++ b/client/src/locales/en/translation.json
-@@ -1,4 +1,7 @@
+@@ -1,4 +1,9 @@
  {
 +  "com_ui_import_chat_link": "Import from link",
-+  "com_ui_import_chat_hint": "Preview a shared chat, then choose “Continue this chat” to save a copy in your history.",
-+  "com_ui_import_chat_invalid": "Paste a chat sharing link from this site.",
++  "com_ui_import_chat_unavailable": "Could not read this ChatGPT conversation. Check that the link opens without signing in and try again.",
++  "com_ui_import_chat_count": "{{0}} messages. Import this text into your chat history.",
++  "com_ui_import_chat_hint": "Paste a sharing link from Xwork or ChatGPT to preview the conversation.",
++  "com_ui_import_chat_invalid": "Paste a sharing link from this site or chatgpt.com/share.",
    "com_ui_agent_actions": "Agent actions",
    "com_ui_chat_target_failed": "Unable to load this chat’s model or agent.",
    "com_ui_remove": "Remove",
-@@ -1557,6 +1560,7 @@
+@@ -1557,6 +1562,7 @@
    "com_ui_azure": "Azure",
    "com_ui_azure_ad": "Entra ID",
    "com_ui_back": "Back",
@@ -1562,20 +1702,22 @@ index ece65bf..3408451 100644
    "com_ui_back_to_prompts": "Back to Prompts",
    "com_ui_background_finished": "Finished in background",
 diff --git a/client/src/locales/zh-Hans/translation.json b/client/src/locales/zh-Hans/translation.json
-index 3316633..c31b721 100644
+index 3316633..a424e2f 100644
 --- a/client/src/locales/zh-Hans/translation.json
 +++ b/client/src/locales/zh-Hans/translation.json
-@@ -1,4 +1,9 @@
+@@ -1,4 +1,11 @@
  {
 +  "com_ui_import_chat_link": "从链接导入",
-+  "com_ui_import_chat_hint": "预览分享的对话后，点击「继续聊天」即可保存到你的聊天列表。",
-+  "com_ui_import_chat_invalid": "请粘贴本站生成的聊天分享链接。",
++  "com_ui_import_chat_unavailable": "无法读取这段 ChatGPT 对话。请确认链接无需登录即可打开，然后重试。",
++  "com_ui_import_chat_count": "共 {{0}} 条消息，点击「导入」保存到你的聊天记录。",
++  "com_ui_import_chat_hint": "粘贴 Xwork 或 ChatGPT 的对话分享链接，预览后即可导入。",
++  "com_ui_import_chat_invalid": "请粘贴本站或 chatgpt.com/share 的对话分享链接。",
 +  "com_ui_continue_chat": "继续聊天",
 +  "com_ui_shared_link": "分享链接",
    "chat_direction_left_to_right": "从左到右",
    "chat_direction_right_to_left": "从右到左",
    "com_a11y_ai_composing": "AI 仍在撰写中。",
-@@ -1445,5 +1450,107 @@
+@@ -1445,5 +1452,107 @@
    "com_ui_zoom_level": "缩放级别",
    "com_ui_zoom_out": "缩小",
    "com_user_message": "您",
@@ -1790,10 +1932,10 @@ index bbf8ea3..2f8edce 100644
 +  });
 +});
 diff --git a/client/src/utils/share.ts b/client/src/utils/share.ts
-index 1be1aea..b770260 100644
+index 1be1aea..41a40fa 100644
 --- a/client/src/utils/share.ts
 +++ b/client/src/utils/share.ts
-@@ -4,3 +4,26 @@ export const buildShareLinkUrl = (shareId: string): string => {
+@@ -4,3 +4,40 @@ export const buildShareLinkUrl = (shareId: string): string => {
    const baseURL = apiBaseUrl();
    return new URL(`${baseURL}/share/${shareId}`, window.location.origin).toString();
  };
@@ -1819,6 +1961,20 @@ index 1be1aea..b770260 100644
 +
 +  const match = /^([\w-]+)\/?$/.exec(link.pathname.slice(prefix.pathname.length));
 +  return match ? `/share/${match[1]}` : null;
++}
++
++export function getChatGPTShareId(value: string): string | null {
++  try {
++    const url = new URL(value.trim());
++    if (url.origin !== 'https://chatgpt.com' || url.username || url.password) return null;
++    return (
++      /^\/share\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})\/?$/i
++        .exec(url.pathname)?.[1]
++        .toLowerCase() ?? null
++    );
++  } catch {
++    return null;
++  }
 +}
 diff --git a/client/vite.config.ts b/client/vite.config.ts
 index 5ed9b30..eeed398 100644
