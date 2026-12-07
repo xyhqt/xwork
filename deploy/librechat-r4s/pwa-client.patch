@@ -292,6 +292,222 @@ index 0000000..06f6202
 +    </FileUpload>
 +  );
 +}
+diff --git a/client/src/components/Chat/Input/Files/MobileFileGallery.tsx b/client/src/components/Chat/Input/Files/MobileFileGallery.tsx
+new file mode 100644
+index 0000000..afad827
+--- /dev/null
++++ b/client/src/components/Chat/Input/Files/MobileFileGallery.tsx
+@@ -0,0 +1,139 @@
++import { useMemo, useState } from 'react';
++import { Check, FileText, ImageOff } from 'lucide-react';
++import { Button, FilterInput } from '@librechat/client';
++import type { TFile } from 'librechat-data-provider';
++import { useChatContext } from '~/Providers/ChatContext';
++import useAttachExisting from '~/hooks/Files/useAttachExisting';
++import useAttachTarget from '~/hooks/Input/useAttachTarget';
++import useRequiresKey from '~/hooks/Input/useRequiresKey';
++
++function FileCard({
++  file,
++  selected,
++  toggle,
++}: {
++  file: TFile;
++  selected: boolean;
++  toggle: () => void;
++}) {
++  const [failedUrl, setFailedUrl] = useState<string>();
++  const image = file.type?.startsWith('image/');
++  return (
++    <button
++      type="button"
++      className="xwork-file-card"
++      aria-pressed={selected}
++      aria-label={file.filename}
++      onClick={toggle}
++    >
++      {image && file.filepath && failedUrl !== file.filepath ? (
++        <img
++          src={file.filepath}
++          alt=""
++          loading="lazy"
++          decoding="async"
++          onError={() => setFailedUrl(file.filepath)}
++        />
++      ) : image ? (
++        <ImageOff aria-hidden="true" />
++      ) : (
++        <FileText aria-hidden="true" />
++      )}
++      <span className="xwork-file-check" aria-hidden="true">
++        {selected && <Check size={15} />}
++      </span>
++      <span className="xwork-file-name">{file.filename}</span>
++    </button>
++  );
++}
++
++export default function MobileFileGallery({
++  data,
++  loading,
++  error,
++  retry,
++  onApply,
++  onManage,
++}: {
++  data: TFile[];
++  loading: boolean;
++  error: boolean;
++  retry: () => void;
++  onApply: () => void;
++  onManage: () => void;
++}) {
++  const { files, setFiles, conversation } = useChatContext();
++  const { requiresKey } = useRequiresKey();
++  const target = useAttachTarget(conversation, !!requiresKey);
++  const attach = useAttachExisting({ files, setFiles, conversation, ...target });
++  const [selected, setSelected] = useState<Set<string>>(() => new Set());
++  const [query, setQuery] = useState('');
++  const filtered = useMemo(
++    () => data.filter((f) => f.filename?.toLowerCase().includes(query.trim().toLowerCase())),
++    [data, query],
++  );
++  const chosen = data.filter((f) => selected.has(f.file_id));
++  function apply() {
++    const staged = new Map(files);
++    const rejected = new Set<string>();
++    for (const file of chosen) {
++      const item = attach(file, staged);
++      if (item) staged.set(item.file_id, item);
++      else rejected.add(file.file_id);
++    }
++    setSelected(rejected);
++    if (!rejected.size) onApply();
++  }
++  return (
++    <div className="flex min-h-0 flex-col gap-3">
++      <div className="flex items-center gap-2">
++        <FilterInput
++          inputId="gallery-search"
++          label="筛选文件"
++          value={query}
++          onChange={(e) => setQuery(e.target.value)}
++          surface="dialog"
++          containerClassName="min-w-0 flex-1"
++        />
++        <Button variant="outline" onClick={onManage}>
++          管理
++        </Button>
++      </div>
++      {error ? (
++        <Button variant="outline" onClick={retry}>
++          重新加载文件
++        </Button>
++      ) : loading ? (
++        <p role="status">正在加载…</p>
++      ) : !filtered.length ? (
++        <p role="status">{query ? '没有匹配的文件' : '暂无文件'}</p>
++      ) : (
++        <div className="xwork-file-gallery">
++          {filtered.map((file) => (
++            <FileCard
++              key={file.file_id}
++              file={file}
++              selected={selected.has(file.file_id)}
++              toggle={() =>
++                setSelected((previous) => {
++                  const next = new Set(previous);
++                  if (next.has(file.file_id)) next.delete(file.file_id);
++                  else next.add(file.file_id);
++                  return next;
++                })
++              }
++            />
++          ))}
++        </div>
++      )}
++      {chosen.length > 0 && (
++        <div className="flex items-center justify-between gap-3">
++          <span aria-live="polite">已选 {chosen.length} 项</span>
++          <Button disabled={!target.canAttach} onClick={apply}>
++            应用
++          </Button>
++        </div>
++      )}
++    </div>
++  );
++}
+diff --git a/client/src/components/Chat/Input/Files/MyFilesModal.tsx b/client/src/components/Chat/Input/Files/MyFilesModal.tsx
+index f2680c2..e7d44ab 100644
+--- a/client/src/components/Chat/Input/Files/MyFilesModal.tsx
++++ b/client/src/components/Chat/Input/Files/MyFilesModal.tsx
+@@ -1,7 +1,9 @@
+-import { useCallback, useRef } from 'react';
++import { useCallback, useRef, useState } from 'react';
+ import { FileSources, FileContext } from 'librechat-data-provider';
+ import { OGDialog, OGDialogContent, OGDialogHeader, OGDialogTitle } from '@librechat/client';
+ import type { TFile } from 'librechat-data-provider';
++import MobileFileGallery from './MobileFileGallery';
++import { Button } from '@librechat/client';
+ import { useGetFiles } from '~/data-provider';
+ import { DataTable, columns } from './Table';
+ import { useLocalize } from '~/hooks';
+@@ -10,11 +12,14 @@ export function MyFilesModal({
+   open,
+   onOpenChange,
+   triggerRef,
++  onApply,
+ }: {
+   open: boolean;
+   onOpenChange: (open: boolean) => void;
++  onApply?: () => void;
+   triggerRef?: React.RefObject<HTMLElement | null>;
+ }) {
++  const [manage, setManage] = useState(false);
+   const localize = useLocalize();
+   const returnFocusRef = useRef<HTMLElement | null>(null);
+ 
+@@ -31,7 +36,12 @@ export function MyFilesModal({
+       : (triggerRef?.current ?? null);
+   }, [triggerRef]);
+ 
+-  const { data: files = [] } = useGetFiles<TFile[]>({
++  const {
++    data: files = [],
++    isLoading,
++    isError,
++    refetch,
++  } = useGetFiles<TFile[]>({
+     select: (files) =>
+       files.map((file) => {
+         file.context = file.context ?? FileContext.unknown;
+@@ -50,7 +60,25 @@ export function MyFilesModal({
+         <OGDialogHeader>
+           <OGDialogTitle>{localize('com_nav_my_files')}</OGDialogTitle>
+         </OGDialogHeader>
+-        <DataTable columns={columns} data={files} />
++        {onApply && !manage ? (
++          <MobileFileGallery
++            data={files}
++            loading={isLoading}
++            error={isError}
++            retry={refetch}
++            onApply={onApply}
++            onManage={() => setManage(true)}
++          />
++        ) : (
++          <>
++            {onApply && (
++              <Button variant="outline" onClick={() => setManage(false)}>
++                返回图片选择
++              </Button>
++            )}
++            <DataTable columns={columns} data={files} />
++          </>
++        )}
+       </OGDialogContent>
+     </OGDialog>
+   );
 diff --git a/client/src/components/Chat/Input/TokenUsage/index.spec.tsx b/client/src/components/Chat/Input/TokenUsage/index.spec.tsx
 index a81475a..aafc2e0 100644
 --- a/client/src/components/Chat/Input/TokenUsage/index.spec.tsx
@@ -607,6 +823,159 @@ index 8907a15..5e7e1b8 100644
          <Menu.MenuItem
            onClick={() => setShowSettings(true)}
            className="select-item text-sm"
+diff --git a/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx b/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx
+index de1a9a5..4d51ad5 100644
+--- a/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx
++++ b/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx
+@@ -256,69 +256,63 @@ function UnifiedSidebar({
+       }}
+       inert={!expanded ? '' : undefined}
+     >
+-      <SidebarChatProvider>
+-        <ActivePanelProvider>
+-          <MobileHeader
+-            links={links}
+-            expanded={expanded}
+-            onClose={handleCollapse}
+-            onNewChat={handleCollapse}
+-            switchToHistory={switchToHistory}
+-            onLeaveInsights={handleLeaveInsights}
+-            routeActiveId={isInsightsRoute ? 'insights' : undefined}
+-          />
+-          {/* Above the panel rather than inside it: the marketplace is a
++      <ActivePanelProvider>
++        <MobileHeader
++          links={links}
++          expanded={expanded}
++          onClose={handleCollapse}
++          onNewChat={handleCollapse}
++          switchToHistory={switchToHistory}
++          onLeaveInsights={handleLeaveInsights}
++          routeActiveId={isInsightsRoute ? 'insights' : undefined}
++        />
++        {/* Above the panel rather than inside it: the marketplace is a
+               destination like the panels themselves, not a row of whichever
+               list happens to be showing, so it stays put while they change and
+               does not scroll away with the chats. */}
+-          <div className="shrink-0 px-3 pt-2 empty:hidden">
+-            <AgentMarketplaceButton layout="row" onNavigate={handleCollapse} />
+-          </div>
+-          <nav id="chat-history-nav" className="bg-surface-sidebar min-h-0 flex-1 overflow-hidden">
+-            <SidePanelNav links={links} />
+-          </nav>
+-          <MobileShortcutTargets
+-            links={links}
+-            onLeaveInsights={handleLeaveInsights}
+-            routeActiveId={isInsightsRoute ? 'insights' : undefined}
+-          />
+-          <MobileBottomBar links={links} />
+-        </ActivePanelProvider>
+-      </SidebarChatProvider>
++        <div className="shrink-0 px-3 pt-2 empty:hidden">
++          <AgentMarketplaceButton layout="row" onNavigate={handleCollapse} />
++        </div>
++        <nav id="chat-history-nav" className="bg-surface-sidebar min-h-0 flex-1 overflow-hidden">
++          <SidePanelNav links={links} />
++        </nav>
++        <MobileShortcutTargets
++          links={links}
++          onLeaveInsights={handleLeaveInsights}
++          routeActiveId={isInsightsRoute ? 'insights' : undefined}
++        />
++        <MobileBottomBar links={links} />
++      </ActivePanelProvider>
+     </div>
+   ) : (
+-    <SidebarChatProvider>
+-      <ActivePanelProvider>
+-        <aside
+-          className="relative flex h-full shrink-0 overflow-hidden"
+-          style={{
+-            width: pxToRem(panelExpanded ? sidebarWidth : COLLAPSED_WIDTH),
+-            minWidth: panelExpanded
+-              ? `min(${pxToRem(EXPANDED_MIN)}, 40%)`
+-              : pxToRem(COLLAPSED_WIDTH),
+-            maxWidth: panelExpanded ? '40%' : pxToRem(COLLAPSED_WIDTH),
+-            transition: isResizing
+-              ? 'none'
+-              : `width ${TRANSITION_MS}ms ${EASING}, min-width ${TRANSITION_MS}ms ${EASING}, max-width ${TRANSITION_MS}ms ${EASING}`,
+-          }}
+-          aria-label={localize('com_nav_control_panel')}
+-        >
+-          <Sidebar
+-            links={links}
+-            expanded={panelExpanded}
+-            width={resizeNow}
+-            minWidth={panelExpanded ? resizeMin : COLLAPSED_WIDTH}
+-            maxWidth={panelExpanded ? resizeMax : COLLAPSED_WIDTH}
+-            onCollapse={handleCollapse}
+-            onExpand={handlePanelExpand}
+-            onLeaveInsights={handleLeaveInsights}
+-            switchToHistory={switchToHistory}
+-            onResizeStart={handleResizeStart}
+-            onResizeKeyboard={handleResizeKeyboard}
+-          />
+-        </aside>
+-      </ActivePanelProvider>
+-    </SidebarChatProvider>
++    <ActivePanelProvider>
++      <aside
++        className="relative flex h-full shrink-0 overflow-hidden"
++        style={{
++          width: pxToRem(panelExpanded ? sidebarWidth : COLLAPSED_WIDTH),
++          minWidth: panelExpanded ? `min(${pxToRem(EXPANDED_MIN)}, 40%)` : pxToRem(COLLAPSED_WIDTH),
++          maxWidth: panelExpanded ? '40%' : pxToRem(COLLAPSED_WIDTH),
++          transition: isResizing
++            ? 'none'
++            : `width ${TRANSITION_MS}ms ${EASING}, min-width ${TRANSITION_MS}ms ${EASING}, max-width ${TRANSITION_MS}ms ${EASING}`,
++        }}
++        aria-label={localize('com_nav_control_panel')}
++      >
++        <Sidebar
++          links={links}
++          expanded={panelExpanded}
++          width={resizeNow}
++          minWidth={panelExpanded ? resizeMin : COLLAPSED_WIDTH}
++          maxWidth={panelExpanded ? resizeMax : COLLAPSED_WIDTH}
++          onCollapse={handleCollapse}
++          onExpand={handlePanelExpand}
++          onLeaveInsights={handleLeaveInsights}
++          switchToHistory={switchToHistory}
++          onResizeStart={handleResizeStart}
++          onResizeKeyboard={handleResizeKeyboard}
++        />
++      </aside>
++    </ActivePanelProvider>
+   );
+ 
+   const closeFiles = useCallback(
+@@ -334,16 +328,24 @@ function UnifiedSidebar({
+   );
+ 
+   return (
+-    <>
++    <SidebarChatProvider>
+       {sidebarContent}
+       {showFiles && (
+         <MyFilesModal
+           open={showFiles}
+           onOpenChange={closeFiles}
++          onApply={
++            isSmallScreen && location.pathname.startsWith('/c/')
++              ? () => {
++                  closeFiles(false);
++                  handleCollapse();
++                }
++              : undefined
++          }
+           triggerRef={filesDialogTrigger ?? undefined}
+         />
+       )}
+-    </>
++    </SidebarChatProvider>
+   );
+ }
+ 
 diff --git a/client/src/hooks/Chat/services.ts b/client/src/hooks/Chat/services.ts
 index 46d26b8..b3a4639 100644
 --- a/client/src/hooks/Chat/services.ts
@@ -696,6 +1065,77 @@ index 0000000..6fe3114
 +export function useSearchChoice(key: string, fallback: boolean) {
 +  return useSyncExternalStore(subscribe, () => searchChoice(key) ?? fallback);
 +}
+diff --git a/client/src/hooks/Files/useAttachExisting.ts b/client/src/hooks/Files/useAttachExisting.ts
+index cf6812e..4d63d90 100644
+--- a/client/src/hooks/Files/useAttachExisting.ts
++++ b/client/src/hooks/Files/useAttachExisting.ts
+@@ -47,7 +47,7 @@ export interface AttachExistingContext {
+  * is mounted for the whole conversation, so subscribing there re-rendered the
+  * composer's whole tool catalog every time the context value changed.
+  */
+-export default function useAttachExisting(context: AttachExistingContext): (file: TFile) => void {
++export default function useAttachExisting(context: AttachExistingContext) {
+   const localize = useLocalize();
+   const { showToast } = useToastContext();
+   const {
+@@ -71,7 +71,7 @@ export default function useAttachExisting(context: AttachExistingContext): (file
+   );
+ 
+   return useCallback(
+-    (file: TFile) => {
++    (file: TFile, staged = files) => {
+       /* The selected row is authoritative. Recent files use a separate query
+          that can refresh an S3 signed URL after the full file-map cache was
+          populated, so consulting that cache here can replace a valid row with
+@@ -105,12 +105,12 @@ export default function useAttachExisting(context: AttachExistingContext): (file
+         return;
+       }
+ 
+-      const isReattach = files.has(fileData.file_id);
++      const isReattach = staged.has(fileData.file_id);
+ 
+       if (
+         endpointFileConfig.fileLimit &&
+         !isReattach &&
+-        files.size >= endpointFileConfig.fileLimit
++        staged.size >= endpointFileConfig.fileLimit
+       ) {
+         showToast({
+           message: localize(
+@@ -143,10 +143,10 @@ export default function useAttachExisting(context: AttachExistingContext): (file
+       }
+ 
+       if (endpointFileConfig.totalSizeLimit) {
+-        const existing = files.get(fileData.file_id);
++        const existing = staged.get(fileData.file_id);
+         let currentTotalSize = 0;
+-        for (const staged of files.values()) {
+-          currentTotalSize += staged.size;
++        for (const item of staged.values()) {
++          currentTotalSize += item.size;
+         }
+         currentTotalSize -= existing?.size ?? 0;
+         if (currentTotalSize + fileData.bytes > endpointFileConfig.totalSizeLimit) {
+@@ -170,7 +170,7 @@ export default function useAttachExisting(context: AttachExistingContext): (file
+         setEphemeralAgent((prev) => ({ ...prev, [EToolResources.file_search]: true }));
+       }
+ 
+-      addFile({
++      const attachment: ExtendedFile = {
+         progress: 1,
+         attached: true,
+         file_id: fileData.file_id,
+@@ -187,7 +187,9 @@ export default function useAttachExisting(context: AttachExistingContext): (file
+          *  addFile call; the delivery path has to ride along here now that every
+          *  attach-existing surface routes through this hook. */
+         llmDeliveryPath: fileData.llmDeliveryPath,
+-      });
++      };
++      addFile(attachment);
++      return attachment;
+     },
+     [
+       addFile,
 diff --git a/client/src/hooks/Input/usePwaRefresh.tsx b/client/src/hooks/Input/usePwaRefresh.tsx
 new file mode 100644
 index 0000000..5516023
@@ -1120,10 +1560,10 @@ index 3316633..8bc0295 100644
 +  "com_ui_all_projects": "所有项目"
  }
 diff --git a/client/src/style.css b/client/src/style.css
-index b7b5ab5..55fcf6c 100644
+index b7b5ab5..f15c078 100644
 --- a/client/src/style.css
 +++ b/client/src/style.css
-@@ -2181,3 +2181,26 @@ html[data-input-modality='keyboard']
+@@ -2181,3 +2181,60 @@ html[data-input-modality='keyboard']
  .ReactVirtualized__Grid {
    direction: inherit !important;
  }
@@ -1149,6 +1589,40 @@ index b7b5ab5..55fcf6c 100644
 +    animation: none;
 +    transition: none;
 +  }
++}
++
++.xwork-file-gallery {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  align-content: start;
++  gap: 10px;
++  overflow-y: auto;
++  max-height: min(62dvh, calc(90dvh - 12rem));
++  padding: 3px;
++  overscroll-behavior: contain;
++}
++.xwork-file-card {
++  position: relative;
++  display: grid;
++  place-items: center;
++  aspect-ratio: 4 / 5;
++  overflow: hidden;
++  border-radius: 12px;
++  background: var(--surface-secondary);
++  color: var(--text-secondary);
++}
++.xwork-file-card[aria-pressed='true'] { outline: 3px solid var(--text-primary); outline-offset: -1px; }
++.xwork-file-card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
++.xwork-file-check {
++  position: absolute; top: 8px; right: 8px; width: 23px; height: 23px;
++  display: grid; place-items: center; border: 2px solid white; border-radius: 50%;
++  background: rgb(0 0 0 / 32%); color: white;
++}
++.xwork-file-card[aria-pressed='true'] .xwork-file-check { background: #161616; }
++.xwork-file-name {
++  position: absolute; inset: auto 0 0; padding: 24px 10px 9px; text-align: start;
++  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
++  background: linear-gradient(transparent, rgb(0 0 0 / 80%)); color: white;
 +}
 diff --git a/client/vite.config.ts b/client/vite.config.ts
 index 5ed9b30..eeed398 100644
