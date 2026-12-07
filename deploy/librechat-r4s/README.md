@@ -186,7 +186,21 @@ sh /root/xwork-chat/入口暂存目录/configure-chat-entry.sh /root/xwork-chat
 
 脚本以正在运行的固定版本服务为基础生成入口派生文件，保留后台图片管理挂载。它先验证语法、公开配置和原生认证方法，再备份到 `.chat-entry-backup.*`，通过 `compose.entry.yaml` 重建服务；路由未恢复时回退原文件。后续维护需最后带上 `-f compose.entry.yaml`。`configure-chat-features.sh` 与 `configure-models.sh` 会自动保留现有入口覆盖文件。回退前端时将 `fastEntry` 设为 `false`；单次快速校验不可用也会自动使用正常登录。
 
-源码检查包含同账号、换号、并发窗口、重复点击、退出时的竞争条件、过期/伪造/重放标识、已撤销会话、MFA、来源限制及保留图片管理挂载。浏览器以两个临时普通账号的真实原生会话验证桌面/手机同账号直达、错号转授权与无 Cookie 转授权；该隔离环境使用身份服务桩，公网 Supabase 身份验证还需用真实 Xwork 登录状态验收。
+源码检查包含同账号、换号、并发窗口、重复点击、退出时的竞争条件、过期/伪造/重放标识、已撤销会话、MFA、来源限制及保留图片管理挂载。浏览器以两个临时普通账号的真实原生会话验证桌面/手机同账号直达、错号转授权与无 Cookie 转授权。2026-12-07 修正 Strict Cookie 的站内接力后，真实 Xwork 账号通过公网 Supabase 核验并命中 `resume`；服务端原生会话核验记录为 571 ms，不代表页面总加载时间。两次隔离测试的临时用户及其会话均已清理，原有 3 个用户、5 个助手保留。
+
+### 侧栏保留主界面
+
+首页手机端的“全部功能”使用最多 320 px、至少留出 56 px 主内容的窄侧栏；选中功能、点击栏外、点击收起按钮或按 Escape 都会关闭。主内容继续可用，点击栏外输入框时不会抢回焦点。桌面端沿用展开栏和 64 px 图标栏，收起状态仍会保存。
+
+聊天使用固定 v0.8.9 已提供的 `mobileDrawerStrip` 设置：移动侧栏保留右侧 20% 的聊天区域，点击该区域关闭；桌面仍使用原生可收起侧栏。`sidebar-layout.js` 在应用脚本运行前迁移一次旧默认值，覆盖原有的全屏默认；之后用户在通用设置中主动调整的偏好会保留。此设置在浏览器本地保存，适用于该浏览器内的所有账号和会话页。
+
+将 `sidebar-layout.js`、`prepare-sidebar.cjs`、`compose.sidebar.yaml`、`configure-sidebar.sh` 放在 R4S 的独立暂存目录，然后执行：
+
+```sh
+sh /root/xwork-chat/侧栏暂存目录/configure-sidebar.sh /root/xwork-chat
+```
+
+脚本从当前挂载的 HTML 派生入口，保留其他 HTML 定制，备份并验证后只重建聊天容器；启动未恢复时回退。后续管理需在现有所有覆盖文件之后加上 `-f compose.sidebar.yaml`；入口、模型和聊天功能配置脚本会保留此覆盖配置。回退时恢复备份的覆盖文件并重建容器；已迁移的浏览器偏好可在设置中的 “Show chat beside the sidebar on mobile” 调整，服务器回退不会重写浏览器本地偏好。
 
 容器日志按 5 MiB × 2 轮转。LibreChat 自身日志和用户头像等应用数据仍在 Docker volumes 中，应定期检查其占用；不要把轮转限制理解成整个服务的磁盘上限。停止服务使用 `docker compose stop`，保留数据。删除 volumes 会丢失对应应用数据。
 

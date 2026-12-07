@@ -30,6 +30,9 @@ fi
 if [ -f compose.entry.yaml ]; then
     set -- "$@" -f compose.entry.yaml
 fi
+if [ -f compose.sidebar.yaml ]; then
+    set -- "$@" -f compose.sidebar.yaml
+fi
 "$@" config --quiet
 task_model_backup=$(mktemp -d .model-order-backup.XXXXXX)
 cp -p .env "$task_model_backup/.env"

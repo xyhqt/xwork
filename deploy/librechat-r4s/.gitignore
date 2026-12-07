@@ -10,3 +10,5 @@ bin/
 .model-order-backup.*/
 .chat-features-backup.*/
 .search-dns-backup.*/
+.librechat-sidebar-index.html
+.sidebar-layout-backup.*/
