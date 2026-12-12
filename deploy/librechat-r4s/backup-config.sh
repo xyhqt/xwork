@@ -34,10 +34,10 @@ for layer in compose.yaml compose.r2.yaml compose.admin-images.yaml compose.entr
         > "$task_backup_directory/model" 2>/dev/null || { echo "Cannot read configuration: $layer" >&2; exit 1; }
     jq -r '.services[] | ((.volumes[]? | select(.type == "bind") | .source),
         (.env_file[]? | select(.required != false) | .path)) |
-        if type == "string" and (test("[[:cntrl:]]") | not) then . else error("Invalid mount path") end' \
+        if type == "string" and (explode | all(. >= 32 and . != 127)) then . else error("Invalid mount path") end' \
         "$task_backup_directory/model" >> "$manifest"
     jq -r '.services[].env_file[]? | select(.required == false) | .path |
-        if test("[[:cntrl:]]") then error("Invalid env path") else . end' \
+        if (explode | all(. >= 32 and . != 127)) then . else error("Invalid env path") end' \
         "$task_backup_directory/model" > "$task_backup_directory/optional"
     while IFS= read -r file; do
         if [ -e "$file" ] || [ -L "$file" ]; then printf '%s\n' "$file" >> "$manifest"; fi
