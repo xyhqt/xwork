@@ -71,9 +71,10 @@ function createEntryHandlers(config, deps) {
         res.set('Server-Timing', 'xwork_entry;desc="verified"');
         // A chat-origin relay makes native Strict cookies available before verification.
         return res.json({ entryURL: `${config.chatOrigin}${ENTRY_PATH}/continue?state=${state}` });
-      } catch {
-        deps.onResult?.('identity_unavailable');
-        return res.status(503).json({ code: 'REAUTH_REQUIRED' });
+      } catch (error) {
+        const limited = error?.status === 429;
+        deps.onResult?.(limited ? 'identity_rate_limited' : 'identity_unavailable');
+        return res.status(limited ? 429 : 503).json({ code: 'REAUTH_REQUIRED' });
       }
     },
     async continue(req, res) {
@@ -146,7 +147,8 @@ function mount(app) {
       const response = await fetch(authOrigin + '/auth/v1/user', { redirect: 'error',
         headers: { apikey: settings.publishableKey, Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(5000) });
-      if (!response.ok) return null;
+      if ([401, 403].includes(response.status)) return null;
+      if (!response.ok) throw Object.assign(new Error('Identity service unavailable'), { status: response.status });
       const user = await response.json();
       return user.email_confirmed_at ? user : null;
     },

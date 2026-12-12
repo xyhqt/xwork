@@ -199,7 +199,7 @@
             const sdk = await client();
             const { error } = await sdk.auth.signOut({ scope: 'local' });
             if (error) throw error;
-            message('已退出登录。'); email.value = ''; code.required = false;
+            message('已退出 Xwork。如在共享设备上使用过聊天，请打开聊天页，在账号菜单中退出 LibreChat。'); email.value = ''; code.required = false;
         } catch { message('退出失败，请检查网络后重试。', true); }
         finally { busy = false; render(); }
     });

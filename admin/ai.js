@@ -9,6 +9,8 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
     const kinds = { chat: '聊天提交次数', image: '生图与改图调用次数', search: '搜索工具调用次数' };
     const providers = { openAI: 'OpenAI', anthropic: 'Claude', google: 'Gemini' };
     let snapshot, draft, userDraft, selected = '', tab = 'features', loading = false, saving = false, dirty = false, userDirty = false, epoch = 0;
+    const keyNames = { ...providers, image: '专用生图', tavily: 'Tavily 搜索' };
+    const unconfirmedKeys = new Set();
     let keys = {}, restores = {};
     const n = v => Number(v || 0).toLocaleString('zh-CN');
     const element = (tag, text, className) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (className) e.className = className; return e; };
@@ -43,7 +45,7 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
     }
     function reset() {
         epoch++; snapshot = null; draft = null; userDraft = null; selected = ''; loading = false; saving = false; dirty = userDirty = false;
-        keys = {}; restores = {}; newModel = emptyModel(); root.replaceChildren();
+        keys = {}; restores = {}; newModel = emptyModel(); unconfirmedKeys.clear(); root.replaceChildren();
     }
     async function load(force = false) {
         if (!context().ready || loading || snapshot && !force) return;
@@ -65,6 +67,12 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
     }
     async function save() {
         if (saving || !snapshot) return;
+        const missingKeys = [...unconfirmedKeys].filter(key => !keys[key]?.trim() && !restores[key]);
+        if (missingKeys.length) {
+            tab = 'models'; render();
+            notify('请重新填写待确认的 Key、重新选择恢复设备配置，或选择结束此次更换。', true);
+            return;
+        }
         if (newModel.model.trim() || newModel.label.trim() || newModel.description.trim()) { notify('请先点击“新增模型”，或清空尚未添加的模型信息。', true); return; }
         if (new Set(draft.models.order).size !== draft.models.order.length) { notify('模型顺序不能重复。', true); return; }
         if (!draft.models.enabled.includes(draft.models.default)) { notify('默认模型必须处于开放状态。', true); return; }
@@ -75,13 +83,16 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
         if (expected !== epoch || !snapshot) return;
         const entered = Object.fromEntries(Object.entries(keys).filter(([, v]) => v));
         for (const k of Object.keys(restores)) if (restores[k]) entered[k] = null;
+        const attemptedKeys = Object.keys(entered);
         keys = {}; restores = {};
         saving = true; render();
         try {
             await api('ai/settings', { version: snapshot.version, settings: draft, keys: entered });
             if (expected !== epoch) return;
+            attemptedKeys.forEach(key => unconfirmedKeys.delete(key));
             keys = {}; restores = {}; dirty = false; saving = false; await load(true); notify('AI 设置已保存并应用。');
         } catch (err) { if (expected === epoch) {
+            attemptedKeys.forEach(key => unconfirmedKeys.add(key));
             keys = {}; restores = {}; saving = false;
             if (err.code === 'AI_SETTINGS_CONFLICT') { dirty = false; await load(true); }
             else if (err.status === 503) {
@@ -204,7 +215,7 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
         }
         p.append(element('h2', '服务商 Key'));
         note(p, 'Key 加密保存在服务端。留空保留现有值；勾选“恢复设备配置”会清除后台覆盖。请先保存再测试连接，连接成功不代表所有模型或生图接口均有权限。');
-        for (const [key, name] of Object.entries({ ...providers, image: '专用生图', tavily: 'Tavily 搜索' })) {
+        for (const [key, name] of Object.entries(keyNames)) {
             const box = element('div', undefined, 'ai-key-row'), status = snapshot.keyStatus[key]; p.append(box);
             field(box, `${name} Key · ${status.configured ? status.source === 'main' ? '复用 OpenAI' : '已配置' : '未配置'}`, keys[key] || '', v => { keys[key] = v; dirty = true; }, { type: 'password' });
             field(box, `${name}：恢复设备配置`, !!restores[key], v => { restores[key] = v; dirty = true; }, { type: 'checkbox' });
@@ -265,6 +276,17 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
         root.replaceChildren();
         const toolbar = element('div', undefined, 'ai-toolbar'); root.append(toolbar);
         toolbar.append(element('span',`数据日期 ${snapshot.day} · 日本时间`,'muted'),button('刷新 AI 数据',()=>load(true)));
+        if (unconfirmedKeys.size) {
+            const warning = element('div', undefined, 'notice');
+            warning.setAttribute('role', 'status');
+            note(warning, '上次 Key 更新尚未确认。请在「模型与 Key」重新填写或重新选择恢复设备配置。结束更换会保留服务器当前值。');
+            for (const key of unconfirmedKeys) {
+                warning.append(button('结束此次更换（' + keyNames[key] + '）', () => {
+                    unconfirmedKeys.delete(key); delete keys[key]; delete restores[key]; render();
+                }));
+            }
+            root.append(warning);
+        }
         if (snapshot.version !== snapshot.appliedVersion) {
             note(root,'设置已保存，但应用尚未完成。新的 AI 调用已暂停，请重新应用或检查服务。');
             root.append(button('重新应用',async()=>{ try { await api('ai/reapply',{}); await load(true); } catch(err){await error(err);} }));
@@ -277,5 +299,5 @@ window.XworkAdminAI = ({ api, notify, confirmChange, accessFailure, context }) =
         if(tab!=='usage') { const actions=element('div',undefined,'ai-save'); const saveButton=button(saving?'正在保存…':'保存全站 AI 设置',save,'primary');saveButton.disabled=saving||snapshot.version!==snapshot.appliedVersion;actions.append(saveButton,element('span',dirty?'有尚未保存的全站设置':'保存后用于新的请求','muted'));root.append(actions); }
         root.querySelectorAll('button').forEach(b=>{if(saving)b.disabled=true;});
     }
-    return { open:load, refresh:()=>load(true), reset, busy:()=>dirty||userDirty||saving };
+    return { open:load, refresh:()=>load(true), reset, busy:()=>dirty||userDirty||saving||unconfirmedKeys.size>0 };
 };

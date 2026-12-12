@@ -65,3 +65,13 @@ test('unrelated responses and missing identity do not query or sign files', asyn
   const response = [{ files: [{ file_id: 'image' }] }];
   assert.equal(await refresh(null, response), response);
 });
+
+test('file lookup and signing failures preserve authorized message history for retry', async () => {
+  const response = { messages: [{ text: 'Conversation text', files: [{ file_id: 'picture' }] }] };
+  const fail = async () => { throw new Error('Temporary outage'); };
+  for (const refresh of [loadRefresh(fail, fail), loadRefresh(async () => [
+    { file_id: 'picture', source: 's3', type: 'image/webp' },
+  ], fail)]) {
+    assert.equal(await refresh('owner', response), response);
+  }
+});

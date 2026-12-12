@@ -3,90 +3,99 @@
     const $ = id => document.getElementById(id);
     const status = $('chat-authorization-status');
     const login = $('chat-authorization-login'), retry = $('chat-authorization-retry');
+    const back = $('chat-authorization-back'), backLink = $('chat-back-link');
     const panel = $('chat-authorization-panel'), progress = $('chat-connection-progress');
     const authorizationId = new URLSearchParams(location.search).get('authorization_id');
-    let generation = 0, connecting = false, reloadPending = false;
-    function showMessage(text, error = false) {
+    let generation = 0, accountId = window.XworkAuth.getUser()?.id, stopped = false;
+
+    function show(text, action) {
+        login.hidden = action !== login;
+        retry.hidden = action !== retry;
+        back.hidden = action !== back;
+        backLink.hidden = action === back;
         status.textContent = text;
-        status.classList.toggle('error', error);
-    }
-    function showPanel() {
+        status.classList.toggle('error', action !== login);
         progress.hidden = true;
         panel.hidden = false;
+        if (action === back) stopped = true;
     }
-    function failed(error) {
-        showMessage(error.message || '暂时无法连接聊天，请稍后重试。', true);
-        retry.hidden = false;
-        showPanel();
+
+    async function handleError(error, readingUser = false) {
+        const expired = error?.status === 401 || ['bad_jwt', 'session_expired', 'session_not_found',
+            'refresh_token_not_found'].includes(error?.code) || (readingUser && error?.status === 403);
+        if (expired || error?.name === 'AuthSessionMissingError') {
+            show('登录已过期，请重新登录后继续聊天。', login);
+            if (window.XworkAuth.isSignedIn()) await window.XworkAuth.expire();
+        } else if (!readingUser && (!error || [400, 403, 404, 410, 422].includes(error.status))) {
+            show('授权请求已失效或无法使用，请回到 Xwork 重新进入聊天。', back);
+        } else {
+            show('暂时无法连接授权服务，请检查网络后重试。', retry);
+        }
     }
-    function redirect(value, config) {
-        location.replace(window.XworkChatConnection.callbackURL(value, config));
-    }
+
     async function load() {
-        // Auth changes invalidate in-flight work without submitting twice.
-        if (connecting) { generation++; reloadPending = true; return; }
+        if (stopped) return;
         const ticket = ++generation;
-        login.hidden = retry.hidden = true;
         panel.hidden = true;
         progress.hidden = false;
-        showMessage('正在连接聊天…');
-        try {
-            const config = window.XworkChatConnection.configuration();
-            if (!authorizationId || !/^[a-zA-Z0-9_-]{8,200}$/.test(authorizationId)) {
-                throw new Error('授权链接无效，请回到 Xwork 重新进入聊天。');
-            }
-            const sdk = await window.XworkAuth.getClient();
-            const { data: userData, error: userError } = await sdk.auth.getUser();
-            if (ticket !== generation) return;
-            if (userError && window.XworkAuth.isSignedIn()) {
-                if ([401, 403].includes(userError.status)) {
-                    login.hidden = false;
-                    showMessage('登录已过期，请重新登录后继续聊天。');
-                    showPanel();
-                    await window.XworkAuth.expire();
-                    return;
-                }
-                throw new Error('暂时无法验证账号，请检查网络后重试。');
-            }
-            if (!userData?.user) {
-                login.hidden = false;
-                showMessage('请先使用受邀邮箱登录，随后继续连接聊天。');
-                showPanel();
-                return;
-            }
-            const { data, error } = await sdk.auth.oauth.getAuthorizationDetails(authorizationId);
-            if (ticket !== generation) return;
-            if (error || !data) throw new Error('授权请求已过期或无法读取，请回到 Xwork 重新进入聊天。');
-            if (!('authorization_id' in data)) { redirect(data.redirect_url, config); return; }
-            // Only the configured first-party chat client and identity scopes may connect automatically.
-            window.XworkChatConnection.authorization(data, config, authorizationId, userData.user.id);
-            await connect(sdk, config, userData.user.id, ticket);
-        } catch (error) {
-            if (ticket === generation) failed(error);
+        if (!authorizationId || !/^[a-zA-Z0-9_-]{8,200}$/.test(authorizationId)) {
+            show('授权链接无效，请回到 Xwork 重新进入聊天。', back);
+            return;
         }
-    }
-    async function connect(sdk, config, userId, ticket) {
-        connecting = true;
+        let config;
+        try { config = window.XworkChatConnection.configuration(); }
+        catch (error) { show(error.message, back); return; }
+
         try {
+            const sdk = await window.XworkAuth.getClient();
+            if (ticket !== generation) return;
             const { data, error } = await sdk.auth.getUser();
             if (ticket !== generation) return;
-            if (error || data?.user?.id !== userId) throw new Error('账号状态已改变，请重新进入聊天。');
-            // The SDK redirects automatically unless skipBrowserRedirect is explicitly set.
-            const result = await sdk.auth.oauth.approveAuthorization(authorizationId, { skipBrowserRedirect: true });
+            if (error) { await handleError(error, true); return; }
+            if (!data?.user) { show('请先使用受邀邮箱登录，随后继续连接聊天。', login); return; }
+            const userId = data.user.id;
+            const details = await sdk.auth.oauth.getAuthorizationDetails(authorizationId);
             if (ticket !== generation) return;
-            if (result.error || !result.data) throw new Error('授权操作未完成，请重试或重新进入聊天。');
-            redirect(result.data.redirect_url, config);
+            if (details.error || !details.data) { await handleError(details.error); return; }
+
+            let redirectURL = details.data.redirect_url;
+            if ('authorization_id' in details.data) {
+                try { window.XworkChatConnection.authorization(details.data, config, authorizationId, userId); }
+                catch (error) { show(error.message, back); return; }
+                const current = await sdk.auth.getUser();
+                if (ticket !== generation) return;
+                if (current.error) { await handleError(current.error, true); return; }
+                if (current.data?.user?.id !== userId || window.XworkAuth.getUser()?.id !== userId) {
+                    show('账号已改变，请从 Xwork 重新进入聊天。', back);
+                    return;
+                }
+                const result = await sdk.auth.oauth.approveAuthorization(authorizationId, { skipBrowserRedirect: true });
+                if (ticket !== generation) return;
+                if (result.error || !result.data) { await handleError(result.error); return; }
+                redirectURL = result.data.redirect_url;
+            }
+            try { location.replace(window.XworkChatConnection.callbackURL(redirectURL, config)); }
+            catch { show('授权返回地址有误，请回到 Xwork 重新进入聊天。', back); }
         } catch (error) {
-            if (ticket === generation) failed(error);
-        } finally {
-            connecting = false;
-            if (reloadPending) { reloadPending = false; setTimeout(load, 0); }
+            if (ticket === generation) await handleError(error);
         }
     }
+
     login.addEventListener('click', () => window.XworkAuth.open());
     retry.addEventListener('click', load);
-    // Initialization emits auth events as it restores the shared Xwork session.
-    // Queue the reload outside Supabase's auth-state callback/lock.
-    window.addEventListener('xwork-auth-change', () => setTimeout(load, 0));
+    let previousUser = accountId;
+    window.addEventListener('xwork-auth-change', () => {
+        const next = window.XworkAuth.getUser()?.id;
+        if (stopped || next === accountId) return;
+        accountId = next;
+        ++generation; // Invalidate before an outstanding SDK request can redirect.
+        if (next && previousUser && next !== previousUser) {
+            show('账号已切换，请从 Xwork 重新进入聊天。', back);
+            return;
+        }
+        if (next) previousUser = next;
+        // The SDK holds its auth lock until this event returns.
+        setTimeout(load, 0);
+    });
     load();
 })();

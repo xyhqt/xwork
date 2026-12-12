@@ -12,12 +12,12 @@
 <body class="chat-authorization-page">
     <p id="chat-connection-progress" class="chat-connection-progress" role="status" aria-live="polite">正在打开聊天…</p>
     <main id="chat-authorization-panel" class="chat-authorization-card" hidden>
-        <header class="chat-authorization-heading"><a href="./">返回 Xwork</a><button type="button" id="auth-open" class="account-toggle">登录</button></header>
+        <header class="chat-authorization-heading"><a id="chat-back-link" href="./">返回 Xwork</a><button type="button" id="auth-open" class="account-toggle">登录</button></header>
         <h1>连接 AI 聊天</h1>
         <p class="chat-intro">使用你的 Xwork 账号，继续自己的对话。</p>
         <p id="chat-authorization-status" class="chat-status" role="status" aria-live="polite">正在连接聊天…</p>
         <button type="button" id="chat-authorization-login" class="btn-primary" hidden>登录并继续</button>
-        <div class="chat-actions"><button type="button" id="chat-authorization-retry" class="copy-btn" hidden>重试连接</button></div>
+        <div class="chat-actions"><a id="chat-authorization-back" class="btn-primary" href="./" hidden>返回 Xwork</a><button type="button" id="chat-authorization-retry" class="copy-btn" hidden>重试连接</button></div>
     </main>
     <dialog id="auth-dialog" aria-labelledby="auth-title" aria-describedby="auth-hint">
         <div class="auth-heading"><h2 id="auth-title">登录账号</h2><button type="button" id="auth-close" class="header-icon" aria-label="关闭登录"><span aria-hidden="true">×</span></button></div>
@@ -33,7 +33,7 @@
     <script src="image-config.js"></script>
     <script src="chat-config.js?v=20261207-entry1"></script>
     <script src="chat-shared.js?v=2"></script>
-    <script src="image-auth.js?v=5"></script>
-    <script src="chat-authorize.js?v=3"></script>
+    <script src="image-auth.js?v=20261212-recovery"></script>
+    <script src="chat-authorize.js?v=20261212-recovery"></script>
 </body>
 </html>

@@ -43,3 +43,14 @@ test('disabled entry, request failures and foreign redirect targets retain norma
  for(const options of [{getToken:async()=>{throw Error('offline');}},{replyURL:'https://evil.example/xwork/entry/continue?state='+'a'.repeat(32)},{request:async()=>({ok:false})}]){
  const f=client(options);f.window.XworkChat.open();await tick();assert.equal(f.navigations[0],'https://chat.example/oauth/openid');}
 });
+
+test('choosing another tool cancels delayed entry navigation', async () => {
+  let finish;
+  const page = client({ request: () => new Promise(resolve => { finish = resolve; }) });
+  page.window.XworkChat.open();
+  await tick();
+  page.window.XworkChat.cancel();
+  finish({ ok: true, json: async () => ({ entryURL: target }) });
+  await tick();
+  assert.deepEqual(page.navigations, []);
+});

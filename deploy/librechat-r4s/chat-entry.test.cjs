@@ -131,3 +131,13 @@ test('server preparation retains the private image-admin hook and is idempotent'
 test('an unsupported server layout is rejected before deployment files can change',()=>{
   assert.throws(()=>prepareServer('const app = anotherFramework();'),/Unsupported/);
 });
+
+test('a rate-limited identity provider is reported separately from rejected credentials', async () => {
+  const events = [];
+  const s = setup({
+    verifyIdentity: async () => { throw Object.assign(new Error('Busy'), { status: 429 }); },
+    onResult: mode => events.push(mode),
+  });
+  assert.equal((await s.prepare()).statusCode, 429);
+  assert.deepEqual(events, ['identity_rate_limited']);
+});

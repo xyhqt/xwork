@@ -1202,7 +1202,7 @@
         function switchTab(tabId, button, userInitiated = false) {
             if (document.getElementById(tabId)?.hidden) return;
             if (userInitiated) window.XworkNavigation.noteInteraction();
-            if (tabId === 'ai-chat' && userInitiated && window.XworkChat?.open()) return;
+            if (userInitiated && tabId !== 'ai-chat') window.XworkChat?.cancel();
             // 隐藏所有标签内容
             document.querySelectorAll('.tab-content').forEach(content => {
                 content.classList.remove('active');
@@ -1221,6 +1221,8 @@
             window.XworkNavigation.syncActiveNav();
             renderFeatureLists();
             
+            if (userInitiated && tabId === 'ai-chat') window.XworkChat?.open();
+
             // 如果切换到秒表标签，重新初始化秒表显示
             if (tabId === 'stopwatch') {
                 // 更新所有运行中的计时器显示
@@ -1941,9 +1943,9 @@
     <script src="image-config.js"></script>
     <script src="chat-config.js?v=20261207-entry1"></script>
     <script src="chat-shared.js?v=2"></script>
-    <script src="image-auth.js?v=6"></script>
+    <script src="image-auth.js?v=20261212-recovery"></script>
     <script src="admin-entry.js?v=1"></script>
-    <script src="chat.js?v=3"></script>
+    <script src="chat.js?v=20261212-recovery"></script>
     <script src="image-downloader.js?v=9"></script>
 </body>
 </html>
