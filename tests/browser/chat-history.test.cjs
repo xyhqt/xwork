@@ -59,6 +59,8 @@ async function fixture(t, initial = null) {
       }
       const body = req.postDataJSON()
       mock.posts++
+      if (mock.reject && !body.removed)
+        return result({ code: '23514' }, mock.reject)
       if (method === 'POST') {
         assert.equal(owner, body.owner_id)
         if (mock.rows.has(owner + '/' + body.id)) return result({}, 409)
@@ -86,7 +88,9 @@ async function fixture(t, initial = null) {
       mock.chat++
       return r.fulfill({
         contentType: 'application/x-ndjson',
-        body: '{"type":"accepted","prep":5}\n{"type":"delta","text":"OK","first":1}\n{"type":"done"}\n',
+        body: '{"type":"accepted","prep":5}\n' +
+          JSON.stringify({ type: 'delta', text: mock.reply || 'OK', first: 1 }) +
+          '\n{"type":"done"}\n',
       })
     }
     if (!['/', '/chat.css', '/chat.js', '/history.js'].includes(u.pathname))
@@ -211,4 +215,42 @@ test('remote pull, divergent edits fork and stale copies cannot resurrect deleti
   assert.equal(await p.locator('#books div').count(), 1)
   assert.equal(await p.locator('article').count(), 0)
   assert.equal(mock.rows.size, 2)
+})
+
+test('over-limit UTF-8 history stays local without blocking other uploads or downloads', async (t) => {
+  const { p, mock, send, synced } = await fixture(t, 'A')
+  mock.reply = '中'.repeat(350000) + 'OK'
+  await send('长对话')
+  await p.getByText('仅本机 · 长对话').waitFor()
+  assert.equal(mock.posts, 0)
+  mock.reply = 'OK'
+  const id = crypto.randomUUID()
+  mock.rows.set('A/' + id, {
+    id, owner_id: 'A', version: crypto.randomUUID(), edited_ms: 123,
+    messages: [['我', '远程对话']], removed: false, pinned: false,
+  })
+  await p.click('#new')
+  await send('普通对话')
+  await p.locator('#books').getByText('远程对话').waitFor()
+  assert.equal(mock.posts, 1)
+  assert.ok([...mock.rows.values()].some(row => row.messages[0][1] === '普通对话'))
+  await p.reload()
+  await p.getByText('仅本机 · 长对话').waitFor()
+  await p.getByLabel('删除对话 仅本机 · 长对话').click()
+  await synced()
+  assert.equal(mock.posts, 2)
+  assert.ok([...mock.rows.values()].some(row => row.removed && !row.messages.length))
+})
+
+test('server-side size rejection is isolated to that version', async (t) => {
+  const { p, mock, send } = await fixture(t, 'A')
+  mock.reject = 400
+  await send('超出云端限制')
+  await p.getByText('仅本机 · 超出云端限制').waitFor()
+  mock.reject = 0
+  await p.click('#new')
+  await send('下一条')
+  await p.getByText('1 段对话超限，仅存本机').waitFor()
+  assert.equal(mock.posts, 2)
+  assert.equal([...mock.rows.values()][0].messages[0][1], '下一条')
 })

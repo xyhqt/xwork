@@ -492,3 +492,128 @@ test('split UTF-8 streaming paints before completion and stop preserves the part
   assert.match(await page.locator('#thread').innerText(), /你好🌻/)
   assert.equal(await page.locator('#status').innerText(), '已停止')
 })
+
+test('guest temporary mode survives the email login flow without saving the first reply', async (t) => {
+  const { page } = await fixture(t, false)
+  let uploads = 0
+  await page.route('**/auth/v1/**', (route) => {
+    const req = route.request()
+    const headers = {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+      'Access-Control-Allow-Headers': req.headers()['access-control-request-headers'] || '*',
+    }
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
+    if (req.url().includes('/otp')) return route.fulfill({ json: {}, headers })
+    if (!req.url().includes('/verify')) return route.abort()
+    return route.fulfill({
+      headers,
+      json: {
+        user, access_token: 'fixture', refresh_token: 'test',
+        expires_in: 3600, token_type: 'bearer',
+      },
+    })
+  })
+  await page.route('**/rest/v1/xwork_chat_history*', (route) => {
+    const req = route.request()
+    if (['POST', 'PATCH'].includes(req.method())) uploads++
+    return route.fulfill({
+      headers: {
+        'Access-Control-Allow-Origin': origin,
+        'Access-Control-Allow-Headers': 'authorization,apikey,content-type,prefer',
+        'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS',
+      },
+      json: [],
+    })
+  })
+  await page.goto(origin + '/chat-lite/')
+  await page.click('#temp')
+  await page.fill('#input', '临时对话')
+  await page.click('#send')
+  await page.fill('#auth-email', user.email)
+  await page.click('#auth-submit')
+  await page.fill('#auth-code', '111111')
+  await page.click('#auth-submit')
+  await page.locator('#auth-dialog').waitFor({ state: 'hidden' })
+  assert.equal(await page.inputValue('#input'), '临时对话')
+  assert.ok(await page.isHidden('#save'))
+  await page.click('#send')
+  await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
+  await page.locator('#send:enabled').waitFor()
+  await page.getByText('云端已同步').waitFor()
+  assert.match(await page.innerText('#status'), /临时对话.*不保存/)
+  assert.equal(await page.locator('#books span').count(), 0)
+  assert.equal(uploads, 0)
+})
+
+test('reference without text prompts before switching and stays usable on cancel', async (t) => {
+  const { page, submit, state } = await startTools(t)
+  await page.setInputFiles('#choose-image', {
+    name: 'ref.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
+  })
+  const prompts = []
+  page.on('dialog', async d => {
+    prompts.push(d.message())
+    await d.dismiss()
+  })
+  await page.click('#menu')
+  await page.click('#new')
+  assert.match(prompts[0], /参考图/)
+  await page.keyboard.press('Escape')
+  assert.ok(await page.isVisible('#reference img'))
+  await submit('修图')
+  await page.locator('.artwork').waitFor()
+  assert.match(state.lastForm, /name="image"/)
+})
+
+test('pinning a pending image never stores a placeholder or drops concurrent text', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  let release
+  state.waitImage = new Promise(resolve => { release = resolve })
+  try {
+    await page.click('[data-tool="generate"]')
+    await submit('取消这张图')
+    const stop = page.getByRole('button', { name: '停止生图' })
+    await stop.waitFor()
+    await page.click('#save')
+    await page.click('#menu')
+    assert.equal(await page.locator('#books span').count(), 0)
+    await page.keyboard.press('Escape')
+    await submit('保留这条文字')
+    await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
+    await page.waitForFunction(() => document.querySelector('#books span')?.textContent === '保留这条文字')
+    await page.fill('#input', '下一条草稿')
+    await stop.click()
+    await page.locator('#thread .user').filter({ hasText: '取消这张图' }).waitFor({ state: 'detached' })
+    assert.equal(await page.inputValue('#input'), '下一条草稿')
+    await page.reload()
+    await page.click('#menu')
+    await page.locator('#books span').filter({ hasText: '保留这条文字' }).click()
+    assert.equal(await page.locator('#thread article').count(), 2)
+    assert.equal(await page.getAttribute('#save', 'aria-pressed'), 'true')
+  } finally {
+    release()
+  }
+})
+
+test('cancelling a pinned first image restores the draft without a stale history row', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  let release
+  state.waitImage = new Promise(resolve => { release = resolve })
+  try {
+    await page.click('[data-tool="generate"]')
+    await submit('取消第一张图')
+    const stop = page.getByRole('button', { name: '停止生图' })
+    await stop.waitFor()
+    await page.click('#save')
+    await stop.click()
+    await page.getByText('已停止生成图片', { exact: true }).waitFor()
+    assert.equal(await page.inputValue('#input'), '取消第一张图')
+    await page.reload()
+    await page.click('#menu')
+    await page.waitForFunction(() => !document.querySelector('#sync').innerText.includes('加载'))
+    assert.equal(await page.locator('#books span').count(), 0)
+  } finally {
+    release()
+  }
+})

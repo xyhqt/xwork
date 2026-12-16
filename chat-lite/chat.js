@@ -476,16 +476,20 @@ async function drawImage(q, replaces) {
       : job.controller.signal.aborted
         ? '已停止生成图片'
         : errors[code || e?.code] || '生成图片失败，请稍后重试'
-    if (!busy && !$('#input').value && !mode) {
+    const canRestore = !busy && !$('#input').value && !mode
+    const stopped = job.controller.signal.aborted && code !== 'timeout'
+    if (canRestore || stopped) {
       // Roll back only this pair. A text turn may have finished since it began.
       const index = msgs.indexOf(marker)
       if (index > 0) msgs.splice(index - 1, 2)
       render()
+    }
+    if (canRestore) {
       $('#input').value = q
       selectMode(kind, blob)
       state(false, marker[1])
       if (code === 'image_busy') offerReplace(conflict, 'image')
-    }
+    } else if (stopped) toast(marker[1])
   } finally {
     clearTimeout(timer)
     untrack?.()
@@ -600,8 +604,12 @@ function reset(row, temp = false, force = false) {
   if (
     !force &&
     !probe &&
-    ($('#input').value || (temporary && msgs.length)) &&
-    !confirm('未发送的草稿和临时对话会清除，继续吗？')
+    ($('#input').value || refBlob || (temporary && msgs.length)) &&
+    !confirm(
+      refBlob
+        ? '切换对话会清除参考图、未发送的草稿和临时对话，继续吗？'
+        : '未发送的草稿和临时对话会清除，继续吗？',
+    )
   )
     return
   clearTools()
@@ -622,17 +630,26 @@ function reset(row, temp = false, force = false) {
 }
 function snapshot() {
   if (probe || temporary || !msgs.length || !historyStore) return
+  // Pinning and parallel text replies can save while an image is pending.
+  // Keep its prompt and placeholder in the UI until we have the actual result.
+  const pending = imageJob
+    ? msgs.findIndex(([who, id]) => who === '图片任务' && id === imageJob.id)
+    : -1
+  const messages = pending > 0
+    ? [...msgs.slice(0, pending - 1), ...msgs.slice(pending + 1)]
+    : msgs
+  if (!messages.length) return
   version = crypto.randomUUID()
   historyStore.save({
     id: current,
     version,
-    messages: structuredClone(msgs),
+    messages: structuredClone(messages),
     pinned,
     removed: false,
   })
 }
 let historyLimit = 40
-function books(rows) {
+function books(rows, oversized) {
   const frag = document.createDocumentFragment()
   for (const row of rows.slice(0, historyLimit)) {
     const d = document.createElement('div'),
@@ -640,6 +657,7 @@ function books(rows) {
       s = document.createElement('span')
     b.innerHTML = icon(row.pinned ? 'book' : 'chat')
     s.textContent = row.messages[0][1].slice(0, 50)
+    if (oversized?.has(row)) s.textContent = '仅本机 · ' + s.textContent
     b.append(s)
     b.onclick = () => reset(row)
     d.append(b)
@@ -649,14 +667,11 @@ function books(rows) {
     x.setAttribute('aria-label', '删除对话 ' + s.textContent)
     x.onclick = () => {
       if (busy || imageJob) return toast('请先停止或等待回复')
-      if (
-        !confirm(
-          owner === 'guest'
-            ? '从本机删除这段对话？'
-            : '删除这段对话？同步后其他设备也会删除。',
-        )
-      )
-        return
+      const message = owner === 'guest'
+        ? '从本机删除这段对话？'
+        : '删除这段对话？同步后其他设备也会删除。'
+      const warning = row.id === current && refBlob ? '未发送的参考图也会清除。' : ''
+      if (!confirm(message + warning)) return
       historyStore.save({
         id: row.id,
         version: crypto.randomUUID(),
@@ -674,7 +689,7 @@ function books(rows) {
     next.textContent = '显示更多'
     next.onclick = () => {
       historyLimit += 40
-      books(rows)
+      books(rows, oversized)
     }
     frag.append(next)
   }
@@ -685,8 +700,10 @@ function account() {
   if (owner === id) return
   controller?.abort()
   historyStore?.close()
-  const pending = live && owner === 'guest' ? $('#input').value : ''
-  const pendingMode = live && owner === 'guest' ? mode : '',
+  const signingIn = live && owner === 'guest' && id !== 'guest'
+  const keepTemporary = signingIn && temporary
+  const pending = signingIn ? $('#input').value : ''
+  const pendingMode = signingIn ? mode : '',
     pendingFile = pendingMode ? refBlob : null
   owner = id
   sessionEpoch++
@@ -702,7 +719,7 @@ function account() {
   $('#books').replaceChildren()
   $('#sync').textContent =
     id === 'guest' ? '仅本机 · 登录后同步新对话' : '加载本机记录…'
-  reset(null, false, true)
+  reset(null, keepTemporary, true)
   if (live && id === 'guest') {
     historyStore = null
     $('#sync').textContent = '使用主站账号登录'
@@ -722,8 +739,11 @@ function account() {
       if (current !== row.id || busy) return
       if (row.removed) {
         const draft = $('#input').value
+        const tool = mode
+        const file = refBlob
         reset(null, false, true)
         $('#input').value = draft
+        if (tool) selectMode(tool, file)
         toast('这段对话已在其他设备删除')
       } else {
         version = row.version

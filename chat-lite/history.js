@@ -5,6 +5,8 @@ window.createHistory = function createHistory(owner, ui) {
   const stop = new AbortController()
   const aborted = () => stop.signal.aborted
   const items = new Map()
+  // A replacement row (including a deletion) gets a fresh upload attempt.
+  const oversized = new WeakSet()
   const newID = () => crypto.randomUUID()
   let db,
     timer,
@@ -24,6 +26,7 @@ window.createHistory = function createHistory(owner, ui) {
           (a, b) =>
             Number(b.pinned) - Number(a.pinned) || b.edited_ms - a.edited_ms,
         ),
+      oversized,
     )
   }
   function valid(row) {
@@ -205,6 +208,11 @@ window.createHistory = function createHistory(owner, ui) {
         },
       })
       if (r.status === 409 && method === 'POST') return []
+      if (body && !body.removed && r.status === 413) return null
+      if (body && !body.removed && r.status === 400) {
+        const error = await r.json().catch(() => null)
+        if (error?.code === '23514') return null
+      }
       if (!r.ok) throw Error('cloud')
       const data = await r.json()
       if (!Array.isArray(data)) throw Error('format')
@@ -234,6 +242,14 @@ window.createHistory = function createHistory(owner, ui) {
       messages,
       base,
     } = row
+    // The SQL constraint counts UTF-8 bytes of messages::text. PostgreSQL
+    // inserts one space after each comma between pairs and inside each pair.
+    const separators = Math.max(0, 2 * messages.length - 1)
+    const bytes = new TextEncoder().encode(JSON.stringify(messages)).length
+    if (bytes + separators > 1048576) {
+      oversized.add(row)
+      return
+    }
     const payload = { version, edited_ms, pinned, removed, messages }
     const result = base
       ? await cloud(
@@ -242,7 +258,8 @@ window.createHistory = function createHistory(owner, ui) {
           payload,
         )
       : await cloud({ select: 'version' }, 'POST', { owner_id, id, ...payload })
-    if (result[0]?.version === version) await ack(row)
+    if (result === null) oversized.add(row)
+    else if (result[0]?.version === version) await ack(row)
     else changed = true
   }
   async function reconcile(remote) {
@@ -296,7 +313,12 @@ window.createHistory = function createHistory(owner, ui) {
       if (!navigator.onLine) throw Error('offline')
       notify('正在同步…')
       // Upload first. On collision fetch the remote version before deciding how to merge.
-      for (const row of [...items.values()]) if (row.dirty) await push(row)
+      for (const row of [...items.values()]) {
+        if (!row.dirty || oversized.has(row)) continue
+        check()
+        await push(row)
+        if (oversized.has(row)) show()
+      }
       let after
       for (;;) {
         const page = await cloud({
@@ -312,9 +334,15 @@ window.createHistory = function createHistory(owner, ui) {
         if (page.length < 100) break
         after = page.at(-1).id
       }
-      changed = [...items.values()].some((r) => r.dirty)
+      const rows = [...items.values()]
+      changed = rows.some((r) => r.dirty && !oversized.has(r))
+      const skipped = rows.filter((r) => oversized.has(r)).length
       retry = 3000
-      notify(changed ? '已存本机 · 待同步' : '云端已同步')
+      notify(
+        skipped
+          ? skipped + ' 段对话超限，仅存本机'
+          : changed ? '已存本机 · 待同步' : '云端已同步',
+      )
     } catch {
       changed = false
       notify('同步暂停 · 自动重试')
