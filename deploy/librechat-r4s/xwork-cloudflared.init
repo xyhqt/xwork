@@ -1,0 +1,17 @@
+#!/bin/sh /etc/rc.common
+# Run alongside the existing ngrok service. The token file must be root-only.
+USE_PROCD=1
+START=99
+STOP=10
+
+start_service() {
+    local base=/root/xwork-chat
+    [ -x "$base/cloudflared" ] && [ -s "$base/.cloudflared-token" ] || return 1
+    procd_open_instance
+    procd_set_param command "$base/cloudflared" tunnel --no-autoupdate run --token-file "$base/.cloudflared-token"
+    procd_set_param respawn 300 5 5
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_set_param file "$base/.cloudflared-token"
+    procd_close_instance
+}

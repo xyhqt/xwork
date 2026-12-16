@@ -141,3 +141,26 @@ test('a rate-limited identity provider is reported separately from rejected cred
   assert.equal((await s.prepare()).statusCode, 429);
   assert.deepEqual(events, ['identity_rate_limited']);
 });
+
+test('the second Xwork origin is exact, and does not skip identity validation', async () => {
+  const tools = 'https://tools.xyh.com.de';
+  const handlers = createEntryHandlers({ ...config, additionalOrigins: [tools] }, {
+    verifyIdentity: async () => null
+  });
+  const request = origin => ({ get: key => key === 'origin' ? origin : 'Bearer invalid' });
+  for (const origin of [tools, config.origin]) {
+    const res = response();
+    handlers.options(request(origin), res);
+    assert.equal(res.statusCode, 204);
+    assert.equal(res.headers['Access-Control-Allow-Origin'], origin);
+    assert.equal(res.headers.Vary, 'Origin');
+    await handlers.prepare(request(origin), res);
+    assert.equal(res.statusCode, 401);
+  }
+  for (const origin of [undefined, 'null', tools + '.example.org', 'http://tools.xyh.com.de']) {
+    const res = response();
+    handlers.options(request(origin), res);
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.headers['Access-Control-Allow-Origin'], undefined);
+  }
+});

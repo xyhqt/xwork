@@ -30,10 +30,11 @@ function createEntryHandlers(config, deps) {
     'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
   function cors(req, res) {
     headers(res);
-    if (req.get('origin') !== config.origin) {
+    const origin = req.get('origin');
+    if (!origin || (origin !== config.origin && !config.additionalOrigins?.includes(origin))) {
       res.status(403).send('请从 Xwork 进入聊天。'); return false;
     }
-    res.set({ 'Access-Control-Allow-Origin': config.origin, Vary: 'Origin' });
+    res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin' });
     return true;
   }
   function prune() { for (const [key, value] of tickets) if (value.exp <= now()) tickets.delete(key); }
@@ -141,7 +142,12 @@ function mount(app) {
     throw new Error('Invalid Xwork entry configuration.');
   }
   const native = () => ({ db: require('~/models'), api: require('@librechat/api') });
-  const handlers = createEntryHandlers({ origin: settings.origin, chatOrigin }, {
+  const additionalOrigins = settings.additionalOrigins ?? [];
+  if (!Array.isArray(additionalOrigins) || additionalOrigins.some(value =>
+      typeof value !== 'string' || !value.startsWith('https://') || new URL(value).origin !== value)) {
+    throw Error('Expected exact HTTPS origins for Xwork entry');
+  }
+  const handlers = createEntryHandlers({ origin: settings.origin, additionalOrigins, chatOrigin }, {
     onResult: (mode, duration) => console.info('[xwork-entry]', mode, duration ?? ''),
     async verifyIdentity(token) {
       const response = await fetch(authOrigin + '/auth/v1/user', { redirect: 'error',

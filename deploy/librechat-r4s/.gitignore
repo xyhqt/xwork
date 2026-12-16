@@ -22,3 +22,6 @@ compose.ai.yaml
 .sidebar-layout-backup.*/
 .librechat-mobile-index.html*
 .mobile-backup.*/
+
+.cloudflared-token
+cloudflared
