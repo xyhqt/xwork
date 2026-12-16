@@ -306,7 +306,69 @@ function showSources(a, text) {
     } catch {}
   }
 }
-async function drawImage(q) {
+// If a cancel travels more slowly than the next send, that send can replace
+// only the exact request this tab already stopped. Never persist credentials.
+const stoppedHere = new Map()
+function stopKey(lane) {
+  return 'xwork.stop.' + owner + '.' + lane
+}
+function predecessor(lane) {
+  if (!live) return
+  const key = stopKey(lane)
+  let old = stoppedHere.get(key)
+  try {
+    old ??= JSON.parse(sessionStorage.getItem(key))
+  } catch {}
+  if (old?.until > Date.now()) return old.id
+}
+function trackStop(ctrl, id, token, lane) {
+  const key = stopKey(lane)
+  const stop = () => {
+    const old = { id, until: Date.now() + 330000 }
+    stoppedHere.set(key, old)
+    try {
+      sessionStorage.setItem(key, JSON.stringify(old))
+    } catch {}
+    fetch(gateway + '/v2/chat/cancel', {
+      method: 'POST',
+      keepalive: true,
+      credentials: 'omit',
+      redirect: 'error',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ id }),
+      signal: AbortSignal.timeout(12000),
+    }).catch(() => {})
+  }
+  ctrl.signal.throwIfAborted()
+  ctrl.signal.addEventListener('abort', stop, { once: true })
+  return () => ctrl.signal.removeEventListener('abort', stop)
+}
+function offerReplace(conflict, lane) {
+  if (
+    !live ||
+    typeof conflict !== 'string' ||
+    !/^[a-f0-9-]{36}$/i.test(conflict)
+  )
+    return
+  const button = $('#replace')
+  button.hidden = false
+  button.textContent =
+    lane === 'image' ? '停止旧图片任务并发送' : '停止上一条并发送'
+  button.onclick = () => {
+    if (busy) return
+    const selected = mode === 'generate' || mode === 'edit' ? 'image' : 'text'
+    if (selected !== lane) {
+      button.hidden = true
+      return toast('工具已切换，请重新发送')
+    }
+    if (!$('#input').value.trim()) return $('#input').focus()
+    send(conflict)
+  }
+}
+async function drawImage(q, replaces) {
   if (imageJob) return toast('已有图片正在生成，可以先发送文字消息')
   $('#more').hidden = true
   const id = crypto.randomUUID(),
@@ -321,15 +383,18 @@ async function drawImage(q) {
   selectMode()
   render()
   const form = new FormData()
+  const previous = replaces || predecessor('image')
+  if (previous) form.set('replaces', previous)
   form.set('id', id)
   form.set('kind', kind)
   form.set('prompt', q)
   if (blob) form.set('image', blob, 'input')
-  let code
+  let code, untrack, conflict
   try {
     const token = await window.XworkAuth.getToken()
     if (imageJob !== job) return
     if (window.XworkAuth.getUser()?.id !== uid) throw Error('account changed')
+    untrack = trackStop(job.controller, id, token, 'image')
     const res = await fetch(gateway + '/v2/chat/image', {
       method: 'POST',
       body: form,
@@ -342,7 +407,9 @@ async function drawImage(q) {
       ]),
     })
     if (!res.ok) {
-      code = (await res.json()).code
+      const error = await res.json()
+      code = error.code
+      conflict = error.conflict
       throw Error()
     }
     let result
@@ -389,8 +456,10 @@ async function drawImage(q) {
     ) {
       $('#input').value = q
       selectMode(kind, blob)
+      if (code === 'image_busy') offerReplace(conflict, 'image')
     }
   } finally {
+    untrack?.()
     if (imageJob === job) {
       imageJob = undefined
       const a = $('#thread').querySelector('[data-job]')
@@ -499,6 +568,7 @@ function reset(row, temp = false, force = false) {
   )
     return
   clearTools()
+  $('#replace').hidden = true
   run++
   current = row?.id || crypto.randomUUID()
   pinned = row?.pinned || false
@@ -652,6 +722,10 @@ if (!probe) {
   }
   window.addEventListener('xwork-auth-change', account)
   window.addEventListener('pagehide', () => {
+    if (live) {
+      if (busy) controller?.abort()
+      imageJob?.controller.abort()
+    }
     if (busy && msgs.at(-1)?.[0] !== '我') snapshot()
   })
   account()
@@ -659,7 +733,9 @@ if (!probe) {
 const errors = {
   limit: '本次额度已用完',
   duplicate: '这条消息已经提交',
-  busy: '上一条仍在处理',
+  busy: '同一账号有未结束的回复，可等待或停止后发送',
+  cancelled: '已停止，草稿已保留',
+  capacity: '同时使用的人较多，请稍后再试',
   timeout: '等待模型超时',
   unauthorized: live ? '请重新登录' : '试用连接已失效',
   SESSION_EXPIRED: '登录已过期，请重新登录',
@@ -671,7 +747,7 @@ const errors = {
   context: '上下文超限，请新建对话',
   too_large: '消息过长，请缩短后再发',
   output_limit: '本段已结束，可继续生成',
-  image_busy: '图片任务繁忙，请稍后再试',
+  image_busy: '同一账号有未结束的图片任务，可等待或停止后发送',
   invalid_image: '参考图格式不正确，请重新选择',
   image_limit: '今日图片额度已用完',
   image_400: '图片请求未通过，请调整描述或参考图',
@@ -685,7 +761,7 @@ const errors = {
   model_denied: '模型不可用',
   probe_only: '当前仅允许固定测速短句',
 }
-async function send() {
+async function send(replaces) {
   const start = performance.now()
   if (busy) {
     controller.abort()
@@ -698,7 +774,8 @@ async function send() {
     if (busy || $('#input').value.trim() !== q) return
     if (owner === 'guest') return window.XworkAuth?.open()
   }
-  if (mode === 'generate' || mode === 'edit') return drawImage(q)
+  $('#replace').hidden = true
+  if (mode === 'generate' || mode === 'edit') return drawImage(q, replaces)
   const web = mode === 'search'
   if (web) selectMode()
   $('#more').hidden = true
@@ -723,6 +800,7 @@ async function send() {
     model,
     messages,
     ...(web ? { web: true } : {}),
+    replaces: replaces || predecessor('text'),
   }
   // Keep the newest complete pairs when earlier answers are very long.
   const bytes = new TextEncoder()
@@ -742,6 +820,8 @@ async function send() {
   msgs.push(['我', q])
   render(!probe)
   let assistant,
+    untrack,
+    conflict,
     sources,
     first,
     prep,
@@ -753,6 +833,7 @@ async function send() {
     if (live) {
       const token = await window.XworkAuth.getToken()
       if (turn !== run || owner !== window.XworkAuth.getUser()?.id) return
+      untrack = trackStop(controller, input.id, token, 'text')
       headers.Authorization = 'Bearer ' + token
     } else headers['X-Xwork-Chat'] = '1'
     const res = await fetch(gateway + '/v2/chat/stream', {
@@ -765,7 +846,9 @@ async function send() {
     })
     if (turn !== run) return
     if (!res.ok) {
-      code = (await res.json()).code
+      const error = await res.json()
+      code = error.code
+      conflict = error.conflict
       if (live && code === 'model_denied') warm()
       throw Error('rejected')
     }
@@ -851,7 +934,9 @@ async function send() {
       if (!probe) $('#input').value = q
     }
   } finally {
+    untrack?.()
     if (turn === run) {
+      if (code === 'busy') offerReplace(conflict, 'text')
       $('#input').readOnly = probe
       state(false, temporary ? '临时 · ' + label : label)
       if (assistant && sources) {
@@ -870,4 +955,4 @@ $('#more').onclick = () => {
   $('#input').value = '请紧接上次中断的位置继续，避免重复已经输出的内容。'
   send()
 }
-$('#send').onclick = send
+$('#send').onclick = () => send()

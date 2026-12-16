@@ -95,6 +95,10 @@ async function fixture(t, signed = true) {
     state.requests.push(p)
     if (req.headers().authorization !== 'Bearer fixture')
       return route.fulfill({ status: 401, headers })
+    if (p === '/v2/chat/cancel') {
+      state.cancel = req.postDataJSON().id
+      return route.fulfill({ status: 204, headers })
+    }
     if (p === '/v2/chat/config')
       return reply({ models, defaultModel: models[1] })
     if (p === '/v2/chat/admin') {
@@ -118,6 +122,13 @@ async function fixture(t, signed = true) {
     }
     if (p === '/v2/chat/stream') {
       state.body = req.postDataJSON()
+      if (state.hang) return
+      if (state.conflict && state.body.replaces !== state.conflict)
+        return route.fulfill({
+          status: 409,
+          headers,
+          json: { code: 'busy', conflict: state.conflict },
+        })
       return route.fulfill({
         headers,
         contentType: 'application/x-ndjson',
@@ -295,4 +306,38 @@ test('continue only on explicit click with bounded context after long model outp
   await page.getByText('已完成', { exact: true }).waitFor()
   assert.equal(state.body.messages[1].content.length, 8192)
   assert.match(state.body.messages.at(-1).content, /中断/)
+})
+test('stop sends an explicit cancellation and immediate resend identifies only the stopped request', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  state.hang = true
+  const pending = page.waitForRequest((r) => r.url().endsWith('/stream'))
+  await submit('暂停测试')
+  const old = (await pending).postDataJSON().id
+  const cancelled = page.waitForRequest((r) => r.url().endsWith('/cancel'))
+  await page.click('#send')
+  await page.getByText('已停止', { exact: true }).waitFor()
+  assert.equal((await cancelled).postDataJSON().id, old)
+  assert.equal(await page.inputValue('#input'), '暂停测试')
+  state.hang = false
+  await submit('立即重新发送')
+  await page.getByText('已完成', { exact: true }).waitFor()
+  assert.equal(state.body.replaces, old)
+  assert.notEqual(state.body.id, old)
+  assert.equal(state.requests.filter((r) => r.endsWith('/stream')).length, 2)
+})
+test('busy keeps draft and search selection and requires explicit replacement for another tab', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  state.conflict = crypto.randomUUID()
+  await page.getByText('联网', { exact: true }).click()
+  await submit('核对来源')
+  await page.locator('#replace').waitFor()
+  assert.equal(await page.inputValue('#input'), '核对来源')
+  assert.equal(state.requests.filter((r) => r.endsWith('/stream')).length, 1)
+  assert.equal(state.cancel, undefined)
+  await page.click('#replace')
+  await page.getByText('已完成', { exact: true }).waitFor()
+  assert.equal(state.body.replaces, state.conflict)
+  assert.equal(state.body.web, true)
+  assert.equal(state.body.messages.length, 1)
+  assert.equal(state.requests.filter((r) => r.endsWith('/stream')).length, 2)
 })
