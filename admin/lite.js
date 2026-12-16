@@ -38,6 +38,33 @@ window.XworkAdminLite = ({
     return input
   }
   const limit = (input) => (input.value === '' ? null : input.valueAsNumber)
+  function controls(data, label) {
+    const group = node('div', undefined, 'toolbar')
+    const fields = {}
+    for (const [name, title] of [
+      ['generate', '生图'],
+      ['edit', '改图'],
+      ['search', '联网'],
+    ]) {
+      const entry = check(title, data[name] !== false)
+      entry.box.setAttribute('aria-label', label + ' ' + title)
+      group.append(entry.label)
+      fields[name] = entry.box
+    }
+    const images = cap(data.imageLimit, label + ' 图片每日上限')
+    const text = node('label', '图片每日上限 ')
+    text.append(images)
+    group.append(text)
+    return {
+      group,
+      values: () => ({
+        imageLimit: limit(images),
+        generate: fields.generate.checked,
+        edit: fields.edit.checked,
+        search: fields.search.checked,
+      }),
+    }
+  }
   function draw(data) {
     dirty = false
     const form = node('form'),
@@ -54,6 +81,20 @@ window.XworkAdminLite = ({
       node(
         'p',
         '按东京时间零点重置。留空不限，填 0 暂停。每次获准提交记一次，中断或模型报错也计入。',
+        'muted',
+      ),
+    )
+    const tools = controls(data, '全站')
+    heading.append(
+      node('h2', '图片与联网搜索'),
+      tools.group,
+      node(
+        'p',
+        '今日图片 ' +
+          (data.images || 0) +
+          ' 次 · 联网 ' +
+          (data.searches || 0) +
+          ' 次。生图与改图共用图片上限。所有工具请求也计入每日总次数，个人设置不能覆盖全站停用。',
         'muted',
       ),
     )
@@ -90,7 +131,13 @@ window.XworkAdminLite = ({
       tr = node('tr'),
       body = node('tbody'),
       wrap = node('div', '', 'table-wrap')
-    for (const h of ['账号', '允许聊天', '今日已用', '每日上限'])
+    for (const h of [
+      '账号',
+      '允许聊天',
+      '今日已用',
+      '每日上限',
+      '工具权限与图片上限',
+    ])
       tr.append(node('th', h))
     head.append(tr)
     table.append(head, body)
@@ -100,15 +147,22 @@ window.XworkAdminLite = ({
       const enabled = check('允许', u.enabled),
         quota = cap(u.limit, u.email + ' 每日上限')
       enabled.box.setAttribute('aria-label', u.email + ' 允许聊天')
+      const permissions = controls(u, u.email)
       body.append(
         row([
           u.email + (u.id ? '' : ' · 待关联'),
           enabled.label,
-          String(u.used || 0),
+          String(u.used || 0) +
+            ' 次（图片 ' +
+            (u.images || 0) +
+            ' · 联网 ' +
+            (u.searches || 0) +
+            '）',
           quota,
+          permissions.group,
         ]),
       )
-      fields.push({ email: u.email, enabled: enabled.box, quota })
+      fields.push({ email: u.email, enabled: enabled.box, quota, permissions })
     }
     data.users.forEach(add)
     const invite = node('div', undefined, 'toolbar'),
@@ -150,12 +204,14 @@ window.XworkAdminLite = ({
       if (!allowed().length) return notify('请至少保留一个模型。', true)
       const payload = {
         version: data.version,
+        ...tools.values(),
         enabled: enabled.box.checked,
         limit: limit(global),
         models: allowed(),
         defaultModel: select.value,
         users: fields.map((f) => ({
           email: f.email,
+          ...f.permissions.values(),
           enabled: f.enabled.checked,
           limit: limit(f.quota),
         })),

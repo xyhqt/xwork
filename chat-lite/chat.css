@@ -529,3 +529,120 @@ html[data-mode='probe'] #books {
 #site-links a:hover {
   text-decoration: underline;
 }
+#tools {
+  display: flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+#tools button,
+#more,
+.asset-action {
+  color: var(--green);
+  border: 1px solid #ceddd9;
+  border-radius: 999px;
+  padding: 8px 11px;
+  font-size: 14px;
+  gap: 6px;
+  white-space: nowrap;
+}
+#tools button[aria-pressed='true'] {
+  background: var(--green);
+  color: white;
+  border-color: var(--green);
+}
+#tools svg {
+  width: 17px;
+  height: 17px;
+}
+#reference {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  margin-bottom: 10px;
+  color: var(--green);
+}
+#reference img {
+  object-fit: cover;
+  width: 52px;
+  height: 52px;
+  border-radius: 9px;
+}
+#remove-ref {
+  font-size: 20px;
+  padding: 4px 10px;
+}
+#thread .artwork {
+  display: block;
+  max-width: min(100%, 510px);
+  max-height: 50vh;
+  border-radius: 14px;
+  margin: 6px 0 12px;
+  object-fit: contain;
+}
+#thread .asset-action {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  line-height: 1.3;
+  margin: 0 8px 6px 0;
+}
+#thread .source {
+  display: block;
+  color: var(--green);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  margin: 6px 0;
+}
+#thread .note {
+  font-size: 13px;
+  color: var(--muted);
+}
+#entry .row {
+  flex-wrap: wrap;
+}
+#entry #status {
+  font-size: 13px;
+  flex: 1;
+  min-width: 70px;
+}
+#entry:has(#tools:not([hidden])) #send {
+  flex-shrink: 0;
+}
+#thread:has(article) {
+  min-height: 90px;
+}
+@media (max-width: 850px) {
+  #entry .row {
+    gap: 6px;
+  }
+  #tools button,
+  #more {
+    padding: 8px 10px;
+    font-size: 13px;
+    gap: 4px;
+  }
+  #entry:has(#tools:not([hidden])) #status {
+    order: 5;
+    flex-basis: 100%;
+    font-size: 12px;
+  }
+  #entry #more:not([hidden]) {
+    order: 6;
+  }
+  #entry .row:has(#more:not([hidden])) #status {
+    flex-basis: 55%;
+  }
+  #tools {
+    gap: 4px;
+  }
+}
+@media (max-width: 380px) {
+  #tools button {
+    padding: 8px;
+  }
+  #tools svg {
+    display: none;
+  }
+}

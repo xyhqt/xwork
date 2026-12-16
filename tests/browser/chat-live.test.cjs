@@ -104,6 +104,18 @@ async function fixture(t, signed = true) {
       }
       return reply(settings)
     }
+    if (p === '/v2/chat/image') {
+      state.lastForm = req.postDataBuffer().toString('latin1')
+      await state.waitImage
+      return route.fulfill({
+        headers,
+        contentType: 'application/x-ndjson',
+        body:
+          '{"type":"accepted"}\n\n' +
+          JSON.stringify({ type: 'image', mime: 'image/png', b64: png }) +
+          '\n',
+      })
+    }
     if (p === '/v2/chat/stream') {
       state.body = req.postDataJSON()
       return route.fulfill({
@@ -111,7 +123,24 @@ async function fixture(t, signed = true) {
         contentType: 'application/x-ndjson',
         body: [
           { type: 'accepted', prep: 1 },
-          { type: 'delta', text: 'OK', first: 10 },
+          ...(state.body.web
+            ? [
+                { type: 'searching' },
+                {
+                  type: 'sources',
+                  items: [
+                    { title: 'Example', url: 'https://example.org/' },
+                    { title: 'bad', url: 'javascript:alert(1)' },
+                  ],
+                },
+              ]
+            : []),
+          {
+            type: 'delta',
+            text: state.long ? '好'.repeat(11000) : 'OK',
+            first: 10,
+          },
+          ...(state.long ? [{ type: 'error', code: 'output_limit' }] : []),
           { type: 'done' },
         ]
           .map((x) => JSON.stringify(x) + '\n')
@@ -152,6 +181,8 @@ test('management reads settings and saves scopes only after confirmation', async
   const { page, state } = await fixture(t)
   await page.goto(origin + '/admin/#lite')
   await page.getByLabel('全站每日上限').fill('9')
+  await page.getByLabel('全站 图片每日上限').fill('4')
+  await page.getByLabel('fixture@example.org 生图').uncheck()
   await page.getByLabel('fixture@example.org 允许聊天').uncheck()
   await page.getByLabel('新增账号邮箱').fill('new@example.org')
   await page.getByText('加入名单').click()
@@ -163,6 +194,105 @@ test('management reads settings and saves scopes only after confirmation', async
   assert.equal(state.saved.users.length, 2)
   assert.equal(state.saved.users[0].enabled, false)
   assert.equal(state.saved.limit, 9)
+  assert.equal(state.saved.imageLimit, 4)
+  assert.equal(state.saved.users[0].generate, false)
   assert.equal(state.saved.version, 1)
   assert.equal(state.saved.defaultModel, 'gpt-6.2-sol')
+})
+const png =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+async function startTools(t) {
+  const ctx = await fixture(t)
+  const { page } = ctx
+  await page.setViewportSize({ width: 375, height: 750 })
+  await page.goto(origin + '/chat-lite/')
+  await page.waitForFunction(
+    () => document.querySelector('#model').value === 'gpt-5.4-mini',
+  )
+  ctx.submit = async (text) => {
+    await page.fill('#input', text)
+    await page.click('#send')
+  }
+  return ctx
+}
+test('mobile generation, concurrent text, download, new edit from previous result, reload', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  let release
+  state.waitImage = new Promise((r) => (release = r))
+  await page.getByText('生图', { exact: true }).click()
+  await submit('画一幅风景')
+  await page.getByText('停止生图').waitFor()
+  try {
+    await submit('聊天')
+    await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
+    assert.deepEqual(state.body.messages, [{ role: 'user', content: '聊天' }])
+  } finally {
+    release()
+  }
+  await page.getByText('继续改图').waitFor()
+  assert.equal(
+    await page.locator('.artwork').evaluate((i) => i.naturalWidth),
+    1,
+  )
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    true,
+  )
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByText('下载图片').click(),
+  ])
+  assert.equal(await download.failure(), null)
+  await page.getByText('继续改图').click()
+  await page.locator('#reference img').waitFor()
+  await submit('换个颜色')
+  await page.locator('.artwork').nth(1).waitFor()
+  assert.match(state.lastForm, /name="image"/)
+  assert.match(state.lastForm, /\bedit\b/)
+  await page.click('#menu')
+  await page.locator('#books span').first().waitFor()
+  await page.reload()
+  await page.click('#menu')
+  await page.locator('#books span').first().click()
+  await page.locator('.artwork').nth(1).waitFor()
+})
+test('uploaded reference, search sources and single-turn tool selection', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByText('改图', { exact: true }).click(),
+  ])
+  await chooser.setFiles({
+    name: 'input.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  })
+  await page.locator('#reference img').waitFor()
+  await submit('美化')
+  await page.locator('.artwork').waitFor()
+  await page.getByText('联网', { exact: true }).click()
+  await submit('搜索')
+  await page.locator('a.source').waitFor()
+  assert.equal(await page.locator('a.source').count(), 1)
+  assert.equal(state.body.web, true)
+  await submit('普通')
+  await page.waitForFunction(
+    () => document.querySelectorAll('#thread article').length >= 7,
+  )
+  assert.equal(state.body.web, undefined)
+  assert.equal(state.body.messages.length, 3)
+})
+test('continue only on explicit click with bounded context after long model output', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  state.long = true
+  await submit('写文章')
+  await page.getByText('继续生成', { exact: true }).waitFor()
+  assert.equal(state.requests.filter((p) => p.endsWith('stream')).length, 1)
+  state.long = false
+  await page.click('#more')
+  await page.getByText('已完成', { exact: true }).waitFor()
+  assert.equal(state.body.messages[1].content.length, 8192)
+  assert.match(state.body.messages.at(-1).content, /中断/)
 })

@@ -110,6 +110,20 @@ window.createHistory = function createHistory(owner, ui) {
         ok = true
       }
     })
+    if (ok && row.removed && actual?.messages) {
+      for (const [who, key] of actual.messages) {
+        if (
+          who === '图片' &&
+          ![...items.values()].some(
+            (r) =>
+              r.id !== row.id &&
+              !r.removed &&
+              r.messages.some(([kind, id]) => kind === '图片' && id === key),
+          )
+        )
+          ui.discard?.(key)
+      }
+    }
     if (ok) items.set(row.id, row)
     else if (actual) items.set(row.id, actual)
     show()

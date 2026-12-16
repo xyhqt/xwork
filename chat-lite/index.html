@@ -7,10 +7,10 @@
   />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self' https://chat.xyh.com.de https://wkwnfzspbwvjieqojhhg.supabase.co; form-action 'none'"
+    content="default-src 'none'; img-src blob:; style-src 'self'; script-src 'self'; connect-src 'self' https://chat.xyh.com.de https://wkwnfzspbwvjieqojhhg.supabase.co; form-action 'none'"
   />
   <title>Xwork · 轻量聊天</title>
-  <link rel="stylesheet" href="chat.css" />
+  <link rel="stylesheet" href="chat.css?v=20261216t" />
   <body>
     <div id="shade"></div>
     <aside>
@@ -47,6 +47,16 @@
         <h1>今天想聊什么？</h1>
         <div id="thread" hidden aria-live="polite"></div>
         <div id="entry">
+          <div id="reference" hidden>
+            <img alt="改图参考图" /><span></span
+            ><button id="remove-ref" aria-label="移除参考图">×</button>
+          </div>
+          <input
+            hidden
+            type="file"
+            id="choose-image"
+            accept="image/png,image/jpeg,image/webp"
+          />
           <textarea
             id="input"
             autocomplete="off"
@@ -55,7 +65,23 @@
             maxlength="4000"
           ></textarea>
           <div class="row">
-            <i data-i="clock"></i><span id="status" role="status">临时对话</span
+            <div hidden id="tools" role="group" aria-label="本次消息工具">
+              <button
+                data-tool="generate"
+                data-i="picture"
+                aria-pressed="false"
+              >
+                生图
+              </button>
+              <button data-tool="edit" data-i="pen" aria-pressed="false">
+                改图
+              </button>
+              <button data-tool="search" data-i="globe" aria-pressed="false">
+                联网
+              </button>
+            </div>
+            <span id="status" role="status">临时对话</span
+            ><button id="more" hidden>继续生成</button
             ><button id="send" aria-label="发送"></button>
           </div>
         </div>
@@ -126,7 +152,7 @@
     </dialog>
     <script src="/image-config.js"></script>
     <script src="/image-auth.js"></script>
-    <script src="history.js"></script>
-    <script src="chat.js"></script>
+    <script src="history.js?v=20261216t"></script>
+    <script src="chat.js?v=20261216t"></script>
   </body>
 </html>

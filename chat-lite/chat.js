@@ -1,6 +1,9 @@
 const $ = (s) => document.querySelector(s),
   all = (s) => [...document.querySelectorAll(s)]
 const paths = {
+  globe:
+    'M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0ZM2 12h20M12 2q-9 10 0 20 9-10 0-20Z',
+  picture: 'M3 4h18v16H3zM3 16l5-5 4 4 4-5 5 6M8 8h.1',
   plus: 'M12 3v18M3 12h18',
   chat: 'M21 11a9 8 0 0 1-12 7.5L3 21l1.5-5A9 8 0 1 1 21 11Z',
   layers: 'm2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5',
@@ -119,13 +122,315 @@ $('#shade').onclick = () => document.body.classList.remove('open')
 document.onkeydown = (e) => {
   if (e.key === 'Escape') $('#shade').click()
 }
+// Images never enter the text prompt, the sync outbox or the URL.
+let mode = '',
+  refBlob,
+  refURL,
+  imageJob,
+  artDirty = false
+const artCache = new Map(),
+  urls = new Set()
+function selectMode(next = '', blob) {
+  if (refURL) URL.revokeObjectURL(refURL)
+  refBlob = blob
+  refURL = blob ? URL.createObjectURL(blob) : null
+  mode = next
+  $('#reference').hidden = !blob
+  const preview = $('#reference img')
+  if (blob) {
+    preview.src = refURL
+    $('#reference span').textContent = '参考图 · 仅用于此次改图'
+  } else preview.removeAttribute('src')
+  for (const btn of all('[data-tool]'))
+    btn.setAttribute('aria-pressed', String(btn.dataset.tool === mode))
+  $('#input').placeholder =
+    {
+      generate: '描述想生成的图片…',
+      edit: '描述要修改的地方…',
+      search: '输入要联网查询的问题…',
+    }[mode] || '输入问题…'
+  if (!probe && live)
+    $('#hint').textContent =
+      mode === 'search'
+        ? '本次问题将发送至 Keenable 搜索，不发送历史记录'
+        : mode
+          ? '每次生成一张，使用图片额度 · 图片原件仅保存在本机'
+          : '默认自动保存 · 临时对话不留记录'
+}
+function chooseImage(blob) {
+  if (!blob) return
+  if (
+    !['image/png', 'image/jpeg', 'image/webp'].includes(blob.type) ||
+    !blob.size ||
+    blob.size > 8388608
+  )
+    return toast('请选择 8 MB 以内的 PNG、JPEG 或 WebP 图片')
+  selectMode('edit', blob)
+  $('#input').focus()
+}
+if (live) {
+  $('#tools').hidden = false
+  for (const btn of all('[data-tool]'))
+    btn.onclick = () => {
+      if (busy) return toast('请等待本次回复完成')
+      const tool = btn.dataset.tool
+      if (mode === tool) selectMode()
+      else if (tool === 'edit') {
+        $('#choose-image').click()
+        return
+      } else selectMode(tool)
+      $('#input').focus()
+    }
+  $('#choose-image').onchange = (e) => {
+    chooseImage(e.target.files[0])
+    e.target.value = ''
+  }
+  $('#remove-ref').onclick = () => selectMode()
+  $('#input').addEventListener('paste', (e) => {
+    const blob = e.clipboardData?.files?.[0]
+    if (blob && !busy) {
+      e.preventDefault()
+      chooseImage(blob)
+    }
+  })
+}
+function asset(uid, id, action, value) {
+  return new Promise((resolve, reject) => {
+    const db = indexedDB.open('xwork.lite.images.' + uid, 1)
+    db.onupgradeneeded = () => db.result.createObjectStore('images')
+    db.onerror = () => reject(db.error)
+    db.onsuccess = () => {
+      const conn = db.result
+      const tx = conn.transaction(
+        'images',
+        action === 'get' ? 'readonly' : 'readwrite',
+      )
+      const store = tx.objectStore('images')
+      const op = action === 'put' ? store.put(value, id) : store[action](id)
+      tx.oncomplete = () => {
+        conn.close()
+        resolve(op.result)
+      }
+      tx.onabort = () => {
+        conn.close()
+        reject(tx.error)
+      }
+    }
+  })
+}
+function revokeImages() {
+  for (const url of urls) URL.revokeObjectURL(url)
+  urls.clear()
+}
+function clearTools() {
+  imageJob?.controller.abort()
+  imageJob = undefined
+  artDirty = false
+  artCache.clear()
+  revokeImages()
+  selectMode()
+  $('#more').hidden = true
+}
+function toolButton(title, fn) {
+  const b = document.createElement('button')
+  b.textContent = title
+  b.className = 'asset-action'
+  b.onclick = fn
+  return b
+}
+async function showArt(a, id) {
+  a.textContent = '正在读取图片…'
+  const uid = owner
+  const blob =
+    artCache.get(id) || (await asset(uid, id, 'get').catch(() => null))
+  if (!a.isConnected || owner !== uid) return
+  if (!blob) {
+    a.textContent = '图片原件仅保存在生成时使用的设备上'
+    a.className = 'note'
+    return
+  }
+  const url = URL.createObjectURL(blob)
+  urls.add(url)
+  const img = document.createElement('img'),
+    link = document.createElement('a')
+  img.className = 'artwork'
+  img.alt = '生成的图片'
+  img.onload = () => {
+    if (a === $('#thread').lastChild)
+      $('#thread').scrollTop = $('#thread').scrollHeight
+  }
+  img.src = url
+  link.className = 'asset-action'
+  link.textContent = '下载图片'
+  link.download = 'Xwork-' + id + '.' + (blob.type.split('/')[1] || 'jpg')
+  link.href = url
+  a.replaceChildren(
+    img,
+    link,
+    toolButton('继续改图', () => {
+      if (!busy) chooseImage(blob)
+    }),
+  )
+  const note = document.createElement('div')
+  note.className = 'note'
+  note.textContent = temporary
+    ? '临时图片，请及时下载'
+    : '原件仅在本机，建议下载保存'
+  a.append(note)
+}
+function showSources(a, text) {
+  let list
+  try {
+    list = JSON.parse(text)
+  } catch {
+    return
+  }
+  if (!Array.isArray(list)) return
+  for (const [i, source] of list.slice(0, 5).entries()) {
+    try {
+      const url = new URL(source.url)
+      if (
+        !['https:', 'http:'].includes(url.protocol) ||
+        url.username ||
+        url.password
+      )
+        continue
+      const link = document.createElement('a')
+      link.href = url.href
+      link.target = '_blank'
+      link.rel = 'noopener noreferrer'
+      link.className = 'source'
+      link.textContent =
+        '[' + (i + 1) + '] ' + source.title + ' · ' + url.hostname
+      a.append(link)
+    } catch {}
+  }
+}
+async function drawImage(q) {
+  if (imageJob) return toast('已有图片正在生成，可以先发送文字消息')
+  $('#more').hidden = true
+  const id = crypto.randomUUID(),
+    uid = owner,
+    blob = refBlob,
+    kind = mode
+  const job = { id, controller: new AbortController() }
+  imageJob = job
+  const marker = ['图片任务', id]
+  msgs.push(['我', q], marker)
+  $('#input').value = ''
+  selectMode()
+  render()
+  const form = new FormData()
+  form.set('id', id)
+  form.set('kind', kind)
+  form.set('prompt', q)
+  if (blob) form.set('image', blob, 'input')
+  let code
+  try {
+    const token = await window.XworkAuth.getToken()
+    if (imageJob !== job) return
+    if (window.XworkAuth.getUser()?.id !== uid) throw Error('account changed')
+    const res = await fetch(gateway + '/v2/chat/image', {
+      method: 'POST',
+      body: form,
+      headers: { Authorization: 'Bearer ' + token },
+      credentials: 'omit',
+      redirect: 'error',
+      signal: AbortSignal.any([
+        job.controller.signal,
+        AbortSignal.timeout(315000),
+      ]),
+    })
+    if (!res.ok) {
+      code = (await res.json()).code
+      throw Error()
+    }
+    let result
+    for (const line of (await res.text()).split('\n')) {
+      if (!line.trim()) continue
+      const event = JSON.parse(line)
+      if (event.type === 'error') {
+        code = event.code
+        throw Error()
+      }
+      if (event.type === 'image') result = event
+    }
+    if (
+      !result ||
+      !['image/jpeg', 'image/png', 'image/webp'].includes(result.mime)
+    )
+      throw Error()
+    if (imageJob !== job) return
+    const picture = new Blob(
+      [
+        Uint8Array.fromBase64
+          ? Uint8Array.fromBase64(result.b64)
+          : Uint8Array.from(atob(result.b64), (x) => x.charCodeAt(0)),
+      ],
+      { type: result.mime },
+    )
+    artCache.set(id, picture)
+    marker[0] = '图片'
+    if (!temporary)
+      asset(uid, id, 'put', picture).catch(() => {
+        if (uid === owner) toast('图片未保存到本机，请立即下载')
+      })
+  } catch (e) {
+    if (imageJob !== job) return
+    marker[0] = '图片提示'
+    marker[1] = job.controller.signal.aborted
+      ? '已停止生成图片'
+      : errors[code] || '生成图片失败，请稍后重试'
+    if (
+      !busy &&
+      !$('#input').value &&
+      !mode &&
+      !job.controller.signal.aborted
+    ) {
+      $('#input').value = q
+      selectMode(kind, blob)
+    }
+  } finally {
+    if (imageJob === job) {
+      imageJob = undefined
+      const a = $('#thread').querySelector('[data-job]')
+      if (a) {
+        delete a.dataset.job
+        if (marker[0] === '图片') showArt(a, id)
+        else a.textContent = marker[1]
+      }
+      if (busy) artDirty = true
+      else snapshot()
+    }
+  }
+}
+
 function render(append = false) {
   $('#thread').hidden = !msgs.length
   $('h1').hidden = !!msgs.length
   if (!probe) $('#prompts').hidden = !!msgs.length
-  if (!append) $('#thread').replaceChildren()
+  if (!append) {
+    revokeImages()
+    $('#thread').replaceChildren()
+  }
   for (const [who, text] of append ? msgs.slice(-1) : msgs) {
     const a = document.createElement('article')
+    if (who === '图片' || who === '图片任务' || who === '来源') {
+      $('#thread').append(a)
+      if (who === '图片') showArt(a, text)
+      if (who === '来源') showSources(a, text)
+      if (who === '图片任务') {
+        a.textContent = '图片任务已中断'
+        if (imageJob?.id === text) {
+          a.dataset.job = text
+          a.replaceChildren(
+            '正在生成图片，可继续聊天 ',
+            toolButton('停止生图', () => imageJob?.controller.abort()),
+          )
+        }
+      }
+      continue
+    }
     if (who === '我') a.className = 'user'
     else {
       let s = document.createElement('small')
@@ -183,6 +488,8 @@ function pinLabel() {
   $('#save').setAttribute('aria-pressed', String(pinned))
 }
 function reset(row, temp = false, force = false) {
+  if (!force && imageJob)
+    return toast('请等待图片完成或停止生图，可继续在这里聊天')
   if (!force && busy) return toast('请先停止或等待回复')
   if (
     !force &&
@@ -191,6 +498,7 @@ function reset(row, temp = false, force = false) {
     !confirm('未发送的草稿和临时对话会清除，继续吗？')
   )
     return
+  clearTools()
   run++
   current = row?.id || crypto.randomUUID()
   pinned = row?.pinned || false
@@ -236,7 +544,7 @@ function books(rows) {
     x.innerHTML = icon('del')
     x.setAttribute('aria-label', '删除对话 ' + s.textContent)
     x.onclick = () => {
-      if (busy) return toast('请先停止或等待回复')
+      if (busy || imageJob) return toast('请先停止或等待回复')
       if (
         !confirm(
           owner === 'guest'
@@ -274,6 +582,8 @@ function account() {
   controller?.abort()
   historyStore?.close()
   const pending = live && owner === 'guest' ? $('#input').value : ''
+  const pendingMode = live && owner === 'guest' ? mode : '',
+    pendingFile = pendingMode ? refBlob : null
   owner = id
   sessionEpoch++
   checking = false
@@ -296,8 +606,12 @@ function account() {
     return
   }
   if (pending) $('#input').value = pending
+  if (pendingMode) selectMode(pendingMode, pendingFile)
   historyStore = window.createHistory?.(id, {
-    busy: () => busy,
+    busy: () => busy || !!imageJob,
+    discard: (key) => {
+      asset(id, key, 'delete').catch(() => {})
+    },
     status: (text) => ($('#sync').textContent = text),
     list: books,
     received(row) {
@@ -356,7 +670,16 @@ const errors = {
   provider_429: '上游限流，请稍后再试',
   context: '上下文超限，请新建对话',
   too_large: '消息过长，请缩短后再发',
-  output_limit: '达到输出上限',
+  output_limit: '本段已结束，可继续生成',
+  image_busy: '图片任务繁忙，请稍后再试',
+  invalid_image: '参考图格式不正确，请重新选择',
+  image_limit: '今日图片额度已用完',
+  image_400: '图片请求未通过，请调整描述或参考图',
+  image_403: '图片接口无权访问，请联系管理员',
+  image_429: '图片接口繁忙或额度不足',
+  tool_disabled: '此工具已停用，请联系管理员',
+  search_empty: '没有找到相关网页，请更换关键词',
+  search_failed: '联网搜索失败，请稍后重试',
   interrupted: '连接中断',
   empty: '未收到文字',
   model_denied: '模型不可用',
@@ -375,23 +698,41 @@ async function send() {
     if (busy || $('#input').value.trim() !== q) return
     if (owner === 'guest') return window.XworkAuth?.open()
   }
+  if (mode === 'generate' || mode === 'edit') return drawImage(q)
+  const web = mode === 'search'
+  if (web) selectMode()
+  $('#more').hidden = true
   const turn = ++run
   const model = $('#model').value
   const messages = []
   if (!probe) {
     for (let i = msgs.length - 1; i > 0 && messages.length < 12; i--) {
-      if (msgs[i][0] !== '我' && msgs[i - 1][0] === '我') {
+      if (msgs[i][0].startsWith('gpt-') && msgs[i - 1][0] === '我') {
         messages.unshift(
           { role: 'user', content: msgs[i - 1][1] },
-          { role: 'assistant', content: msgs[i][1] },
+          { role: 'assistant', content: msgs[i][1].slice(-8192) },
         )
         i--
       }
     }
   }
-  const clipped = messages.length < msgs.length && !probe
+  let clipped = messages.length === 12 && msgs.length > 12
   messages.push({ role: 'user', content: q })
-  const input = { id: crypto.randomUUID(), model, messages }
+  const input = {
+    id: crypto.randomUUID(),
+    model,
+    messages,
+    ...(web ? { web: true } : {}),
+  }
+  // Keep the newest complete pairs when earlier answers are very long.
+  const bytes = new TextEncoder()
+  while (
+    messages.length > 1 &&
+    bytes.encode(JSON.stringify(input)).length > 65000
+  ) {
+    messages.splice(0, 2)
+    clipped = true
+  }
   controller = new AbortController()
   state(true, '正在发送…')
   $('#stats').hidden = true
@@ -401,6 +742,7 @@ async function send() {
   msgs.push(['我', q])
   render(!probe)
   let assistant,
+    sources,
     first,
     prep,
     ended = false,
@@ -439,6 +781,11 @@ async function send() {
         if (ev.type === 'error') {
           code = ev.code
           throw Error('stream')
+        }
+        if (ev.type === 'searching') state(true, '正在搜索网页…')
+        if (ev.type === 'sources') {
+          sources = ev.items
+          state(true, '正在整理 ' + sources.length + ' 条来源…')
         }
         if (ev.type === 'accepted') {
           prep = ev.prep
@@ -498,6 +845,7 @@ async function send() {
       ? '已停止'
       : errors[code || e?.code] || '连接失败，请稍后重试'
     if (!assistant) {
+      if (web) selectMode('search')
       msgs.pop()
       render()
       if (!probe) $('#input').value = q
@@ -506,8 +854,20 @@ async function send() {
     if (turn === run) {
       $('#input').readOnly = probe
       state(false, temporary ? '临时 · ' + label : label)
-      if (assistant) snapshot()
+      if (assistant && sources) {
+        msgs.push(['来源', JSON.stringify(sources)])
+        render(true)
+      }
+      if (assistant && code === 'output_limit') $('#more').hidden = false
+      if (assistant || artDirty) snapshot()
+      artDirty = false
     }
   }
+}
+$('#more').onclick = () => {
+  if (busy) return
+  if ($('#input').value || mode) return toast('请先清空草稿并取消工具选择')
+  $('#input').value = '请紧接上次中断的位置继续，避免重复已经输出的内容。'
+  send()
 }
 $('#send').onclick = send
