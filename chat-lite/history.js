@@ -186,25 +186,34 @@ window.createHistory = function createHistory(owner, ui) {
     const config = window.XWORK_AUTH
     const query = new URLSearchParams({ ...params, owner_id: 'eq.' + owner })
     if (method === 'POST') query.delete('owner_id')
-    const r = await fetch(config.url + '/rest/v1/xwork_chat_history?' + query, {
-      method,
-      body: body ? JSON.stringify(body) : undefined,
-      priority: 'low',
-      redirect: 'error',
-      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(10000)]),
-      headers: {
-        apikey: config.publishableKey,
-        Authorization: 'Bearer ' + token,
-        'Content-Type': 'application/json',
-        ...(body ? { Prefer: 'return=representation' } : {}),
-      },
-    })
-    if (r.status === 409 && method === 'POST') return []
-    if (!r.ok) throw Error('cloud')
-    const data = await r.json()
-    if (!Array.isArray(data)) throw Error('format')
-    check()
-    return data
+    const request = new AbortController()
+    const cancel = () => request.abort()
+    const timer = setTimeout(cancel, 10000)
+    stop.signal.addEventListener('abort', cancel, { once: true })
+    try {
+      const r = await fetch(config.url + '/rest/v1/xwork_chat_history?' + query, {
+        method,
+        body: body ? JSON.stringify(body) : undefined,
+        priority: 'low',
+        redirect: 'error',
+        signal: request.signal,
+        headers: {
+          apikey: config.publishableKey,
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+          ...(body ? { Prefer: 'return=representation' } : {}),
+        },
+      })
+      if (r.status === 409 && method === 'POST') return []
+      if (!r.ok) throw Error('cloud')
+      const data = await r.json()
+      if (!Array.isArray(data)) throw Error('format')
+      check()
+      return data
+    } finally {
+      clearTimeout(timer)
+      stop.signal.removeEventListener('abort', cancel)
+    }
   }
   async function ack(row) {
     const current = items.get(row.id)

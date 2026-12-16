@@ -149,6 +149,7 @@ main {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 header {
   display: flex;
@@ -218,16 +219,28 @@ textarea::placeholder {
   font-size: clamp(14px, 1.4vw, 22px);
   color: var(--muted);
 }
-#send {
+#actions {
+  display: flex;
+  margin-left: auto;
+  gap: 6px;
+}
+#send,
+#stop {
   background: var(--green);
   border-radius: 50%;
   color: white;
   width: clamp(44px, 3.7vw, 56px);
   aspect-ratio: 1;
-  margin-left: auto;
   padding: 0;
 }
-#send:hover {
+#stop {
+  color: var(--green);
+  background: var(--mint);
+}
+#stop svg {
+  fill: currentColor;
+}
+#send:hover:not(:disabled) {
   background: #087267;
 }
 #send svg {
@@ -424,6 +437,12 @@ article small {
   font-size: 14px;
   letter-spacing: 0;
 }
+#hint:empty {
+  padding: 0 0 16px;
+}
+#status:empty {
+  position: absolute;
+}
 #thread {
   overflow-y: auto;
 }
@@ -606,9 +625,6 @@ html[data-mode='probe'] #books {
   font-size: 13px;
   flex: 1;
   min-width: 70px;
-}
-#entry:has(#tools:not([hidden])) #send {
-  flex-shrink: 0;
 }
 #thread:has(article) {
   min-height: 90px;

@@ -110,6 +110,12 @@ async function fixture(t, signed = true) {
     }
     if (p === '/v2/chat/image') {
       state.lastForm = req.postDataBuffer().toString('latin1')
+      if (state.imageConflict && !state.lastForm.includes(state.imageConflict))
+        return route.fulfill({
+          status: 409,
+          headers,
+          json: { code: 'image_busy', conflict: state.imageConflict },
+        })
       await state.waitImage
       return route.fulfill({
         headers,
@@ -174,7 +180,7 @@ test('main shortcut reuses persisted session with stalled sync and no legacy OAu
   assert.ok(state.history > 0)
   await page.fill('#input', 'test')
   await page.click('#send')
-  await page.getByText('已完成', { exact: true }).waitFor()
+  await page.locator('#send:enabled').waitFor()
   assert.equal(state.body.model, 'gpt-5.4-mini')
   assert.deepEqual(state.requests, ['/v2/chat/config', '/v2/chat/stream'])
   assert.equal(await page.locator('#site-links').isVisible(), true)
@@ -226,6 +232,26 @@ async function startTools(t) {
   }
   return ctx
 }
+test('mobile composer shows notices only when needed and clears them on reset', async (t) => {
+  const { page } = await startTools(t)
+  const hint = page.locator('#hint')
+  const status = page.locator('#status')
+  assert.equal(await hint.textContent(), '')
+  assert.equal(await status.textContent(), '')
+  await page.locator('[data-tool="generate"]').click()
+  assert.match(await hint.innerText(), /图片额度/)
+  await page.locator('[data-tool="search"]').click()
+  assert.match(await hint.innerText(), /不发送历史记录/)
+  await page.locator('[data-tool="search"]').click()
+  assert.equal(await hint.textContent(), '')
+  await page.click('#menu')
+  await page.click('#temp')
+  assert.match(await status.innerText(), /临时对话.*不保存/)
+  await page.click('#menu')
+  await page.click('#new')
+  assert.equal(await status.textContent(), '')
+  assert.equal(await hint.textContent(), '')
+})
 test('mobile generation, concurrent text, download, new edit from previous result, reload', async (t) => {
   const { page, state, submit } = await startTools(t)
   let release
@@ -303,7 +329,7 @@ test('continue only on explicit click with bounded context after long model outp
   assert.equal(state.requests.filter((p) => p.endsWith('stream')).length, 1)
   state.long = false
   await page.click('#more')
-  await page.getByText('已完成', { exact: true }).waitFor()
+  await page.locator('#send:enabled').waitFor()
   assert.equal(state.body.messages[1].content.length, 8192)
   assert.match(state.body.messages.at(-1).content, /中断/)
 })
@@ -314,13 +340,13 @@ test('stop sends an explicit cancellation and immediate resend identifies only t
   await submit('暂停测试')
   const old = (await pending).postDataJSON().id
   const cancelled = page.waitForRequest((r) => r.url().endsWith('/cancel'))
-  await page.click('#send')
+  await page.click('#stop')
   await page.getByText('已停止', { exact: true }).waitFor()
   assert.equal((await cancelled).postDataJSON().id, old)
   assert.equal(await page.inputValue('#input'), '暂停测试')
   state.hang = false
   await submit('立即重新发送')
-  await page.getByText('已完成', { exact: true }).waitFor()
+  await page.locator('#send:enabled').waitFor()
   assert.equal(state.body.replaces, old)
   assert.notEqual(state.body.id, old)
   assert.equal(state.requests.filter((r) => r.endsWith('/stream')).length, 2)
@@ -335,9 +361,134 @@ test('busy keeps draft and search selection and requires explicit replacement fo
   assert.equal(state.requests.filter((r) => r.endsWith('/stream')).length, 1)
   assert.equal(state.cancel, undefined)
   await page.click('#replace')
-  await page.getByText('已完成', { exact: true }).waitFor()
+  await page.locator('#send:enabled').waitFor()
   assert.equal(state.body.replaces, state.conflict)
   assert.equal(state.body.web, true)
   assert.equal(state.body.messages.length, 1)
   assert.equal(state.requests.filter((r) => r.endsWith('/stream')).length, 2)
+})
+
+test('stop before session refresh returns releases text, search and image jobs', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  await page.evaluate(() => {
+    const auth = window.XworkAuth
+    const token = auth.getToken
+    const wait = new Promise((resolve) => {
+      window.resumeLogin = () => {
+        auth.getToken = token
+        resolve('fixture')
+      }
+    })
+    auth.getToken = () => wait
+  })
+  for (const tool of ['', 'search', 'generate']) {
+    if (tool) await page.click('[data-tool="' + tool + '"]')
+    await submit('登录等待')
+    if (tool === 'generate') {
+      await page.getByRole('button', { name: '停止生图' }).click()
+      await page.getByText('已停止生成图片', { exact: true }).waitFor()
+    } else {
+      await page.click('#stop')
+      await page.getByText('已停止', { exact: true }).waitFor()
+    }
+    assert.equal(await page.inputValue('#input'), '登录等待')
+    assert.ok(await page.locator('#input').isEditable())
+    assert.equal(await page.locator('#thread .user').count(), 0)
+    if (tool) await page.click('[data-tool="' + tool + '"]')
+  }
+  await page.evaluate(() => window.resumeLogin())
+  await submit('新问题')
+  await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
+  assert.deepEqual(state.requests, ['/v2/chat/config', '/v2/chat/stream'])
+  assert.equal(state.body.messages[0].content, '新问题')
+})
+test('pending text accepts a new draft, double taps cannot stop it, and stopping keeps the draft', async (t) => {
+  const { page, state } = await startTools(t)
+  state.hang = true
+  await page.fill('#input', '第一条')
+  const pending = page.waitForRequest((r) => r.url().endsWith('/stream'))
+  await page.dblclick('#send')
+  const id = (await pending).postDataJSON().id
+  await page.locator('#stop').waitFor()
+  assert.equal(await page.isDisabled('#send'), true)
+  assert.equal(state.cancel, undefined)
+  await page.fill('#input', '第二条')
+  await page.locator('#input').press('Enter')
+  assert.equal(await page.inputValue('#input'), '第二条\n')
+  await page.click('#stop')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(await page.inputValue('#input'), '第二条\n')
+  await page.locator('#entry').click({ position: { x: 5, y: 20 } })
+  assert.ok(await page.locator('#input').evaluate((i) => i === document.activeElement))
+  state.hang = false
+  await page.click('#send')
+  await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
+  assert.equal(state.body.replaces, id)
+  assert.deepEqual(state.body.messages, [{ role: 'user', content: '第二条' }])
+  assert.equal(await page.locator('#stats').isVisible(), false)
+  assert.equal(await page.locator('#status').innerText(), '')
+})
+test('retry after image conflict keeps the attachment and only one prompt', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  state.imageConflict = crypto.randomUUID()
+  await page.setInputFiles('#choose-image', {
+    name: 'test.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  })
+  await submit('换个背景')
+  await page.locator('#replace').waitFor()
+  assert.equal(await page.inputValue('#input'), '换个背景')
+  assert.equal(await page.locator('#reference img').isVisible(), true)
+  assert.equal(await page.locator('#thread article').count(), 0)
+  await page.click('#replace')
+  await page.locator('.artwork').waitFor()
+  assert.match(state.lastForm, /name="image"/)
+  assert.ok(state.lastForm.includes(state.imageConflict))
+  assert.equal(await page.locator('#thread .user').count(), 1)
+  assert.equal(await page.locator('#status').textContent(), '')
+  assert.doesNotMatch(await page.locator('#thread').innerText(), /未结束|图片提示/)
+})
+test('streaming works without stream iterators, decoder streams or AbortSignal.any', async (t) => {
+  const { page, submit } = await startTools(t)
+  await page.evaluate(() => {
+    delete ReadableStream.prototype[Symbol.asyncIterator]
+    delete window.TextDecoderStream
+    delete AbortSignal.any
+    delete AbortSignal.timeout
+    delete AbortSignal.prototype.throwIfAborted
+  })
+  await submit('测试')
+  await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
+  await page.click('[data-tool="generate"]')
+  await submit('画一个圆')
+  await page.locator('.artwork').waitFor()
+  assert.equal(await page.locator('#status').innerText(), '')
+})
+test('split UTF-8 streaming paints before completion and stop preserves the partial reply and next draft', async (t) => {
+  const { page, submit } = await startTools(t)
+  await page.evaluate(() => {
+    const original = window.fetch
+    window.fetch = (url, opts) => {
+      if (!String(url).endsWith('/stream')) return original(url, opts)
+      return Promise.resolve(new Response(new ReadableStream({
+        start(out) {
+          opts.signal.addEventListener('abort', () => out.error(new Error('aborted')))
+          const bytes = new TextEncoder().encode(
+            JSON.stringify({ type: 'delta', text: '你好🌻' }) + '\n',
+          )
+          for (const byte of bytes) out.enqueue(Uint8Array.of(byte))
+        },
+      })))
+    }
+  })
+  await submit('第一条')
+  await page.locator('#thread').getByText('你好🌻').waitFor()
+  assert.ok(await page.locator('#stop').isVisible())
+  await page.fill('#input', '另一条草稿')
+  await page.click('#stop')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(await page.inputValue('#input'), '另一条草稿')
+  assert.match(await page.locator('#thread').innerText(), /你好🌻/)
+  assert.equal(await page.locator('#status').innerText(), '已停止')
 })

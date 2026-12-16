@@ -34,6 +34,12 @@ let run = 0,
   controller
 const live = location.origin === 'https://tools.xyh.com.de'
 const gateway = live ? 'https://chat.xyh.com.de' : ''
+function timeoutSignal(ms) {
+  if (AbortSignal.timeout) return AbortSignal.timeout(ms)
+  const ctrl = new AbortController()
+  setTimeout(() => ctrl.abort(), ms)
+  return ctrl.signal
+}
 let sessionEpoch = 0,
   modelPicked = false,
   lastCheck = 0,
@@ -63,7 +69,7 @@ async function warm() {
       headers: { Authorization: 'Bearer ' + token },
       credentials: 'omit',
       redirect: 'error',
-      signal: AbortSignal.timeout(13000),
+      signal: timeoutSignal(13000),
     })
     const data = await res.json()
     if (epoch !== sessionEpoch) return
@@ -155,7 +161,7 @@ function selectMode(next = '', blob) {
         ? '本次问题将发送至 Keenable 搜索，不发送历史记录'
         : mode
           ? '每次生成一张，使用图片额度 · 图片原件仅保存在本机'
-          : '默认自动保存 · 临时对话不留记录'
+          : ''
 }
 function chooseImage(blob) {
   if (!blob) return
@@ -306,6 +312,24 @@ function showSources(a, text) {
     } catch {}
   }
 }
+// Stop waiting immediately without cancelling Supabase's shared refresh.
+async function tokenFor(signal) {
+  if (signal.aborted) throw Error('stopped')
+  let cancel, timer
+  const interrupted = new Promise((_, reject) => {
+    cancel = () => reject(Error('stopped'))
+    signal.addEventListener('abort', cancel, { once: true })
+    timer = setTimeout(() => {
+      reject(Object.assign(Error('auth timeout'), { code: 'AUTH_UNAVAILABLE' }))
+    }, 15000)
+  })
+  try {
+    return await Promise.race([window.XworkAuth.getToken(), interrupted])
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', cancel)
+  }
+}
 // If a cancel travels more slowly than the next send, that send can replace
 // only the exact request this tab already stopped. Never persist credentials.
 const stoppedHere = new Map()
@@ -339,10 +363,10 @@ function trackStop(ctrl, id, token, lane) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ id }),
-      signal: AbortSignal.timeout(12000),
+      signal: timeoutSignal(12000),
     }).catch(() => {})
   }
-  ctrl.signal.throwIfAborted()
+  if (ctrl.signal.aborted) throw Error('stopped')
   ctrl.signal.addEventListener('abort', stop, { once: true })
   return () => ctrl.signal.removeEventListener('abort', stop)
 }
@@ -370,6 +394,7 @@ function offerReplace(conflict, lane) {
 }
 async function drawImage(q, replaces) {
   if (imageJob) return toast('已有图片正在生成，可以先发送文字消息')
+  state(false)
   $('#more').hidden = true
   const id = crypto.randomUUID(),
     uid = owner,
@@ -389,22 +414,23 @@ async function drawImage(q, replaces) {
   form.set('kind', kind)
   form.set('prompt', q)
   if (blob) form.set('image', blob, 'input')
-  let code, untrack, conflict
+  let code, untrack, conflict, timer
   try {
-    const token = await window.XworkAuth.getToken()
+    const token = await tokenFor(job.controller.signal)
     if (imageJob !== job) return
     if (window.XworkAuth.getUser()?.id !== uid) throw Error('account changed')
     untrack = trackStop(job.controller, id, token, 'image')
+    timer = setTimeout(() => {
+      code = 'timeout'
+      job.controller.abort()
+    }, 315000)
     const res = await fetch(gateway + '/v2/chat/image', {
       method: 'POST',
       body: form,
       headers: { Authorization: 'Bearer ' + token },
       credentials: 'omit',
       redirect: 'error',
-      signal: AbortSignal.any([
-        job.controller.signal,
-        AbortSignal.timeout(315000),
-      ]),
+      signal: job.controller.signal,
     })
     if (!res.ok) {
       const error = await res.json()
@@ -445,20 +471,23 @@ async function drawImage(q, replaces) {
   } catch (e) {
     if (imageJob !== job) return
     marker[0] = '图片提示'
-    marker[1] = job.controller.signal.aborted
-      ? '已停止生成图片'
-      : errors[code] || '生成图片失败，请稍后重试'
-    if (
-      !busy &&
-      !$('#input').value &&
-      !mode &&
-      !job.controller.signal.aborted
-    ) {
+    marker[1] = code === 'timeout'
+      ? '生成图片超时，请重试'
+      : job.controller.signal.aborted
+        ? '已停止生成图片'
+        : errors[code || e?.code] || '生成图片失败，请稍后重试'
+    if (!busy && !$('#input').value && !mode) {
+      // Roll back only this pair. A text turn may have finished since it began.
+      const index = msgs.indexOf(marker)
+      if (index > 0) msgs.splice(index - 1, 2)
+      render()
       $('#input').value = q
       selectMode(kind, blob)
+      state(false, marker[1])
       if (code === 'image_busy') offerReplace(conflict, 'image')
     }
   } finally {
+    clearTimeout(timer)
     untrack?.()
     if (imageJob === job) {
       imageJob = undefined
@@ -501,6 +530,7 @@ function render(append = false) {
       continue
     }
     if (who === '我') a.className = 'user'
+    else if (who === '提示' || who === '图片提示') a.className = 'note'
     else {
       let s = document.createElement('small')
       s.textContent = who
@@ -511,19 +541,26 @@ function render(append = false) {
   }
   $('#thread').scrollTop = $('#thread').scrollHeight
 }
-function state(running, label = '临时对话') {
+function state(running, label = '') {
   busy = running
-  $('#status').textContent = label
-  $('#send').innerHTML = icon(busy ? 'stop' : 'up')
-  $('#send').setAttribute('aria-label', busy ? '停止' : '发送')
+  $('#status').textContent = temporary
+    ? label ? '临时 · ' + label : '临时对话 · 不保存'
+    : label
+  $('#send').disabled = busy
+  $('#stop').hidden = !busy
   $('#model').disabled = busy
   if (!probe) $('#save').disabled = busy
 }
 
+$('#entry').onclick = (e) => {
+  if (e.target.closest('button, textarea, input, #reference')) return
+  if (window.getSelection()?.isCollapsed === false) return
+  $('#input').focus()
+}
 $('#input').onkeydown = (e) => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+  if (!busy && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault()
-    if (!busy) send()
+    if (!e.repeat) send()
   }
 }
 function draft(text) {
@@ -578,10 +615,7 @@ function reset(row, temp = false, force = false) {
   $('#stats').hidden = true
   $('#input').value = probe ? '请只回复 OK' : ''
   $('#input').readOnly = probe
-  state(
-    false,
-    temporary ? '临时对话 · 不保存' : probe ? '测速 · 不保存' : '自动保存',
-  )
+  state(false, probe ? '测速 · 不保存' : '')
   pinLabel()
   page()
   render()
@@ -763,10 +797,7 @@ const errors = {
 }
 async function send(replaces) {
   const start = performance.now()
-  if (busy) {
-    controller.abort()
-    return
-  }
+  if (busy) return
   const q = $('#input').value.trim()
   if (!q) return $('#input').focus()
   if (live && owner === 'guest') {
@@ -811,38 +842,44 @@ async function send(replaces) {
     messages.splice(0, 2)
     clipped = true
   }
-  controller = new AbortController()
+  const ctrl = new AbortController()
+  controller = ctrl
   state(true, '正在发送…')
   $('#stats').hidden = true
   if (!probe) $('#input').value = ''
-  $('#input').readOnly = true
   if (probe) msgs = []
   msgs.push(['我', q])
   render(!probe)
   let assistant,
     untrack,
+    timer,
+    reader,
     conflict,
     sources,
     first,
     prep,
     ended = false,
-    label = '临时对话',
+    label = '',
     code
   try {
     const headers = { 'Content-Type': 'application/json' }
     if (live) {
-      const token = await window.XworkAuth.getToken()
+      const token = await tokenFor(ctrl.signal)
       if (turn !== run || owner !== window.XworkAuth.getUser()?.id) return
-      untrack = trackStop(controller, input.id, token, 'text')
+      untrack = trackStop(ctrl, input.id, token, 'text')
       headers.Authorization = 'Bearer ' + token
     } else headers['X-Xwork-Chat'] = '1'
+    timer = setTimeout(() => {
+      code = 'timeout'
+      ctrl.abort()
+    }, 315000)
     const res = await fetch(gateway + '/v2/chat/stream', {
       method: 'POST',
       headers,
       redirect: 'error',
       credentials: 'omit',
       body: JSON.stringify(input),
-      signal: controller.signal,
+      signal: ctrl.signal,
     })
     if (turn !== run) return
     if (!res.ok) {
@@ -852,10 +889,15 @@ async function send(replaces) {
       if (live && code === 'model_denied') warm()
       throw Error('rejected')
     }
-    let chunk = ''
-    for await (const data of res.body.pipeThrough(new TextDecoderStream())) {
+    // getReader works even when WebKit lacks async iteration on ReadableStream.
+    const decoder = new TextDecoder()
+    reader = res.body?.getReader?.()
+    let chunk = reader ? '' : await res.text()
+    for (;;) {
+      const { done, value } = reader ? await reader.read() : { done: true }
       if (turn !== run) return
-      chunk += data
+      if (ctrl.signal.aborted) throw Error('stopped')
+      chunk += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true })
       const rows = chunk.split('\n')
       chunk = rows.pop()
       for (const row of rows) {
@@ -881,6 +923,7 @@ async function send(replaces) {
             msgs.push(assistant)
             render(true)
             state(true, '正在回复…')
+            if (live && !probe) continue
             const stats = $('#stats')
             stats.hidden = false
             stats.textContent =
@@ -916,29 +959,40 @@ async function send(replaces) {
         }
         if (ev.type === 'done') ended = true
       }
+      if (done) break
     }
     if (!ended || !assistant) {
       code = 'interrupted'
       throw Error('stream')
     }
-    label = clipped ? '已使用最近的完整对话轮次' : '已完成'
+    if (clipped) label = '已使用最近的完整对话轮次'
+    else if (!live || probe) label = '已完成'
   } catch (e) {
     if (turn !== run) return
-    label = controller.signal.aborted
-      ? '已停止'
-      : errors[code || e?.code] || '连接失败，请稍后重试'
+    label = code === 'timeout'
+      ? errors.timeout
+      : ctrl.signal.aborted
+        ? '已停止'
+        : errors[code || e?.code] || '连接失败，请稍后重试'
+    if (untrack && (!code || code === 'interrupted')) ctrl.abort()
     if (!assistant) {
-      if (web) selectMode('search')
-      msgs.pop()
+      if (!probe && $('#input').value) {
+        // Keep the earlier question available to copy. Never overwrite the next draft.
+        msgs.push(['提示', label])
+      } else {
+        msgs.pop()
+        if (web) selectMode('search')
+        if (!probe) $('#input').value = q
+        if (code === 'busy') offerReplace(conflict, 'text')
+      }
       render()
-      if (!probe) $('#input').value = q
     }
   } finally {
+    clearTimeout(timer)
+    reader?.releaseLock()
     untrack?.()
     if (turn === run) {
-      if (code === 'busy') offerReplace(conflict, 'text')
-      $('#input').readOnly = probe
-      state(false, temporary ? '临时 · ' + label : label)
+      state(false, label)
       if (assistant && sources) {
         msgs.push(['来源', JSON.stringify(sources)])
         render(true)
@@ -956,3 +1010,6 @@ $('#more').onclick = () => {
   send()
 }
 $('#send').onclick = () => send()
+$('#stop').onclick = () => {
+  if (busy) controller.abort()
+}
