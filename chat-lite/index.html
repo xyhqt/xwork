@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta
+    name="viewport"
+    content="width=device-width,initial-scale=1,viewport-fit=cover"
+  />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self' https://chat.xyh.com.de https://wkwnfzspbwvjieqojhhg.supabase.co; form-action 'none'"
+  />
+  <title>Xwork · 轻量聊天</title>
+  <link rel="stylesheet" href="chat.css" />
+  <body>
+    <div id="shade"></div>
+    <aside>
+      <div id="brand">
+        <svg viewBox="0 0 32 32">
+          <path d="M0 3h8l8 8-4 4zm24 0h8L8 29H0zm-4 14 12 12h-8l-8-8z" /></svg
+        >Xwork
+      </div>
+      <button id="new" class="border" data-i="plus">新对话</button>
+      <button data-page="chat" class="on" data-i="chat">AI 聊天</button>
+      <button id="temp" data-i="clock">临时对话</button><small>历史对话</small>
+      <div id="books"></div>
+      <nav hidden id="site-links">
+        <a href="/">返回工具站</a
+        ><a href="https://chat.xyh.com.de/oauth/openid" rel="noreferrer"
+          >旧版聊天</a
+        >
+      </nav>
+      <div id="account-bar">
+        <button id="sync">仅本机</button><button id="auth-open">登录</button>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <button id="menu" data-i="menu" aria-label="展开侧栏"></button>
+        <select id="model" aria-label="选择模型">
+          <option>gpt-6.2-sol</option>
+          <option>gpt-5.4-mini</option>
+        </select>
+        <button id="save" data-i="book" class="border">置顶</button>
+      </header>
+      <div id="stats" hidden aria-live="polite"></div>
+      <section id="chat">
+        <h1>今天想聊什么？</h1>
+        <div id="thread" hidden aria-live="polite"></div>
+        <div id="entry">
+          <textarea
+            id="input"
+            autocomplete="off"
+            placeholder="输入问题…"
+            aria-label="聊天消息"
+            maxlength="4000"
+          ></textarea>
+          <div class="row">
+            <i data-i="clock"></i><span id="status" role="status">临时对话</span
+            ><button id="send" aria-label="发送"></button>
+          </div>
+        </div>
+        <div id="prompts">
+          <button class="border" data-i="pen">帮我写作</button
+          ><button class="border" data-i="lang">翻译文本</button
+          ><button class="border" data-i="calendar">制定计划</button>
+        </div>
+      </section>
+      <footer id="hint">默认自动保存 · 临时对话不留记录</footer>
+    </main>
+    <div id="toast" hidden role="status"></div>
+    <dialog
+      id="auth-dialog"
+      aria-labelledby="auth-title"
+      aria-describedby="auth-hint"
+    >
+      <div class="auth-heading">
+        <h2 id="auth-title">登录账号</h2>
+        <button
+          type="button"
+          id="auth-close"
+          class="header-icon"
+          aria-label="关闭登录"
+        >
+          <span aria-hidden="true">×</span>
+        </button>
+      </div>
+      <p id="auth-hint">仅限受邀邮箱登录。其他工具无需登录即可使用。</p>
+      <p id="auth-account" hidden></p>
+      <form id="auth-form">
+        <div id="auth-email-field">
+          <label for="auth-email">邮箱</label>
+          <input
+            id="auth-email"
+            class="input-field"
+            type="email"
+            autocomplete="email"
+            maxlength="254"
+            placeholder="you@example.com"
+            required
+          />
+        </div>
+        <div id="auth-code-field" hidden>
+          <label for="auth-code">邮件验证码</label
+          ><input
+            id="auth-code"
+            class="input-field"
+            type="text"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            pattern="[0-9]{6,10}"
+            maxlength="10"
+            placeholder="输入邮件中的验证码"
+          />
+        </div>
+        <div class="auth-actions">
+          <button id="auth-submit" class="btn-primary" type="submit">
+            发送验证码</button
+          ><button id="auth-resend" class="copy-btn" type="button" hidden>
+            重新发送</button
+          ><button id="auth-signout" class="copy-btn" type="button" hidden>
+            退出登录
+          </button>
+        </div>
+      </form>
+      <p id="auth-message" role="status" aria-live="polite"></p>
+    </dialog>
+    <script src="/image-config.js"></script>
+    <script src="/image-auth.js"></script>
+    <script src="history.js"></script>
+    <script src="chat.js"></script>
+  </body>
+</html>

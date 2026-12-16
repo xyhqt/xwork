@@ -1,0 +1,214 @@
+const { test, before, after } = require('node:test')
+const { chromium } = require('playwright')
+const assert = require('node:assert/strict')
+const path = require('node:path')
+let browser
+before(async () => {
+  browser = await chromium.launch({
+    channel: process.env.CHROME_CHANNEL || undefined,
+  })
+})
+after(async () => browser.close())
+async function fixture(t, initial = null) {
+  const p = await browser.newPage()
+  p.setDefaultTimeout(4500)
+  const mock = {
+    rows: new Map(),
+    fail: false,
+    wait: null,
+    read: 0,
+    posts: 0,
+    chat: 0,
+    errs: [],
+  }
+  t.after(async () => {
+    await p.close()
+    assert.deepEqual(mock.errs, [])
+  })
+  p.on('pageerror', (e) => mock.errs.push(e.message))
+  p.on('dialog', (d) => d.accept())
+  await p.route('**/*', async (r) => {
+    const req = r.request(),
+      u = new URL(req.url()),
+      method = req.method()
+    if (u.hostname === 'wkwnfzspbwvjieqojhhg.supabase.co') {
+      assert.equal(u.pathname, '/rest/v1/xwork_chat_history')
+      if (mock.fail) return r.abort()
+      const headers = {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET,POST,PATCH',
+        'access-control-allow-headers':
+          'apikey,authorization,content-type,prefer',
+      }
+      if (method === 'OPTIONS') return r.fulfill({ status: 204, headers })
+      const result = (json, status = 200) =>
+        r.fulfill({ json, status, headers })
+      const owner = req.headers().authorization.split(' ')[1]
+      const eq = (k) => u.searchParams.get(k)?.slice(3)
+      const id = eq('id'),
+        key = owner + '/' + id
+      if (method === 'GET') {
+        mock.read++
+        if (mock.wait) await mock.wait
+        const rows = [...mock.rows.values()].filter(
+          (x) => x.owner_id === owner && (!id || x.id === id),
+        )
+        return result(
+          id ? rows : rows.map((x) => ({ id: x.id, version: x.version })),
+        )
+      }
+      const body = req.postDataJSON()
+      mock.posts++
+      if (method === 'POST') {
+        assert.equal(owner, body.owner_id)
+        if (mock.rows.has(owner + '/' + body.id)) return result({}, 409)
+        mock.rows.set(owner + '/' + body.id, body)
+      } else {
+        const row = mock.rows.get(key)
+        if (!row || row.version !== eq('version') || row.removed)
+          return result([])
+        mock.rows.set(key, { ...row, ...body })
+      }
+      return result([{ version: body.version }])
+    }
+    if (u.hostname !== 'xwork.test') return r.abort()
+    if (u.pathname === '/image-config.js')
+      return r.fulfill({
+        contentType: 'text/javascript',
+        body: "window.XWORK_AUTH={url:'https://wkwnfzspbwvjieqojhhg.supabase.co',publishableKey:'fake'}",
+      })
+    if (u.pathname === '/image-auth.js')
+      return r.fulfill({
+        contentType: 'text/javascript',
+        body: `let uid=${JSON.stringify(initial)};window.XworkAuth={getUser:()=>uid?{id:uid}:null,getToken:async()=>uid};window.switchUser=v=>{uid=v;window.dispatchEvent(new Event('xwork-auth-change'))}`,
+      })
+    if (u.pathname === '/v2/chat/stream') {
+      mock.chat++
+      return r.fulfill({
+        contentType: 'application/x-ndjson',
+        body: '{"type":"accepted","prep":5}\n{"type":"delta","text":"OK","first":1}\n{"type":"done"}\n',
+      })
+    }
+    if (!['/', '/chat.css', '/chat.js', '/history.js'].includes(u.pathname))
+      return r.abort()
+    return r.fulfill({
+      path: path.join(
+        __dirname,
+        '../../chat-lite',
+        u.pathname === '/' ? 'index.html' : path.basename(u.pathname),
+      ),
+    })
+  })
+  const send = async (q) => {
+    await p.fill('#input', q)
+    await p.click('#send')
+    await p.getByText(/首字显示约/).waitFor()
+    await p.locator('#thread article').last().getByText(/OK/).waitFor()
+  }
+  const login = (id) => p.evaluate((id) => window.switchUser(id), id)
+  const synced = () => p.getByText('云端已同步').waitFor()
+  await p.goto('https://xwork.test/')
+  return { p, mock, send, login, synced }
+}
+test('local persistence, temporary exclusion and login partitions', async (t) => {
+  const { p, send, mock, login, synced } = await fixture(t)
+  await send('本机测试')
+  await p.locator('#books').getByText('本机测试').waitFor()
+  await p.reload()
+  await p.locator('#books').getByText('本机测试').click()
+  assert.equal(await p.locator('article').count(), 2)
+  await p.click('#temp')
+  await send('临时测试')
+  assert.equal(await p.locator('#books div').count(), 1)
+  await login('A')
+  await synced()
+  assert.equal(mock.posts, 0)
+  assert.equal(await p.locator('#books div').count(), 0)
+  await send('账号甲')
+  await synced()
+  await login('B')
+  await synced()
+  assert.equal(await p.locator('#books div').count(), 0)
+  assert.equal(await p.locator('article').count(), 0)
+  await login('A')
+  await synced()
+  await p.locator('#books').getByText('账号甲').waitFor()
+  assert.equal(mock.rows.size, 1)
+})
+test('stalled cloud read cannot block model or local save, reconnect and propagate deletion', async (t) => {
+  const { p, mock, send, synced } = await fixture(t, 'A')
+  let release
+  mock.wait = new Promise((r) => (release = r))
+  await p.getByText('正在同步…').waitFor()
+  const start = Date.now()
+  await send('慢网')
+  await p.locator('#books').getByText('慢网').waitFor()
+  t.diagnostic(
+    'cloud still pending, first render and local save ' +
+      (Date.now() - start) +
+      ' ms',
+  )
+  assert.equal(mock.posts, 0)
+  release()
+  await synced()
+  assert.equal(mock.rows.size, 1)
+  mock.fail = true
+  await p.click('#save')
+  await p.getByText('同步暂停', { exact: false }).waitFor()
+  await p.reload()
+  await p.locator('#books').getByText('慢网').click()
+  assert.equal(await p.locator('#save').getAttribute('aria-pressed'), 'true')
+  mock.fail = false
+  await p.evaluate(() => window.dispatchEvent(new Event('online')))
+  await synced()
+  assert.ok([...mock.rows.values()][0].pinned)
+  await p.click('.del')
+  await synced()
+  const row = [...mock.rows.values()][0]
+  assert.equal(row.removed, true)
+  assert.deepEqual(row.messages, [])
+  assert.equal(mock.chat, 1)
+})
+test('remote pull, divergent edits fork and stale copies cannot resurrect deletion', async (t) => {
+  const { p, mock, send, synced } = await fixture(t, 'A')
+  const id = crypto.randomUUID()
+  const row = {
+    owner_id: 'A',
+    id,
+    version: crypto.randomUUID(),
+    messages: [
+      ['我', '远程'],
+      ['gpt-6.2-sol', 'OK'],
+    ],
+    removed: false,
+    pinned: false,
+    edited_ms: 100,
+  }
+  mock.rows.set('A/' + id, row)
+  await synced()
+  await p.locator('#books').getByText('远程').click()
+  mock.rows.set('A/' + id, {
+    ...row,
+    version: crypto.randomUUID(),
+    messages: [['我', '其他设备']],
+  })
+  await send('此处继续')
+  await synced()
+  assert.equal(mock.rows.size, 2)
+  assert.equal(
+    [...mock.rows.values()].filter((r) => r.messages.length === 4).length,
+    1,
+  )
+  await p.locator('#books').getByText('其他设备').click()
+  mock.rows.set('A/' + id, {
+    ...row,
+    version: crypto.randomUUID(),
+    messages: [],
+    removed: true,
+  })
+  await p.click('#save')
+  await synced()
+  assert.equal(await p.locator('#books div').count(), 1)
+  assert.equal(await p.locator('article').count(), 0)
+  assert.equal(mock.rows.size, 2)
+})

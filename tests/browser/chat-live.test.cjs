@@ -1,0 +1,168 @@
+const { test, before, after } = require('node:test')
+const assert = require('node:assert/strict')
+const { chromium } = require('playwright')
+const path = require('node:path')
+const fs = require('node:fs')
+const origin = 'https://tools.xyh.com.de'
+const user = {
+  id: '00000000-0000-4000-8000-000000000001',
+  email: 'fixture@example.org',
+}
+let browser
+before(
+  async () =>
+    (browser = await chromium.launch({
+      channel: process.env.CHROME_CHANNEL || undefined,
+    })),
+)
+after(async () => browser.close())
+async function fixture(t, signed = true) {
+  const page = await browser.newPage()
+  const state = { requests: [], errors: [], history: 0 }
+  page.on('pageerror', (e) => state.errors.push(e.message))
+  page.setDefaultTimeout(7000)
+  t.after(async () => {
+    await page.close()
+    assert.deepEqual(state.errors, [])
+  })
+  if (signed)
+    await page.addInitScript((user) => {
+      localStorage.setItem(
+        'xwork-auth-wkwnfzspbwvjieqojhhg.supabase.co',
+        JSON.stringify({
+          user,
+          access_token: 'fixture',
+          refresh_token: 'test',
+          expires_at: Math.floor(Date.now() / 1000) + 3600,
+          token_type: 'bearer',
+        }),
+      )
+    }, user)
+  const models = ['gpt-6.2-sol', 'gpt-5.4-mini']
+  let settings = {
+    enabled: true,
+    users: [{ ...user, limit: null, enabled: true, used: 1 }],
+    limit: null,
+    version: 1,
+    day: '2026-12-16',
+    models,
+    available: models,
+    defaultModel: models[1],
+    changes: [],
+    used: 1,
+  }
+  await page.route('**/*', async (route) => {
+    const req = route.request(),
+      url = new URL(req.url()),
+      p = url.pathname
+    if (url.origin === origin) {
+      const file = path.join(
+        __dirname,
+        '../..',
+        p,
+        p.endsWith('/') ? 'index.html' : '',
+      )
+      return fs.existsSync(file) ? route.fulfill({ path: file }) : route.abort()
+    }
+    const headers = {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Headers':
+        'Content-Type,Authorization,apikey,prefer',
+      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+    }
+    const reply = (json) => route.fulfill({ json, headers })
+    if (req.method() === 'OPTIONS')
+      return route.fulfill({ status: 204, headers })
+    if (p.startsWith('/rest/v1/')) {
+      state.history++
+      return
+    }
+    if (p === '/api/admin/overview')
+      return reply({
+        user,
+        settings: { userLimit: null, globalLimit: null },
+        users: [],
+        today: { day: '2026-12-16', used: 0 },
+        audit: [],
+        history: [],
+        administrators: [],
+        checkedAt: Date.now(),
+        capabilities: {},
+      })
+    if (p === '/api/admin/me') return reply({ user, capabilities: {} })
+    if (p === '/api/access') return reply({ allowed: true })
+    if (url.hostname !== 'chat.xyh.com.de') return route.abort()
+    state.requests.push(p)
+    if (req.headers().authorization !== 'Bearer fixture')
+      return route.fulfill({ status: 401, headers })
+    if (p === '/v2/chat/config')
+      return reply({ models, defaultModel: models[1] })
+    if (p === '/v2/chat/admin') {
+      if (req.method() === 'POST') {
+        state.saved = req.postDataJSON()
+        settings = { ...settings, ...state.saved, version: 2 }
+      }
+      return reply(settings)
+    }
+    if (p === '/v2/chat/stream') {
+      state.body = req.postDataJSON()
+      return route.fulfill({
+        headers,
+        contentType: 'application/x-ndjson',
+        body: [
+          { type: 'accepted', prep: 1 },
+          { type: 'delta', text: 'OK', first: 10 },
+          { type: 'done' },
+        ]
+          .map((x) => JSON.stringify(x) + '\n')
+          .join(''),
+      })
+    }
+    return route.abort()
+  })
+  return { page, state }
+}
+test('main shortcut reuses persisted session with stalled sync and no legacy OAuth redirects', async (t) => {
+  const { page, state } = await fixture(t)
+  await page.goto(origin)
+  await page.locator('#chat-launch').click()
+  await page.waitForURL(origin + '/chat-lite/')
+  await page.waitForFunction(
+    () => document.querySelector('#model').value === 'gpt-5.4-mini',
+  )
+  await page.waitForTimeout(1200)
+  assert.ok(state.history > 0)
+  await page.fill('#input', 'test')
+  await page.click('#send')
+  await page.getByText('已完成', { exact: true }).waitFor()
+  assert.equal(state.body.model, 'gpt-5.4-mini')
+  assert.deepEqual(state.requests, ['/v2/chat/config', '/v2/chat/stream'])
+  assert.equal(await page.locator('#site-links').isVisible(), true)
+})
+test('guests prompted for login without sending a message', async (t) => {
+  const { page, state } = await fixture(t, false)
+  await page.goto(origin + '/chat-lite/')
+  await page.fill('#input', 'draft')
+  await page.click('#send')
+  await page.locator('#auth-dialog[open]').waitFor()
+  assert.equal(await page.inputValue('#input'), 'draft')
+  assert.deepEqual(state.requests, [])
+})
+test('management reads settings and saves scopes only after confirmation', async (t) => {
+  const { page, state } = await fixture(t)
+  await page.goto(origin + '/admin/#lite')
+  await page.getByLabel('全站每日上限').fill('9')
+  await page.getByLabel('fixture@example.org 允许聊天').uncheck()
+  await page.getByLabel('新增账号邮箱').fill('new@example.org')
+  await page.getByText('加入名单').click()
+  await page.getByLabel('默认模型', { exact: true }).selectOption('gpt-6.2-sol')
+  await page.getByText('保存聊天设置').click()
+  assert.equal(state.saved, undefined)
+  await page.click('#confirm-dialog [value=confirm]')
+  await page.getByText('新版聊天设置已保存。').waitFor()
+  assert.equal(state.saved.users.length, 2)
+  assert.equal(state.saved.users[0].enabled, false)
+  assert.equal(state.saved.limit, 9)
+  assert.equal(state.saved.version, 1)
+  assert.equal(state.saved.defaultModel, 'gpt-6.2-sol')
+})

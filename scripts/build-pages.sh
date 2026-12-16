@@ -6,3 +6,5 @@ cp chat-config.js chat-shared.js chat.js chat.css chat-authorize.html chat-autho
 cp -R vendor _site/
 cp admin-entry.js _site/
 cp -R admin _site/
+mkdir -p _site/chat-lite
+cp chat-lite/index.html chat-lite/chat.css chat-lite/chat.js chat-lite/history.js _site/chat-lite/

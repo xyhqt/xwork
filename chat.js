@@ -2,6 +2,7 @@
     'use strict';
     const launch = document.getElementById('chat-launch');
     const status = document.getElementById('chat-status');
+    const lite = window.location.origin === 'https://tools.xyh.com.de' && window.XWORK_CHAT?.lite === true;
     let activeEntry = null;
     async function enter(config, entry) {
         const current = () => activeEntry === entry && window.XworkAuth.getUser()?.id === entry.userId && window.XworkAuth.isSignedIn();
@@ -44,6 +45,10 @@
     }
     function open() {
         if (!window.XworkAuth.isSignedIn()) return false;
+        if (lite) {
+            window.location.assign('/chat-lite/');
+            return true;
+        }
         if (activeEntry) return true;
         try {
             const config = window.XworkChatConnection.configuration();
@@ -66,6 +71,12 @@
         launch.removeAttribute('href');
         status.classList.remove('error');
         if (!window.XworkAuth.isSignedIn()) return;
+        if (lite) {
+            launch.href = '/chat-lite/';
+            launch.hidden = false;
+            status.textContent = '已登录，可直接开始聊天。';
+            return;
+        }
         try {
             const config = window.XworkChatConnection.configuration();
             launch.href = config.loginURL;
