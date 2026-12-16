@@ -49,13 +49,14 @@
         try {
             const sdk = await window.XworkAuth.getClient();
             if (ticket !== generation) return;
-            const { data, error } = await sdk.auth.getUser();
+            const [{ data, error }, details] = await Promise.all([
+                sdk.auth.getUser(),
+                sdk.auth.oauth.getAuthorizationDetails(authorizationId),
+            ]);
             if (ticket !== generation) return;
             if (error) { await handleError(error, true); return; }
             if (!data?.user) { show('请先使用受邀邮箱登录，随后继续连接聊天。', login); return; }
             const userId = data.user.id;
-            const details = await sdk.auth.oauth.getAuthorizationDetails(authorizationId);
-            if (ticket !== generation) return;
             if (details.error || !details.data) { await handleError(details.error); return; }
 
             let redirectURL = details.data.redirect_url;

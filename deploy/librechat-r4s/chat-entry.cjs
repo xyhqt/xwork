@@ -11,12 +11,14 @@ function createSessionMatcher(deps) {
     if (cookies.token_provider !== 'librechat' || !cookies.refreshToken) return false;
     const token = deps.verifyRefreshToken(cookies.refreshToken);
     if (!token || typeof token !== 'object' || !/^[a-f0-9]{24}$/i.test(token.id || '')) return false;
-    const user = await deps.getUser(token.id);
+    const [user, session] = await Promise.all([
+      deps.getUser(token.id),
+      deps.findSession({ userId: token.id, refreshToken: cookies.refreshToken }, { lean: true }),
+    ]);
     if (!user || user.provider !== 'openid' || user.openidId !== subject || user.tenantId || user.orgId ||
         user.agentTriggerDeletionStartedAt || user.openidIssuer && user.openidIssuer !== deps.issuer ||
         deps.isTokenRetired({ issuedAt: token.iat, issuedAtMs: token.issuedAtMs }, user) ||
         deps.requiresEnrollment(user)) return false;
-    const session = await deps.findSession({ userId: token.id, refreshToken: cookies.refreshToken }, { lean: true });
     return !!session && new Date(session.expiration).getTime() > (deps.now || Date.now)();
   };
 }
@@ -28,12 +30,16 @@ function createEntryHandlers(config, deps) {
   const tickets = new Map();
   const headers = res => res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
+  // Only the first-party tools site may include the chat session on this POST.
+  const direct = req => req.get('origin') === 'https://tools.xyh.com.de' &&
+    config.chatOrigin === 'https://chat.xyh.com.de' && req.query?.resume === '1';
   function cors(req, res) {
     headers(res);
     const origin = req.get('origin');
     if (!origin || (origin !== config.origin && !config.additionalOrigins?.includes(origin))) {
       res.status(403).send('请从 Xwork 进入聊天。'); return false;
     }
+    if (direct(req)) res.set('Access-Control-Allow-Credentials', 'true');
     res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin' });
     return true;
   }
@@ -64,6 +70,18 @@ function createEntryHandlers(config, deps) {
         if (!identity || typeof identity.id !== 'string' || !UUID.test(identity.id)) {
           deps.onResult?.('identity_rejected');
           return res.status(401).json({ code: 'REAUTH_REQUIRED' });
+        }
+        if (direct(req) && req.cookies?.refreshToken && req.cookies.token_provider) {
+          const started = now();
+          let matches = false;
+          try { matches = await deps.matchesSession(identity.id, req.cookies); }
+          catch { /* Preserve the existing verification and login fallback. */ }
+          if (matches) {
+            const duration = Math.max(0, now() - started);
+            deps.onResult?.('resume', duration);
+            res.set('Server-Timing', `xwork_entry;desc="resume";dur=${duration}`);
+            return res.json({ resumed: true });
+          }
         }
         prune();
         if (tickets.size >= 512) return res.status(503).json({ code: 'REAUTH_REQUIRED' });
@@ -169,7 +187,11 @@ function mount(app) {
   const router = express.Router();
   const { rateLimit } = require('express-rate-limit');
   router.options('/', handlers.options);
-  router.post('/', rateLimit({ windowMs: 60000, limit: 30, standardHeaders: true, legacyHeaders: false }), handlers.prepare);
+  router.post('/', rateLimit({ windowMs: 60000, limit: 30, standardHeaders: true, legacyHeaders: false }), (req, res) => {
+    try { req.cookies = cookie.parse(req.headers.cookie || ''); }
+    catch { req.cookies = {}; }
+    return handlers.prepare(req, res);
+  });
   router.get('/continue', (req, res) => {
     try { req.cookies = cookie.parse(req.headers.cookie || ''); }
     catch { req.cookies = {}; }

@@ -54,3 +54,18 @@ test('choosing another tool cancels delayed entry navigation', async () => {
   await tick();
   assert.deepEqual(page.navigations, []);
 });
+
+test('only the matching production pair can use credentialed resume and the destination is fixed', async () => {
+  for (const source of ['https://tools.xyh.com.de', 'https://xyhqt.github.io']) {
+    const c = client({origin: 'https://chat.xyh.com.de', request: () => ({
+      ok: true, json: async () => ({ resumed: true, entryURL: 'https://evil.example/' })
+    })});
+    c.window.location.origin = source;
+    c.window.XworkChat.open();
+    await tick();
+    const direct = source === 'https://tools.xyh.com.de';
+    assert.equal(c.requests[0].options.credentials, direct ? 'include' : 'omit');
+    assert.equal(c.requests[0].url.endsWith('?resume=1'), direct);
+    assert.deepEqual(c.navigations, ['https://chat.xyh.com.de' + (direct ? '/c/new' : '/oauth/openid')]);
+  }
+});

@@ -164,3 +164,33 @@ test('the second Xwork origin is exact, and does not skip identity validation', 
     assert.equal(res.headers['Access-Control-Allow-Origin'], undefined);
   }
 });
+
+test('direct entry requires both a verified identity and its matching session on the exact first-party origin', async () => {
+  const origin = 'https://tools.xyh.com.de';
+  const handlers = createEntryHandlers({ origin: config.origin, additionalOrigins: [origin], chatOrigin: 'https://chat.xyh.com.de' }, {
+    verifyIdentity: async token => token === 'verified' ? { id: subjectA } : null,
+    matchesSession: async (id, session) => session.refreshToken === id
+  });
+  const request = (from, token, refreshToken) => ({
+    query: { resume: '1' }, cookies: { token_provider: 'librechat', refreshToken },
+    get: key => key === 'origin' ? from : 'Bearer ' + token
+  });
+  for (const from of [origin, config.origin, 'https://tools.xyh.com.de.example.org']) {
+    const req = request(from, 'verified', subjectA);
+    const preflight = response(), res = response();
+    handlers.options(req, preflight);
+    await handlers.prepare(req, res);
+    assert.equal(preflight.headers['Access-Control-Allow-Credentials'], from === origin ? 'true' : undefined);
+    if (from === origin) assert.deepEqual(res.body, { resumed: true });
+    else if (from === config.origin) assert.ok(res.body.entryURL);
+    else assert.equal(res.statusCode, 403);
+  }
+  for (const refresh of [undefined, subjectB]) {
+    const res = response();
+    await handlers.prepare(request(origin, 'verified', refresh), res);
+    assert.ok(res.body.entryURL && !res.body.resumed);
+  }
+  const bad = response();
+  await handlers.prepare(request(origin, 'bad', subjectA), bad);
+  assert.equal(bad.statusCode, 401);
+});

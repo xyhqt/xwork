@@ -65,7 +65,7 @@
     function changed(next) {
         const justSignedIn = !session && !!next;
         const accountChanged = session?.user.id !== next?.user.id;
-        revision++;
+        if (accountChanged || !next || session?.access_token !== next.access_token) revision++;
         session = next;
         // A routine token refresh keeps the current tool and imported images intact.
         if (accountChanged || !session) access = null;
@@ -92,7 +92,7 @@
             sdk.auth.onAuthStateChange((_event, next) => {
                 // Do not await SDK methods inside its auth callback (it holds a lock).
                 changed(next);
-                if (next && hasDownloadUI) setTimeout(() => refreshAccess().catch(() => {}), 0);
+                if (_event !== 'INITIAL_SESSION' && next && hasDownloadUI) setTimeout(() => refreshAccess().catch(() => {}), 0);
             });
             const { data, error } = await sdk.auth.getSession();
             if (error) throw error;
@@ -107,8 +107,16 @@
         if (error || !data.session) throw errorFor('请先登录账号', 401, 'LOGIN_REQUIRED');
         return data.session.access_token;
     }
+    let pendingAccess;
     async function refreshAccess() {
         const token = await getToken(), version = revision;
+        if (pendingAccess?.version === version) return pendingAccess.request;
+        const request = readAccess(token, version);
+        pendingAccess = { version, request };
+        try { return await request; }
+        finally { if (pendingAccess?.request === request) pendingAccess = null; }
+    }
+    async function readAccess(token, version) {
         const api = String(window.XWORK_IMAGE_API || '').replace(/\/$/, '');
         if (!api) throw errorFor('图片下载服务暂未开放', 503);
         try {

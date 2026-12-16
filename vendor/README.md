@@ -13,3 +13,7 @@ npx --yes --package tailwindcss@3.4.17 tailwindcss --input styles/tailwind.css -
 
 The scanned files are listed in `tailwind.config.cjs`; custom styles remain in
 their existing stylesheets.
+
+Font Awesome 4.7.0 by Dave Gandy (npm font-awesome@4.7.0).
+The WOFF2 font is unchanged (SIL OFL 1.1). The CSS (MIT) references
+only that local font and uses font-display: swap.

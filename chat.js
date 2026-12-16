@@ -11,11 +11,19 @@
             if (!current()) return;
             const headers = { Authorization: `Bearer ${token}` };
             if (new URL(config.entryURL).hostname.endsWith('.ngrok-free.dev')) headers['ngrok-skip-browser-warning'] = '1';
-            const response = await fetch(config.entryURL, { method: 'POST', credentials: 'omit', mode: 'cors',
+            const direct = window.location.origin === 'https://tools.xyh.com.de' &&
+                config.entryURL === 'https://chat.xyh.com.de/xwork/entry';
+            const response = await fetch(direct ? config.entryURL + '?resume=1' : config.entryURL, {
+                method: 'POST', credentials: direct ? 'include' : 'omit', mode: 'cors',
                 redirect: 'error', headers, signal: AbortSignal.timeout(10000) });
             if (!response.ok) throw new Error('Entry verification unavailable');
             const data = await response.json();
             if (!current()) return;
+            if (direct && data.resumed === true) {
+                window.location.assign('https://chat.xyh.com.de/c/new');
+                leaving = true;
+                return;
+            }
             const target = new URL(data.entryURL);
             if (target.origin !== config.origin || target.pathname !== '/xwork/entry/continue' ||
                 target.username || target.password || target.hash || target.searchParams.size !== 1 || !target.searchParams.has('state') ||
