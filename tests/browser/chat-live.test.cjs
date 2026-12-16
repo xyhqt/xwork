@@ -772,3 +772,21 @@ for (const same of [true, false]) {
     assert.equal(await page.getAttribute('[data-tool=search]', 'aria-pressed'), String(same))
   })
 }
+
+test('a cached page from before the recovery controls can still send and save', async t => {
+  const { page } = await fixture(t)
+  const cached = fs.readFileSync(path.join(__dirname, '../../chat-lite/index.html'), 'utf8')
+    .replace(/<div id="image-recovery"[^]*?<\/div>/, '')
+    .replace(/<button id="reauth".*?<\/button>/, '')
+  await page.route(origin + '/chat-lite/', r => r.fulfill({
+    contentType: 'text/html',
+    body: cached,
+  }))
+  await page.goto(origin + '/chat-lite/')
+  await page.waitForFunction(() => document.querySelector('#model').value === 'gpt-5.4-mini')
+  await page.fill('#input', '缓存回归')
+  await page.click('#send')
+  await page.locator('#books span').filter({ hasText: '缓存回归' }).waitFor()
+  assert.equal(await page.locator('#reauth').count(), 1)
+  assert.equal(await page.locator('#retry-image').count(), 1)
+})

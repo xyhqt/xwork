@@ -27,6 +27,16 @@ const icon = (k) =>
 all('[data-i]').forEach((b) =>
   b.insertAdjacentHTML('afterbegin', icon(b.dataset.i)),
 )
+// An edge may serve the previous document with the current scripts during a rollout.
+if (!$('#image-recovery')) {
+  $('#entry').insertAdjacentHTML('afterbegin',
+    '<div id="image-recovery" hidden><button class="asset-action" id="retry-image"></button>' +
+    '<button id="dismiss-image" aria-label="放弃图片重试">×</button></div>')
+}
+if (!$('#reauth')) {
+  $('#actions').insertAdjacentHTML('beforebegin',
+    '<button id="reauth" class="asset-action" hidden>重新登录</button>')
+}
 let run = 0,
   notice,
   busy = false,
@@ -531,7 +541,7 @@ async function drawImage(q, replaces, retry) {
       if (!busy) $('#more').hidden = !continuation()
       if (busy) artDirty = true
       else snapshot()
-      historyStore?.idle()
+      historyStore?.idle?.()
     }
   }
 }
@@ -1140,7 +1150,7 @@ async function send(replaces) {
       $('#more').hidden = !continuation()
       if (assistant || artDirty) snapshot()
       artDirty = false
-      historyStore?.idle()
+      historyStore?.idle?.()
     }
   }
 }

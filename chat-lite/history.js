@@ -185,11 +185,14 @@ window.createHistory = function createHistory(owner, ui) {
     return ok
   }
   function save(snapshot, expected, appended = []) {
+    const legacy = arguments.length === 1
     notify('正在保存到本机…')
     writes = writes
       .then(async () => {
         await ready
         const prior = items.get(snapshot.id)
+        // Older callers did not pass the version displayed by the editor.
+        if (legacy && !prior?.removed) expected = prior?.version
         const row = {
           ...snapshot,
           owner_id: owner,
