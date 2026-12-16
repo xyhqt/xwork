@@ -16,8 +16,8 @@ before(
     })),
 )
 after(async () => browser.close())
-async function fixture(t, signed = true) {
-  const page = await browser.newPage()
+async function fixture(t, signed = true, options = {}) {
+  const page = await browser.newPage(options)
   const state = { requests: [], errors: [], history: 0 }
   page.on('pageerror', (e) => state.errors.push(e.message))
   page.setDefaultTimeout(7000)
@@ -496,24 +496,7 @@ test('split UTF-8 streaming paints before completion and stop preserves the part
 test('guest temporary mode survives the email login flow without saving the first reply', async (t) => {
   const { page } = await fixture(t, false)
   let uploads = 0
-  await page.route('**/auth/v1/**', (route) => {
-    const req = route.request()
-    const headers = {
-      'Access-Control-Allow-Origin': origin,
-      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-      'Access-Control-Allow-Headers': req.headers()['access-control-request-headers'] || '*',
-    }
-    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
-    if (req.url().includes('/otp')) return route.fulfill({ json: {}, headers })
-    if (!req.url().includes('/verify')) return route.abort()
-    return route.fulfill({
-      headers,
-      json: {
-        user, access_token: 'fixture', refresh_token: 'test',
-        expires_in: 3600, token_type: 'bearer',
-      },
-    })
-  })
+  await mockLogin(page)
   await page.route('**/rest/v1/xwork_chat_history*', (route) => {
     const req = route.request()
     if (['POST', 'PATCH'].includes(req.method())) uploads++
@@ -617,3 +600,175 @@ test('cancelling a pinned first image restores the draft without a stale history
     release()
   }
 })
+
+test('keyboard resize and pan keep both the mobile editor and send action visible', async (t) => {
+  const { page } = await fixture(t, true, { isMobile: true, hasTouch: true })
+  await page.addInitScript(() => {
+    const viewport = window.visualViewport
+    let height, offset = 0
+    Object.defineProperties(viewport, {
+      height: { get: () => height ?? window.innerHeight },
+      offsetTop: { get: () => offset },
+    })
+    window.testKeyboard = (h, top) => {
+      height = h
+      offset = top
+      viewport.dispatchEvent(new Event('resize'))
+      viewport.dispatchEvent(new Event('scroll'))
+    }
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(origin + '/chat-lite/')
+  await page.waitForFunction(() => document.querySelector('#model').value === 'gpt-5.4-mini')
+  const input = page.locator('#input')
+  const viewport = async (height, top = 0) => {
+    await page.evaluate(([height, top]) => {
+      window.testKeyboard(height, top)
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    }, [height, top])
+    for (const id of ['#input', '#send']) {
+      const box = await page.locator(id).boundingBox()
+      assert.ok(box && box.y >= top - 1 && box.y + box.height <= top + height + 1, id)
+    }
+  }
+  await input.focus()
+  await viewport(480)
+  await viewport(844)
+  await input.fill('第一条')
+  await page.click('#send')
+  await page.locator('#send:enabled').waitFor()
+  await input.fill('第二条草稿')
+  await viewport(480)
+  await viewport(480, 240)
+  await input.blur()
+  await viewport(844)
+  await input.click()
+  await viewport(426, 65)
+  await page.setViewportSize({ width: 844, height: 390 })
+  await viewport(178)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await input.blur()
+  await viewport(844)
+  assert.equal(await input.inputValue(), '第二条草稿')
+})
+
+async function mockLogin(page, account = user) {
+  await page.route('**/auth/v1/**', (route) => {
+    const req = route.request()
+    const headers = {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+      'Access-Control-Allow-Headers': req.headers()['access-control-request-headers'] || '*',
+    }
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
+    if (req.url().includes('/logout')) return route.fulfill({ status: 204, headers })
+    if (req.url().includes('/otp')) return route.fulfill({ json: {}, headers })
+    if (!req.url().includes('/verify')) return route.abort()
+    return route.fulfill({
+      headers,
+      json: {
+        user: account, access_token: 'fixture', refresh_token: 'test',
+        expires_in: 3600, token_type: 'bearer',
+      },
+    })
+  })
+}
+for (const interrupted of [true, false]) {
+  test('continuation survives reload after ' + (interrupted ? 'disconnect' : 'output limit'), async t => {
+    const { page, state, submit } = await startTools(t)
+    if (interrupted) {
+      await page.route('**/v2/chat/stream', r => {
+        if (r.request().method() !== 'POST') return r.fallback()
+        return r.fulfill({
+          headers: { 'Access-Control-Allow-Origin': origin },
+          body: '{"type":"delta","text":"只收到一部分"}\n',
+        })
+      })
+    } else state.long = true
+    await submit('测试续写')
+    await page.locator('#more').waitFor()
+    await page.waitForFunction(() => document.querySelector('#books span'))
+    await page.reload()
+    await page.click('#menu')
+    await page.locator('#books span').first().click()
+    await page.locator('#more').waitFor()
+    assert.match(await page.innerText('#thread'), interrupted ? /回复中断/ : /输出上限/)
+    state.long = false
+    await page.unroute('**/v2/chat/stream')
+    await page.click('#more')
+    await page.locator('#send:enabled').waitFor()
+    assert.equal(state.body.messages.length, 3)
+    assert.match(state.body.messages[2].content, /继续/)
+    assert.ok(await page.isHidden('#more'))
+  })
+}
+test('edit retry preserves the separate draft, attachment, prompt and conflict id', async t => {
+  const { page, state, submit } = await startTools(t)
+  await page.setInputFiles('#choose-image', {
+    name: 'ref.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
+  })
+  let release
+  const pending = new Promise(r => { release = r })
+  const conflict = crypto.randomUUID()
+  await page.route('**/v2/chat/image', async r => {
+    if (r.request().method() !== 'POST') return r.fallback()
+    await pending
+    return r.fulfill({
+      status: 409, json: { code: 'image_busy', conflict },
+      headers: { 'Access-Control-Allow-Origin': origin },
+    })
+  })
+  await submit('original prompt')
+  await page.fill('#input', '另一条草稿')
+  release()
+  await page.locator('#retry-image').waitFor()
+  await page.unroute('**/v2/chat/image')
+  await page.click('#retry-image')
+  await page.locator('.artwork').waitFor()
+  assert.equal(await page.inputValue('#input'), '另一条草稿')
+  assert.ok(state.lastForm.includes(conflict))
+  assert.match(state.lastForm, /original prompt/)
+  assert.match(state.lastForm, /name="image"/)
+  assert.equal(await page.locator('#thread .user').count(), 1)
+})
+test('tool switch allows keeping the selected reference', async t => {
+  const { page } = await startTools(t)
+  await page.setInputFiles('#choose-image', {
+    name: 'ref.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
+  })
+  page.once('dialog', d => d.dismiss())
+  await page.click('[data-tool=search]')
+  assert.ok(await page.isVisible('#reference img'))
+  assert.equal(await page.getAttribute('[data-tool=edit]', 'aria-pressed'), 'true')
+  page.once('dialog', d => d.accept())
+  await page.click('[data-tool=generate]')
+  assert.ok(await page.isHidden('#reference img'))
+})
+for (const same of [true, false]) {
+  test('expired login restores draft only to its original account, same=' + same, async t => {
+    const { page, submit } = await startTools(t)
+    const next = same ? user : { ...user, id: crypto.randomUUID(), email: 'other@example.org' }
+    await mockLogin(page, next)
+    let attempts = 0
+    await page.route('**/v2/chat/stream', r => {
+      if (r.request().method() !== 'POST') return r.fallback()
+      attempts++
+      return r.fulfill({ status: 401, json: { code: 'SESSION_EXPIRED' },
+        headers: { 'Access-Control-Allow-Origin': origin } })
+    })
+    await page.click('#menu')
+    await page.click('#temp')
+    await page.click('[data-tool=search]')
+    await submit('保留我的草稿')
+    await page.click('#reauth')
+    await page.fill('#auth-email', next.email)
+    await page.click('#auth-submit')
+    await page.fill('#auth-code', '111111')
+    await page.click('#auth-submit')
+    await page.locator('#auth-dialog').waitFor({ state: 'hidden' })
+    assert.equal(attempts, 1)
+    assert.equal(await page.inputValue('#input'), same ? '保留我的草稿' : '')
+    assert.equal(await page.isHidden('#save'), same)
+    assert.equal(await page.getAttribute('[data-tool=search]', 'aria-pressed'), String(same))
+  })
+}

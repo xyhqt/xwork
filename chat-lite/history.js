@@ -5,6 +5,17 @@ window.createHistory = function createHistory(owner, ui) {
   const stop = new AbortController()
   const aborted = () => stop.signal.aborted
   const items = new Map()
+  const pending = new Set()
+  let channel
+  try {
+    // Share invalidations only. Always read the actual row from IndexedDB.
+    channel = new BroadcastChannel('xwork.threads.v2.' + owner)
+    channel.onmessage = ({ data }) => {
+      if (typeof data !== 'string' || aborted()) return
+      pending.add(data)
+      refreshLocal()
+    }
+  } catch { /* Focus and cloud sync also reconcile the active thread. */ }
   // A replacement row (including a deletion) gets a fresh upload attempt.
   const oversized = new WeakSet()
   const newID = () => crypto.randomUUID()
@@ -101,14 +112,49 @@ window.createHistory = function createHistory(owner, ui) {
     schedule(250)
   })()
   ready.catch(() => notify('本机存储不可用 · 未保存'))
+  async function refreshLocal() {
+    if (aborted() || ui.busy()) return
+    try {
+      await ready
+      await writes
+      for (const id of [...pending]) {
+        if (aborted() || ui.busy()) return
+        pending.delete(id)
+        const before = items.get(id)
+        let row
+        await transaction('readonly', (store) => {
+          store.get(id).onsuccess = (e) => { row = e.target.result }
+        })
+        if (aborted() || !valid(row) || before !== items.get(id)) continue
+        if (ui.busy()) {
+          pending.add(id)
+          continue
+        }
+        if (row.version !== before?.version || row.base !== before?.base) {
+          items.set(id, row)
+          show()
+        }
+        ui.received(row, before?.version)
+      }
+    } catch {
+      notify('本机记录读取失败，请刷新')
+    }
+  }
   // Compare inside a read/write transaction so late responses cannot clobber a newer edit.
-  async function commit(row, expected) {
+  async function commit(row, expected, editing = false) {
     let ok = false,
       actual
     await transaction('readwrite', (store) => {
       store.get(row.id).onsuccess = (e) => {
         actual = e.target.result
         if (actual?.version !== expected) return
+        // A sibling tab may have acknowledged this same version since render.
+        if (editing && actual) {
+          row.base = actual.base
+          row.parents = actual.dirty
+            ? [...(actual.parents || []), actual.version].slice(-32)
+            : []
+        }
         store.put(row)
         ok = true
       }
@@ -127,18 +173,23 @@ window.createHistory = function createHistory(owner, ui) {
           ui.discard?.(key)
       }
     }
-    if (ok) items.set(row.id, row)
-    else if (actual) items.set(row.id, actual)
+    if (ok) {
+      items.set(row.id, row)
+      if (!aborted() && (expected !== row.version || actual?.base !== row.base))
+        channel?.postMessage(row.id)
+    } else if (actual) {
+      items.set(row.id, actual)
+      pending.add(row.id)
+    }
     show()
     return ok
   }
-  function save(snapshot) {
+  function save(snapshot, expected, appended = []) {
     notify('正在保存到本机…')
     writes = writes
       .then(async () => {
         await ready
-        let prior = items.get(snapshot.id)
-        if (prior?.removed) return
+        const prior = items.get(snapshot.id)
         const row = {
           ...snapshot,
           owner_id: owner,
@@ -147,21 +198,20 @@ window.createHistory = function createHistory(owner, ui) {
           dirty: !local,
         }
         if (!valid(row)) throw Error('format')
-        if (!(await commit(row, prior?.version))) {
+        // Use the version the editor actually displayed, not a newer cache entry.
+        if (!(await commit(row, expected, true))) {
           const latest = items.get(row.id)
-          if (latest?.removed) return
           if (row.removed) {
-            if (
-              !(await commit(
-                { ...row, base: latest?.base ?? null },
-                latest?.version,
-              ))
-            )
-              throw Error('conflict')
+            if (latest && !latest.removed && !aborted()) ui.staleDelete?.()
+          } else if (latest?.removed && !appended.length) {
+            if (!aborted()) ui.received(latest)
           } else {
-            const fork = { ...row, id: newID(), base: null }
+            const fork = {
+              ...row, id: newID(), base: null,
+              messages: latest?.removed ? appended : row.messages,
+            }
             await commit(fork, undefined)
-            if (!aborted()) ui.fork(row, fork)
+            if (!aborted()) ui.fork(row, fork, latest?.removed)
           }
         }
         notify(local ? '已存本机 · 登录后同步新对话' : '已存本机 · 待同步')
@@ -178,8 +228,8 @@ window.createHistory = function createHistory(owner, ui) {
     clearTimeout(timer)
     timer = setTimeout(sync, ms)
   }
-  function check() {
-    if (aborted() || window.XworkAuth?.getUser()?.id !== owner || ui.busy())
+  function check(allowBusy = false) {
+    if (aborted() || window.XworkAuth?.getUser()?.id !== owner || (!allowBusy && ui.busy()))
       throw Error('paused')
   }
   async function cloud(params, method = 'GET', body) {
@@ -216,7 +266,9 @@ window.createHistory = function createHistory(owner, ui) {
       if (!r.ok) throw Error('cloud')
       const data = await r.json()
       if (!Array.isArray(data)) throw Error('format')
-      check()
+      // A write already accepted by the server must be acknowledged even
+      // when a new reply started while the response was in flight.
+      check(!!body)
       return data
     } finally {
       clearTimeout(timer)
@@ -224,12 +276,22 @@ window.createHistory = function createHistory(owner, ui) {
     }
   }
   async function ack(row) {
-    const current = items.get(row.id)
-    if (!current || current.base !== row.base) return
-    await commit(
-      { ...current, base: row.version, dirty: current.version !== row.version },
-      current.version,
-    )
+    const task = writes.then(async () => {
+      const current = items.get(row.id)
+      if (!current || current.base !== row.base) return
+      const parents = current.parents || []
+      const index = parents.indexOf(row.version)
+      if (current.version !== row.version && index < 0) return
+      await commit(
+        {
+          ...current, base: row.version, dirty: current.version !== row.version,
+          parents: index < 0 ? [] : parents.slice(index + 1),
+        },
+        current.version,
+      )
+    })
+    writes = task.catch(() => {})
+    await task
   }
   async function push(row) {
     const {
@@ -269,6 +331,11 @@ window.createHistory = function createHistory(owner, ui) {
       return
     }
     if (prior?.base === remote.version) return
+    // Retry a lost acknowledgement as an update, not a divergent edit.
+    if (prior?.dirty && prior.parents?.includes(remote.version)) {
+      await ack({ ...prior, version: remote.version })
+      return
+    }
     const [row] = await cloud({ id: 'eq.' + remote.id, select: '*' })
     if (!valid(row) || row.id !== remote.id) throw Error('format')
     if (prior !== items.get(row.id)) {
@@ -285,14 +352,14 @@ window.createHistory = function createHistory(owner, ui) {
         return
       }
       // Preserve concurrent edits as a new conversation. Never revive remote deletions.
-      const fork = { ...prior, id: newID(), version: newID(), base: null }
+      const fork = { ...prior, id: newID(), version: newID(), base: null, parents: [] }
       await commit(fork, undefined)
       if (!aborted()) ui.fork(prior, fork)
     }
     const clean = { ...row, dirty: false, base: row.version }
     if (await commit(clean, prior?.version)) {
-      if (!aborted()) ui.received(clean)
-    } else changed = true
+      if (!aborted()) ui.received(clean, prior?.version)
+    } else await refreshLocal()
   }
   async function sync() {
     if (aborted() || local) return
@@ -309,6 +376,7 @@ window.createHistory = function createHistory(owner, ui) {
     let delay = 60000
     try {
       await ready
+      await refreshLocal()
       check()
       if (!navigator.onLine) throw Error('offline')
       notify('正在同步…')
@@ -335,7 +403,7 @@ window.createHistory = function createHistory(owner, ui) {
         after = page.at(-1).id
       }
       const rows = [...items.values()]
-      changed = rows.some((r) => r.dirty && !oversized.has(r))
+      changed = pending.size > 0 || rows.some((r) => r.dirty && !oversized.has(r))
       const skipped = rows.filter((r) => oversized.has(r)).length
       retry = 3000
       notify(
@@ -343,11 +411,14 @@ window.createHistory = function createHistory(owner, ui) {
           ? skipped + ' 段对话超限，仅存本机'
           : changed ? '已存本机 · 待同步' : '云端已同步',
       )
-    } catch {
-      changed = false
-      notify('同步暂停 · 自动重试')
-      delay = retry
-      retry = Math.min(120000, retry * 2)
+    } catch (error) {
+      changed = error.message === 'paused'
+      if (changed) notify('已存本机 · 待同步')
+      else {
+        notify('同步暂停 · 自动重试')
+        delay = retry
+        retry = Math.min(120000, retry * 2)
+      }
     } finally {
       syncing = false
       if (changed) delay = 1000
@@ -358,6 +429,9 @@ window.createHistory = function createHistory(owner, ui) {
     }
   }
   function refresh() {
+    const id = ui.current?.()
+    if (id) pending.add(id)
+    refreshLocal()
     schedule(300)
   }
   window.addEventListener('online', refresh, { signal: stop.signal })
@@ -365,8 +439,12 @@ window.createHistory = function createHistory(owner, ui) {
   return {
     save,
     refresh,
+    idle() {
+      if (pending.size) refreshLocal()
+    },
     close() {
       stop.abort()
+      channel?.close()
       clearTimeout(timer)
       writes.finally(() =>
         ready.then(

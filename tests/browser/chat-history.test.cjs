@@ -10,7 +10,8 @@ before(async () => {
 })
 after(async () => browser.close())
 async function fixture(t, initial = null) {
-  const p = await browser.newPage()
+  const context = await browser.newContext()
+  const p = await context.newPage()
   p.setDefaultTimeout(4500)
   const mock = {
     rows: new Map(),
@@ -22,12 +23,12 @@ async function fixture(t, initial = null) {
     errs: [],
   }
   t.after(async () => {
-    await p.close()
+    await context.close()
     assert.deepEqual(mock.errs, [])
   })
   p.on('pageerror', (e) => mock.errs.push(e.message))
   p.on('dialog', (d) => d.accept())
-  await p.route('**/*', async (r) => {
+  await context.route('**/*', async (r) => {
     const req = r.request(),
       u = new URL(req.url()),
       method = req.method()
@@ -71,6 +72,7 @@ async function fixture(t, initial = null) {
           return result([])
         mock.rows.set(key, { ...row, ...body })
       }
+      if (mock.holdWrite) await mock.holdWrite
       return result([{ version: body.version }])
     }
     if (u.hostname !== 'xwork.test') return r.abort()
@@ -86,6 +88,7 @@ async function fixture(t, initial = null) {
       })
     if (u.pathname === '/v2/chat/stream') {
       mock.chat++
+      if (mock.holdReply) await mock.holdReply
       return r.fulfill({
         contentType: 'application/x-ndjson',
         body: '{"type":"accepted","prep":5}\n' +
@@ -253,4 +256,89 @@ test('server-side size rejection is isolated to that version', async (t) => {
   await p.getByText('1 段对话超限，仅存本机').waitFor()
   assert.equal(mock.posts, 2)
   assert.equal([...mock.rows.values()][0].messages[0][1], '下一条')
+})
+
+async function openTwoTabs(t) {
+  const ctx = await fixture(t, 'A')
+  await ctx.synced()
+  await ctx.send('共同起点')
+  await ctx.synced()
+  const second = await ctx.p.context().newPage()
+  second.setDefaultTimeout(5000)
+  second.on('pageerror', e => ctx.mock.errs.push(e.message))
+  await second.goto(ctx.p.url())
+  await second.getByText('云端已同步').waitFor()
+  await second.locator('#books span').first().click()
+  return { ...ctx, second }
+}
+
+test('a second tab reads the displayed revision and never overwrites a synced turn', async t => {
+  const { second, mock, send, synced } = await openTwoTabs(t)
+  await second.fill('#input', '乙草稿')
+  await send('甲消息')
+  await synced()
+  await second.click('#sync')
+  await second.locator('#thread').getByText('甲消息').waitFor()
+  assert.equal(await second.inputValue('#input'), '乙草稿')
+  await second.click('#send')
+  await second.locator('#send:enabled').waitFor()
+  await second.getByText('云端已同步').waitFor()
+  assert.equal(mock.rows.size, 1)
+  assert.deepEqual([...mock.rows.values()][0].messages.filter(m => m[0] === '我').map(m => m[1]),
+    ['共同起点', '甲消息', '乙草稿'])
+})
+
+test('a deletion in another tab detaches the editor and preserves its new draft', async t => {
+  const { p, second, mock, synced } = await openTwoTabs(t)
+  await second.fill('#input', '乙草稿')
+  await p.click('.del')
+  await synced()
+  await second.locator('#thread').waitFor({ state: 'hidden' })
+  assert.equal(await second.inputValue('#input'), '乙草稿')
+  await second.click('#send')
+  await second.locator('#send:enabled').waitFor()
+  await second.getByText('云端已同步').waitFor()
+  const rows = [...mock.rows.values()]
+  assert.equal(rows.length, 2)
+  assert.deepEqual(rows.find(r => r.removed).messages, [])
+  assert.deepEqual(rows.find(r => !r.removed).messages.map(m => m[1]), ['乙草稿', 'OK'])
+})
+
+test('delete while the other tab is receiving a reply saves only the new messages', async t => {
+  const { p, second, mock, synced } = await openTwoTabs(t)
+  let release
+  mock.holdReply = new Promise(r => { release = r })
+  await second.fill('#input', '保留我')
+  await second.click('#send')
+  await second.locator('#stop').waitFor()
+  await p.click('.del')
+  await synced()
+  release()
+  await second.locator('#send:enabled').waitFor()
+  await second.locator('#books span').filter({ hasText: '保留我' }).waitFor()
+  await second.getByText('云端已同步').waitFor()
+  const active = [...mock.rows.values()].filter(r => !r.removed)
+  assert.deepEqual(active.map(r => r.messages.map(m => m[1])), [['保留我', 'OK']])
+})
+
+test('late write acknowledgement during the next reply does not fork the conversation', async t => {
+  const { p, mock, synced, send } = await fixture(t, 'A')
+  await synced()
+  let ack, reply
+  mock.holdWrite = new Promise(r => { ack = r })
+  const write = p.waitForRequest(req => req.method() === 'POST' && req.url().includes('rest/v1'))
+  await send('第一条')
+  await write
+  mock.holdReply = new Promise(r => { reply = r })
+  await p.fill('#input', '第二条')
+  await p.click('#send')
+  await p.locator('#stop').waitFor()
+  ack()
+  await p.getByText(/待同步|同步暂停/).waitFor()
+  reply()
+  await p.locator('#send:enabled').waitFor()
+  await synced()
+  assert.equal(mock.rows.size, 1)
+  assert.equal([...mock.rows.values()][0].messages.length, 4)
+  assert.equal(await p.locator('#books span').count(), 1)
 })

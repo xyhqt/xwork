@@ -662,3 +662,60 @@ html[data-mode='probe'] #books {
     display: none;
   }
 }
+
+#image-recovery {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+#dismiss-image {
+  font-size: 20px;
+  padding: 3px 12px;
+}
+html[data-chat-viewport] body {
+  position: fixed;
+  width: 100%;
+  top: var(--chat-top);
+  height: var(--chat-height);
+}
+html[data-chat-viewport] main,
+html[data-chat-short] main {
+  padding-bottom: 0;
+}
+html[data-chat-short] #prompts {
+  display: none;
+}
+html[data-chat-short] h1 {
+  font-size: 22px;
+  margin-bottom: 10px;
+}
+html[data-chat-short] #thread {
+  min-height: 0;
+  padding-block: 6px;
+}
+html[data-chat-short] #entry {
+  padding: 8px 12px;
+}
+html[data-chat-short] #chat #entry textarea {
+  height: 46px;
+}
+html[data-chat-short] #hint {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+html[data-chat-tight] header,
+html[data-chat-tight] h1 {
+  display: none;
+}
+html[data-chat-tight] #reference {
+  margin-bottom: 2px;
+  font-size: 12px;
+}
+html[data-chat-tight] #reference img {
+  width: 32px;
+  height: 32px;
+}
+html[data-chat-tight] #chat #entry textarea {
+  height: 34px;
+}

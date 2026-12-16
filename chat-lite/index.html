@@ -3,14 +3,14 @@
   <meta charset="utf-8" />
   <meta
     name="viewport"
-    content="width=device-width,initial-scale=1,viewport-fit=cover"
+    content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"
   />
   <meta
     http-equiv="Content-Security-Policy"
     content="default-src 'none'; img-src blob:; style-src 'self'; script-src 'self' https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/; connect-src 'self' https://chat.xyh.com.de https://wkwnfzspbwvjieqojhhg.supabase.co; form-action 'none'"
   />
   <title>Xwork · 轻量聊天</title>
-  <link rel="stylesheet" href="chat.css?v=20261217-hints" />
+  <link rel="stylesheet" href="chat.css?v=20261217-recovery" />
   <body>
     <div id="shade"></div>
     <aside>
@@ -47,6 +47,10 @@
         <h1>今天想聊什么？</h1>
         <div id="thread" hidden aria-live="polite"></div>
         <div id="entry">
+          <div id="image-recovery" hidden>
+            <button class="asset-action" id="retry-image"></button>
+            <button id="dismiss-image" aria-label="放弃图片重试">×</button>
+          </div>
           <div id="reference" hidden>
             <img alt="改图参考图" /><span></span
             ><button id="remove-ref" aria-label="移除参考图">×</button>
@@ -84,6 +88,7 @@
             ><button id="replace" class="asset-action" hidden>
               停止上一条并发送</button
             ><button id="more" hidden>继续生成</button>
+            <button id="reauth" class="asset-action" hidden>重新登录</button>
             <div id="actions">
               <button id="stop" data-i="stop" aria-label="停止" hidden></button>
               <button id="send" data-i="up" aria-label="发送"></button>
@@ -157,7 +162,7 @@
     </dialog>
     <script src="/image-config.js"></script>
     <script src="/image-auth.js"></script>
-    <script src="history.js?v=20261217-history"></script>
-    <script src="chat.js?v=20261217-history"></script>
+    <script src="history.js?v=20261217-recovery"></script>
+    <script src="chat.js?v=20261217-recovery"></script>
   </body>
 </html>

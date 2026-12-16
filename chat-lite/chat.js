@@ -74,6 +74,7 @@ async function warm() {
     const data = await res.json()
     if (epoch !== sessionEpoch) return
     if (!res.ok) {
+      if (res.status === 401) requireLogin()
       if (!busy)
         $('#status').textContent =
           res.status === 403
@@ -85,6 +86,7 @@ async function warm() {
     }
     const select = $('#model'),
       old = select.value
+    $('#reauth').hidden = true
     select.replaceChildren(...data.models.map((m) => new Option(m, m)))
     select.value =
       (modelPicked || busy) && data.models.includes(old)
@@ -132,6 +134,7 @@ document.onkeydown = (e) => {
 let mode = '',
   refBlob,
   refURL,
+  retryImage,
   imageJob,
   artDirty = false
 const artCache = new Map(),
@@ -171,6 +174,7 @@ function chooseImage(blob) {
     blob.size > 8388608
   )
     return toast('请选择 8 MB 以内的 PNG、JPEG 或 WebP 图片')
+  if (refBlob && !confirm('替换已选择的参考图？')) return
   selectMode('edit', blob)
   $('#input').focus()
 }
@@ -180,6 +184,7 @@ if (live) {
     btn.onclick = () => {
       if (busy) return toast('请等待本次回复完成')
       const tool = btn.dataset.tool
+      if (refBlob && !confirm('切换工具会移除当前参考图，继续吗？')) return
       if (mode === tool) selectMode()
       else if (tool === 'edit') {
         $('#choose-image').click()
@@ -235,6 +240,7 @@ function clearTools() {
   artCache.clear()
   revokeImages()
   selectMode()
+  setImageRetry()
   $('#more').hidden = true
 }
 function toolButton(title, fn) {
@@ -392,20 +398,39 @@ function offerReplace(conflict, lane) {
     send(conflict)
   }
 }
-async function drawImage(q, replaces) {
+function setImageRetry(task) {
+  retryImage = task
+  $('#image-recovery').hidden = !task
+  const button = $('#retry-image')
+  button.textContent = task
+    ? (task.conflict ? '停止旧图片任务并' : '') + (task.blob ? '重试改图' : '重试生图')
+    : ''
+  button.title = task?.q || ''
+}
+$('#dismiss-image').onclick = () => setImageRetry()
+$('#retry-image').onclick = () => {
+  if (busy || imageJob || !retryImage) return
+  if (!$('#reauth').hidden) return $('#reauth').click()
+  drawImage(retryImage.q, retryImage.conflict, retryImage)
+}
+async function drawImage(q, replaces, retry) {
   if (imageJob) return toast('已有图片正在生成，可以先发送文字消息')
+  if (!retry && retryImage && !confirm('开始新的图片任务并放弃上次重试？')) return
+  setImageRetry()
   state(false)
   $('#more').hidden = true
   const id = crypto.randomUUID(),
     uid = owner,
-    blob = refBlob,
-    kind = mode
-  const job = { id, controller: new AbortController() }
+    blob = retry ? retry.blob : refBlob,
+    kind = retry ? retry.kind : mode
+  const job = { id, controller: new AbortController(), q, kind, blob }
   imageJob = job
   const marker = ['图片任务', id]
   msgs.push(['我', q], marker)
-  $('#input').value = ''
-  selectMode()
+  if (!retry) {
+    $('#input').value = ''
+    selectMode()
+  }
   render()
   const form = new FormData()
   const previous = replaces || predecessor('image')
@@ -433,8 +458,8 @@ async function drawImage(q, replaces) {
       signal: job.controller.signal,
     })
     if (!res.ok) {
-      const error = await res.json()
-      code = error.code
+      const error = await res.json().catch(() => ({}))
+      code = res.status === 401 ? 'unauthorized' : error.code
       conflict = error.conflict
       throw Error()
     }
@@ -470,6 +495,7 @@ async function drawImage(q, replaces) {
       })
   } catch (e) {
     if (imageJob !== job) return
+    if (loginError(code || e?.code)) requireLogin()
     marker[0] = '图片提示'
     marker[1] = code === 'timeout'
       ? '生成图片超时，请重试'
@@ -478,18 +504,19 @@ async function drawImage(q, replaces) {
         : errors[code || e?.code] || '生成图片失败，请稍后重试'
     const canRestore = !busy && !$('#input').value && !mode
     const stopped = job.controller.signal.aborted && code !== 'timeout'
-    if (canRestore || stopped) {
-      // Roll back only this pair. A text turn may have finished since it began.
-      const index = msgs.indexOf(marker)
-      if (index > 0) msgs.splice(index - 1, 2)
-      render()
-    }
+    // Roll back only this pair. Keep a newer draft separate from the retry.
+    const index = msgs.indexOf(marker)
+    if (index > 0) msgs.splice(index - 1, 2)
+    render()
     if (canRestore) {
       $('#input').value = q
       selectMode(kind, blob)
       state(false, marker[1])
       if (code === 'image_busy') offerReplace(conflict, 'image')
-    } else if (stopped) toast(marker[1])
+    } else {
+      if (!stopped) setImageRetry({ q, kind, blob, conflict: code === 'image_busy' ? conflict : null })
+      toast(marker[1])
+    }
   } finally {
     clearTimeout(timer)
     untrack?.()
@@ -501,12 +528,15 @@ async function drawImage(q, replaces) {
         if (marker[0] === '图片') showArt(a, id)
         else a.textContent = marker[1]
       }
+      if (!busy) $('#more').hidden = !continuation()
       if (busy) artDirty = true
       else snapshot()
+      historyStore?.idle()
     }
   }
 }
 
+const continuation = () => msgs.at(-1)?.[0] === '续写'
 function render(append = false) {
   $('#thread').hidden = !msgs.length
   $('h1').hidden = !!msgs.length
@@ -517,6 +547,12 @@ function render(append = false) {
   }
   for (const [who, text] of append ? msgs.slice(-1) : msgs) {
     const a = document.createElement('article')
+    if (who === '续写') {
+      a.className = 'note'
+      a.textContent = text === 'output_limit' ? '已达到输出上限' : '回复中断'
+      $('#thread').append(a)
+      continue
+    }
     if (who === '图片' || who === '图片任务' || who === '来源') {
       $('#thread').append(a)
       if (who === '图片') showArt(a, text)
@@ -547,6 +583,7 @@ function render(append = false) {
 }
 function state(running, label = '') {
   busy = running
+  $('#retry-image').disabled = busy
   $('#status').textContent = temporary
     ? label ? '临时 · ' + label : '临时对话 · 不保存'
     : label
@@ -590,6 +627,7 @@ let historyStore,
   current,
   pinned = false,
   temporary = false,
+  savedMessages = [],
   version
 function pinLabel() {
   if (probe) return
@@ -604,9 +642,11 @@ function reset(row, temp = false, force = false) {
   if (
     !force &&
     !probe &&
-    ($('#input').value || refBlob || (temporary && msgs.length)) &&
+    ($('#input').value || refBlob || retryImage || (temporary && msgs.length)) &&
     !confirm(
-      refBlob
+      retryImage
+        ? '切换对话会清除图片重试、草稿和临时对话，继续吗？'
+        : refBlob
         ? '切换对话会清除参考图、未发送的草稿和临时对话，继续吗？'
         : '未发送的草稿和临时对话会清除，继续吗？',
     )
@@ -618,6 +658,7 @@ function reset(row, temp = false, force = false) {
   current = row?.id || crypto.randomUUID()
   pinned = row?.pinned || false
   version = row?.version
+  savedMessages = row?.messages || []
   temporary = temp
   msgs = structuredClone(row?.messages ?? [])
   $('#stats').hidden = true
@@ -627,8 +668,9 @@ function reset(row, temp = false, force = false) {
   pinLabel()
   page()
   render()
+  $('#more').hidden = !continuation()
 }
-function snapshot() {
+function snapshot(interrupted = false) {
   if (probe || temporary || !msgs.length || !historyStore) return
   // Pinning and parallel text replies can save while an image is pending.
   // Keep its prompt and placeholder in the UI until we have the actual result.
@@ -639,14 +681,20 @@ function snapshot() {
     ? [...msgs.slice(0, pending - 1), ...msgs.slice(pending + 1)]
     : msgs
   if (!messages.length) return
+  const expected = version
   version = crypto.randomUUID()
+  const snapshot = structuredClone(messages)
+  if (interrupted && snapshot.at(-1)?.[0].startsWith('gpt-'))
+    snapshot.push(['续写', 'interrupted'])
+  const appended = snapshot.slice(savedMessages.length)
+  savedMessages = snapshot
   historyStore.save({
     id: current,
     version,
-    messages: structuredClone(messages),
+    messages: snapshot,
     pinned,
     removed: false,
-  })
+  }, expected, appended)
 }
 let historyLimit = 40
 function books(rows, oversized) {
@@ -678,7 +726,7 @@ function books(rows, oversized) {
         messages: [],
         removed: true,
         pinned: false,
-      })
+      }, row.version)
       if (row.id === current) reset(null, false, true)
     }
     d.append(x)
@@ -695,9 +743,52 @@ function books(rows, oversized) {
   }
   $('#books').replaceChildren(frag)
 }
+let recovery, submitting, explicitLogout = false
+function loginError(code) {
+  return ['unauthorized', 'SESSION_EXPIRED', 'LOGIN_REQUIRED'].includes(code)
+}
+function requireLogin() {
+  if (live && owner !== 'guest') $('#reauth').hidden = false
+}
+// Drafts never enter persistent storage or a different account's composer.
+function rememberDraft() {
+  const text = $('#input').value
+  const fallback = !text && !mode && (submitting || imageJob)
+  recovery = {
+    owner, temporary,
+    text: text || fallback?.q || '',
+    tool: mode || fallback?.kind || '',
+    file: refBlob || fallback?.blob,
+    retry: retryImage,
+  }
+}
+$('#auth-signout').addEventListener('click', () => {
+  explicitLogout = true
+  recovery = undefined
+})
+$('#reauth').onclick = async () => {
+  if (busy || imageJob) return toast('请先停止或等待当前任务完成')
+  const button = $('#reauth')
+  if (button.disabled || button.hidden) return
+  button.disabled = true
+  rememberDraft()
+  try {
+    await window.XworkAuth.expire()
+  } catch {
+    toast('暂时无法打开登录，请重试')
+  } finally {
+    button.disabled = false
+  }
+}
 function account() {
   const id = window.XworkAuth?.getUser()?.id || 'guest'
   if (owner === id) return
+  if (live && id === 'guest' && owner && !explicitLogout) rememberDraft()
+  explicitLogout = false
+  const restore = recovery?.owner === id ? recovery : null
+  if (id !== 'guest') recovery = undefined
+  submitting = undefined
+  $('#reauth').hidden = true
   controller?.abort()
   historyStore?.close()
   const signingIn = live && owner === 'guest' && id !== 'guest'
@@ -728,15 +819,26 @@ function account() {
   }
   if (pending) $('#input').value = pending
   if (pendingMode) selectMode(pendingMode, pendingFile)
+  if (restore && !pending && !pendingMode && !temporary) {
+    temporary = restore.temporary
+    $('#input').value = restore.text
+    if (restore.tool) selectMode(restore.tool, restore.file)
+    if (restore.retry) setImageRetry(restore.retry)
+    state(false)
+    pinLabel()
+  }
   historyStore = window.createHistory?.(id, {
     busy: () => busy || !!imageJob,
+    current: () => !temporary && current,
+    staleDelete: () => toast('对话已更新，未删除，请核对后再操作'),
     discard: (key) => {
       asset(id, key, 'delete').catch(() => {})
     },
     status: (text) => ($('#sync').textContent = text),
     list: books,
-    received(row) {
-      if (current !== row.id || busy) return
+    received(row, expected) {
+      if (current !== row.id || busy || imageJob || row.version === version) return
+      if (expected !== undefined && expected !== version) return
       if (row.removed) {
         const draft = $('#input').value
         const tool = mode
@@ -747,18 +849,25 @@ function account() {
         toast('这段对话已在其他设备删除')
       } else {
         version = row.version
+        savedMessages = row.messages
         pinned = row.pinned
         msgs = structuredClone(row.messages)
         render()
+        $('#more').hidden = !continuation()
         pinLabel()
       }
     },
-    fork(original, fork) {
+    fork(original, fork, deleted) {
       if (current === original.id && version === original.version) {
         current = fork.id
         version = fork.version
+        savedMessages = fork.messages
+        if (deleted && !busy && !imageJob) {
+          msgs = structuredClone(fork.messages)
+          render()
+        }
       }
-      toast('多处同时修改，已保留两份对话')
+      toast(deleted ? '原对话已删除，新消息已另存' : '多处同时修改，已保留两份对话')
     },
   })
   if (!historyStore) $('#sync').textContent = '历史组件不可用 · 未保存'
@@ -780,7 +889,7 @@ if (!probe) {
       if (busy) controller?.abort()
       imageJob?.controller.abort()
     }
-    if (busy && msgs.at(-1)?.[0] !== '我') snapshot()
+    if (busy && msgs.at(-1)?.[0] !== '我') snapshot(true)
   })
   account()
 } else reset()
@@ -818,6 +927,7 @@ const errors = {
 async function send(replaces) {
   const start = performance.now()
   if (busy) return
+  if (!$('#reauth').hidden) return $('#reauth').click()
   const q = $('#input').value.trim()
   if (!q) return $('#input').focus()
   if (live && owner === 'guest') {
@@ -828,6 +938,7 @@ async function send(replaces) {
   $('#replace').hidden = true
   if (mode === 'generate' || mode === 'edit') return drawImage(q, replaces)
   const web = mode === 'search'
+  submitting = { q, kind: web ? 'search' : '' }
   if (web) selectMode()
   $('#more').hidden = true
   const turn = ++run
@@ -871,6 +982,7 @@ async function send(replaces) {
   msgs.push(['我', q])
   render(!probe)
   let assistant,
+    stoppedByUser = false,
     untrack,
     timer,
     reader,
@@ -903,8 +1015,8 @@ async function send(replaces) {
     })
     if (turn !== run) return
     if (!res.ok) {
-      const error = await res.json()
-      code = error.code
+      const error = await res.json().catch(() => ({}))
+      code = res.status === 401 ? 'unauthorized' : error.code
       conflict = error.conflict
       if (live && code === 'model_denied') warm()
       throw Error('rejected')
@@ -989,6 +1101,8 @@ async function send(replaces) {
     else if (!live || probe) label = '已完成'
   } catch (e) {
     if (turn !== run) return
+    stoppedByUser = ctrl.signal.aborted && code !== 'timeout'
+    if (loginError(code || e?.code)) requireLogin()
     label = code === 'timeout'
       ? errors.timeout
       : ctrl.signal.aborted
@@ -1012,14 +1126,21 @@ async function send(replaces) {
     reader?.releaseLock()
     untrack?.()
     if (turn === run) {
-      state(false, label)
+      submitting = undefined
+      const resumable = assistant && !ended && !stoppedByUser
+      state(false, resumable ? '' : label)
       if (assistant && sources) {
         msgs.push(['来源', JSON.stringify(sources)])
         render(true)
       }
-      if (assistant && code === 'output_limit') $('#more').hidden = false
+      if (resumable) {
+        msgs.push(['续写', code === 'output_limit' ? code : 'interrupted'])
+        render(true)
+      }
+      $('#more').hidden = !continuation()
       if (assistant || artDirty) snapshot()
       artDirty = false
+      historyStore?.idle()
     }
   }
 }
@@ -1033,3 +1154,52 @@ $('#send').onclick = () => send()
 $('#stop').onclick = () => {
   if (busy) controller.abort()
 }
+
+// Some keyboards change only the visible area and can also pan the page.
+function watchChatViewport() {
+  const viewport = window.visualViewport
+  const input = $('#input')
+  const root = document.documentElement
+  const thread = $('#thread')
+  if (!navigator.maxTouchPoints && !matchMedia('(pointer: coarse)').matches) return
+  let frame = 0
+  let timers = []
+  function update() {
+    frame = 0
+    const height = Math.floor(viewport?.height ?? window.innerHeight)
+    if (!height || Math.abs((viewport?.scale ?? 1) - 1) > 0.01) return
+    const top = Math.max(0, Math.round(viewport?.offsetTop || 0))
+    const follow = height < root.clientHeight - 1 || top > 0
+    const editing = document.activeElement === input
+    const atEnd = !thread.hidden &&
+      thread.scrollHeight - thread.clientHeight - thread.scrollTop < 4
+    root.toggleAttribute('data-chat-viewport', follow)
+    root.toggleAttribute('data-chat-short', editing && height < 460)
+    root.toggleAttribute('data-chat-tight', editing && height < 335)
+    if (follow) {
+      root.style.setProperty('--chat-height', height + 'px')
+      root.style.setProperty('--chat-top', top + 'px')
+    }
+    if (atEnd) thread.scrollTop = thread.scrollHeight
+  }
+  function schedule() {
+    if (!frame) frame = requestAnimationFrame(update)
+  }
+  function settle() {
+    schedule()
+    timers.forEach(timer => clearTimeout(timer))
+    timers = [120, 360, 700].map(ms => setTimeout(schedule, ms))
+  }
+  viewport?.addEventListener('resize', schedule)
+  viewport?.addEventListener('scroll', schedule)
+  for (const event of ['resize', 'orientationchange', 'pageshow'])
+    window.addEventListener(event, settle)
+  input.addEventListener('focus', settle)
+  input.addEventListener('blur', settle)
+  input.addEventListener('click', settle)
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) settle()
+  })
+  schedule()
+}
+watchChatViewport()
