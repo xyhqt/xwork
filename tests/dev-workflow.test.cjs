@@ -83,3 +83,14 @@ test('production build preserves every local entry asset and excludes developmen
     assert.equal((await fetch(site.url + '/__xwork_dev/client.js')).status, 404);
     assert.equal((await fetch(site.url + '/asset-manifest.json')).status, 200);
 });
+
+test('Cloudflare rejects cached legacy authorization routes without forwarding parameters', async () => {
+    for (const route of ['chat-authorize', 'chat-authorize.html', 'chat-authorize.js']) {
+        const { onRequest } = await import('../functions/' + route + '.js');
+        const response = await onRequest({ request: new Request('https://example.org/' + route + '?authorization_id=expired123') });
+        assert.equal(response.status, 410);
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+        assert.equal(response.headers.get('location'), null);
+        assert.doesNotMatch(await response.text(), /expired123|<script|<form/i);
+    }
+});
