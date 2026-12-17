@@ -18,7 +18,7 @@ export async function buildSite(output = path.join(root, '_site')) {
         const target = path.join(destination, file);
         await mkdir(path.dirname(target), { recursive: true });
         await cp(path.join(root, file), target);
-        if (/\.(css|js)$/.test(file)) {
+        if (/\.(css|mjs|js)$/.test(file)) {
             manifest[file] = createHash('sha256').update(await readFile(target)).digest('hex').slice(0, 16);
         }
     }
@@ -27,8 +27,8 @@ export async function buildSite(output = path.join(root, '_site')) {
         const versioned = html.replace(/\b(src|href)=(['"])([^'"]+)\2/g, (match, attribute, quote, url) => {
             if (/^(?:[a-z]+:|\/\/|#)/i.test(url)) return match;
             const asset = url.split(/[?#]/)[0];
-            if (!/\.(css|js)$/.test(asset)) return match;
-            const relative = path.posix.normalize(path.posix.join(path.posix.dirname(file), asset));
+            if (!/\.(css|mjs|js)$/.test(asset)) return match;
+            const relative = path.posix.normalize(asset.startsWith('/') ? asset.slice(1) : path.posix.join(path.posix.dirname(file), asset));
             if (!manifest[relative]) throw new Error(`Missing public asset in ${file}: ${asset}`);
             return `${attribute}=${quote}${asset}?v=${manifest[relative]}${quote}`;
         });

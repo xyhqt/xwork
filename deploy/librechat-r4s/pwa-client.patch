@@ -1,0 +1,2522 @@
+diff --git a/client/src/components/Chat/Input/ChatForm.tsx b/client/src/components/Chat/Input/ChatForm.tsx
+index 0eab016..1bda29a 100644
+--- a/client/src/components/Chat/Input/ChatForm.tsx
++++ b/client/src/components/Chat/Input/ChatForm.tsx
+@@ -1,3 +1,4 @@
++import { useRefreshComposer } from '~/hooks/Input/usePwaRefresh';
+ import { memo, useRef, useMemo, useEffect, useState, Suspense, useCallback } from 'react';
+ import { useRecoilValue } from 'recoil';
+ import { useWatch } from 'react-hook-form';
+@@ -217,6 +218,7 @@ const ChatForm = memo(function ChatForm({
+     () => conversation?.conversationId ?? Constants.NEW_CONVO,
+     [conversation?.conversationId],
+   );
++  const { auth } = useChatSettings();
+   const isNewConversation = conversationId === '' || conversationId === Constants.NEW_CONVO;
+   /**
+    * The quote feature merges excerpts server-side in `BaseClient.sendMessage`,
+@@ -300,6 +302,18 @@ const ChatForm = memo(function ChatForm({
+     onPromptSettled: settleText,
+   });
+ 
++  useRefreshComposer(
++    index,
++    auth.user?.id,
++    conversationId,
++    conversation?.spec,
++    methods,
++    files,
++    isSubmitting,
++    setFiles,
++    Boolean(conversation && target.ready && !routePending && !isPreparingFromUrl),
++    modelSpec?.webSearch,
++  );
+   const discardFiles = useDiscardPastedFiles(index, conversationId);
+   const pastedTextEdit = usePastedTextEdit({ index, files, setFiles, textAreaRef });
+ 
+diff --git a/client/src/components/Chat/Input/Composer/Bar.tsx b/client/src/components/Chat/Input/Composer/Bar.tsx
+index 9236c3c..6fc6ae0 100644
+--- a/client/src/components/Chat/Input/Composer/Bar.tsx
++++ b/client/src/components/Chat/Input/Composer/Bar.tsx
+@@ -3,6 +3,11 @@ import * as Ariakit from '@ariakit/react';
+ import { useElementSize } from '@librechat/chat/react';
+ import { ComposerChip as Chip } from '@librechat/chat/components';
+ import { Mic, Plus, Check, Square, ChevronDown } from 'lucide-react';
++import { Globe, Gauge } from 'lucide-react';
++import { useChatSettings } from '~/Providers/ChatSettingsContext';
++import { managedSpec, searchKey, saveSearch, useSearchChoice } from '~/hooks/Chat/xworkSearch';
++import { useGetStartupConfig } from '~/data-provider';
++import { useMobilePwa } from '~/hooks/Input/usePwaRefresh';
+ import { IconButton, TooltipAnchor, SendIcon } from '@librechat/client';
+ import type { TConversation, EModelEndpoint, EndpointFileConfig } from 'librechat-data-provider';
+ import type { PaletteEntry, PaletteMode } from '~/hooks/Input/usePaletteEntries';
+@@ -17,6 +22,7 @@ import TokenUsage from '../TokenUsage';
+ import { useLocalize } from '~/hooks';
+ import Thinking from './Thinking';
+ import Palette from '../Palette';
++import MobileActions from './MobileActions';
+ import { cn } from '~/utils';
+ 
+ /** Stable identity so the memo below is not defeated when tools are hidden. */
+@@ -266,11 +272,50 @@ function Bar({
+   const mcpConfigProps = context?.mcpServerManager?.getConfigDialogProps();
+   /* `usePaletteEntries` already returns nothing once `enabled` is false, so the
+      gate lives in one place rather than being re-applied to its result here. */
+-  const entries = allEntries;
++  const mobilePwa = useMobilePwa();
++  const { auth } = useChatSettings();
++  const { data: startup } = useGetStartupConfig();
++  const spec = managedSpec(conversation, startup?.modelSpecs?.list);
++  const key = searchKey(auth.user?.id ?? '', conversationId, index);
++  const search = useSearchChoice(key, spec?.webSearch ?? false);
++  const [usageOpen, setUsageOpen] = useState(false);
++  const entries = useMemo(() => {
++    const list = [...allEntries];
++    if (auth.user && spec && startup?.interface?.webSearch !== false) {
++      list.push({
++        key: 'xwork:search',
++        itemType: 'builtin',
++        itemId: 'xwork-search',
++        label: '联网搜索',
++        section: 'tool',
++        icon: <Globe className="size-4" />,
++        pinned: false,
++        favoritable: false,
++        active: search,
++        onSelect: () => saveSearch(key, !search),
++      });
++    }
++    if (mobilePwa && (startup?.interface?.contextUsage !== false || startup?.balance?.enabled)) {
++      list.push({
++        key: 'xwork:usage',
++        itemType: 'builtin',
++        itemId: 'xwork-usage',
++        label: '对话用量',
++        section: 'tool',
++        icon: <Gauge className="size-4" />,
++        pinned: false,
++        favoritable: false,
++        active: false,
++        onSelect: () => setUsageOpen(true),
++      });
++    }
++    return list;
++  }, [allEntries, auth.user, spec, startup, key, search, mobilePwa]);
+ 
+   /* Catalog skills are excluded: a picked skill is staged context for the next
+      turn, so it belongs in the tray above the textarea with files and quotes.
+      Built-in tool pins remain visible while off. */
++  const ActionMenu = mobilePwa ? MobileActions : Palette;
+   const barEntries = useMemo(() => projectBarEntries(entries), [entries]);
+   /* Catalog order puts long skill and MCP names mid-row, stranding the rest of
+      that row; packing widest-first fills the rows instead. */
+@@ -335,6 +380,18 @@ function Bar({
+       </IconButton>
+     ) : null;
+ 
++    if (entry.key === 'xwork:search')
++      return (
++        <IconButton
++          key={entry.key}
++          label="关闭本对话的联网搜索"
++          size="md"
++          shape="composer"
++          onClick={entry.onSelect}
++        >
++          <Globe className="text-text-primary size-4" />
++        </IconButton>
++      );
+     return (
+       <Chip
+         key={entry.key}
+@@ -360,7 +417,7 @@ function Bar({
+   };
+ 
+   return (
+-    <div ref={rootRef} className={barClass}>
++    <div ref={rootRef} className={barClass} data-xwork-mobile-composer={mobilePwa || undefined}>
+       {/* Full-width rows, so the chips run right across the composer including
+           the corner the `+` sits in. Labelled the same as the row below: one
+           set of tools that happens to need two rows to fit.
+@@ -398,7 +455,7 @@ function Bar({
+         {/* Never unmounted, so its glyph can turn into the close mark rather
+             than one icon being swapped for another. */}
+         <span ref={plusRef} className="shrink-0">
+-          <Palette
++          <ActionMenu
+             index={index}
+             entries={entries}
+             disabled={disabled}
+@@ -466,7 +523,14 @@ function Bar({
+                 disabled={disabled}
+                 hasAddedConversation={hasAddedConversation}
+               />
+-              <TokenUsage index={index} conversation={conversation} isSubmitting={isSubmitting} />
++              <TokenUsage
++                paletteMode={mobilePwa}
++                open={usageOpen}
++                setOpen={setUsageOpen}
++                index={index}
++                conversation={conversation}
++                isSubmitting={isSubmitting}
++              />
+             </div>
+             {/* Arrives and leaves in depth. The elapsed time is not one of the
+                 things that stepped aside, so it has nowhere to travel from:
+diff --git a/client/src/components/Chat/Input/Composer/MobileActions.spec.tsx b/client/src/components/Chat/Input/Composer/MobileActions.spec.tsx
+new file mode 100644
+index 0000000..d143979
+--- /dev/null
++++ b/client/src/components/Chat/Input/Composer/MobileActions.spec.tsx
+@@ -0,0 +1,44 @@
++import { render, screen, within } from '@testing-library/react';
++import userEvent from '@testing-library/user-event';
++import type { ComposerPaletteProps } from '@librechat/chat/components';
++import MobileActions from './MobileActions';
++
++const mockUpload = jest.fn();
++jest.mock('~/hooks/Input/useAttachItems', () => ({
++  __esModule: true,
++  default: () => ({ entries: [{ id: 'local:unified', primary: true, onSelect: mockUpload }] }),
++}));
++jest.mock('~/utils', () => ({ isUnifiedUploadMode: () => true }));
++
++it('opens the mobile actions and delegates them to the current composer', async () => {
++  const user = userEvent.setup();
++  const search = jest.fn();
++  const usage = jest.fn();
++  const props = {
++    canAttach: true,
++    entries: [
++      { key: 'xwork:search', active: true, onSelect: search },
++      { key: 'xwork:usage', onSelect: usage },
++    ],
++  } as unknown as ComposerPaletteProps;
++  render(<MobileActions {...props} />);
++  const open = async () => {
++    await user.click(screen.getByTestId('composer-palette-button'));
++    return within(await screen.findByRole('menu'));
++  };
++  let menu = await open();
++  expect(menu.queryByRole('textbox')).toBeNull();
++  expect(
++    Array.from(screen.getByRole('menu').querySelectorAll('[role^=menuitem]')).map(
++      (row) => row.textContent,
++    ),
++  ).toEqual(['上传', '联网搜索已开启', '对话用量']);
++  await user.click(menu.getByRole('menuitemcheckbox', { checked: true }));
++  expect(search).toHaveBeenCalledTimes(1);
++  await user.click(menu.getByText('上传', { exact: true }));
++  await user.click(await screen.findByRole('button', { name: /文件.*图片、视频/ }));
++  expect(mockUpload).toHaveBeenCalledTimes(1);
++  menu = await open();
++  await user.click(menu.getByText('对话用量'));
++  expect(usage).toHaveBeenCalledTimes(1);
++});
+diff --git a/client/src/components/Chat/Input/Composer/MobileActions.tsx b/client/src/components/Chat/Input/Composer/MobileActions.tsx
+new file mode 100644
+index 0000000..bd1785d
+--- /dev/null
++++ b/client/src/components/Chat/Input/Composer/MobileActions.tsx
+@@ -0,0 +1,129 @@
++import { useState } from 'react';
++import * as Ariakit from '@ariakit/react';
++import {
++  FileUpload,
++  IconButton,
++  OGDialog,
++  OGDialogContent,
++  OGDialogHeader,
++  OGDialogTitle,
++} from '@librechat/client';
++import { FolderOpen, Gauge, Globe, Paperclip, Plus, X } from 'lucide-react';
++import type { ComposerPaletteProps } from '@librechat/chat/components';
++import useAttachItems from '~/hooks/Input/useAttachItems';
++import { isUnifiedUploadMode } from '~/utils';
++
++const row =
++  'flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-start hover:bg-surface-hover';
++
++export default function MobileActions(props: ComposerPaletteProps) {
++  const attach = useAttachItems({
++    ...props,
++    isUnifiedMode: isUnifiedUploadMode(props.endpointFileConfig, props.canAttach),
++  });
++  const upload = attach.entries.find((entry) => entry.primary && entry.id.startsWith('local:'));
++  const search = props.entries.find((entry) => entry.key === 'xwork:search');
++  const usage = props.entries.find((entry) => entry.key === 'xwork:usage');
++  const [choosing, setChoosing] = useState(false);
++  const supportsDirectory = 'webkitdirectory' in HTMLInputElement.prototype;
++  const menu = Ariakit.useMenuStore({ placement: 'top-start' });
++  if (props.dictating) {
++    return (
++      <IconButton label="取消录音" onClick={props.onCancel}>
++        <X />
++      </IconButton>
++    );
++  }
++  return (
++    <FileUpload ref={attach.inputRef} handleFileChange={attach.onFileChange}>
++      <Ariakit.MenuProvider store={menu}>
++        <Ariakit.MenuButton
++          disabled={props.disabled}
++          data-testid="composer-palette-button"
++          render={<IconButton label="更多操作" size="md" shape="theme" />}
++        >
++          <Plus className="size-5" />
++        </Ariakit.MenuButton>
++        <Ariakit.Menu
++          portal
++          unmountOnHide
++          gutter={6}
++          data-chat-pane-portal={props.index}
++          className="xwork-actions-surface text-text-primary border-border-light z-50 min-w-56 rounded-xl border p-1 shadow-lg"
++        >
++          <Ariakit.MenuItem
++            className={row}
++            disabled={!props.canAttach || !upload}
++            onClick={() => setChoosing(true)}
++          >
++            <Paperclip className="size-4" />
++            上传
++          </Ariakit.MenuItem>
++          <Ariakit.MenuItem
++            className={row}
++            role="menuitemcheckbox"
++            aria-checked={!!search?.active}
++            disabled={!search}
++            hideOnClick={false}
++            onClick={() => search?.onSelect()}
++          >
++            <Globe className="size-4" />
++            联网搜索
++            <span className="text-text-secondary ms-auto">
++              {!search ? '不可用' : search.active ? '已开启' : '已关闭'}
++            </span>
++          </Ariakit.MenuItem>
++          <Ariakit.MenuItem className={row} disabled={!usage} onClick={() => usage?.onSelect()}>
++            <Gauge className="size-4" />
++            对话用量
++          </Ariakit.MenuItem>
++        </Ariakit.Menu>
++      </Ariakit.MenuProvider>
++      <OGDialog open={choosing} onOpenChange={setChoosing}>
++        <OGDialogContent
++          title="上传"
++          className="xwork-actions-surface text-text-primary w-11/12 max-w-sm"
++        >
++          <OGDialogHeader>
++            <OGDialogTitle>上传</OGDialogTitle>
++          </OGDialogHeader>
++          <button
++            type="button"
++            className={row}
++            onClick={() => {
++              upload?.onSelect();
++              setChoosing(false);
++            }}
++          >
++            <Paperclip className="size-4" />
++            文件<span className="text-text-secondary text-sm">图片、视频及其他文件</span>
++          </button>
++          {supportsDirectory && (
++            <label className={row + ' relative cursor-pointer focus-within:outline'}>
++              <FolderOpen className="size-4" />
++              文件夹
++              <input
++                type="file"
++                {...{ webkitdirectory: '' }}
++                aria-label="选择整个文件夹"
++                aria-describedby="xwork-directory-hint"
++                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
++                onChange={(event) => {
++                  if (event.target.files?.length) {
++                    attach.onFileChange(event);
++                    setChoosing(false);
++                  }
++                }}
++              />
++            </label>
++          )}
++          <p id="xwork-directory-hint" className="text-text-secondary px-3 text-sm">
++            {supportsDirectory
++              ? '在 iPhone 上进入目标文件夹，再点「打开」确认整个目录。'
++              : '此浏览器无法直接选择目录。可在系统「文件」中长按文件夹并压缩，再从这里选择 ZIP 文件。'}
++          </p>
++        </OGDialogContent>
++      </OGDialog>
++    </FileUpload>
++  );
++}
+diff --git a/client/src/components/Chat/Input/Files/MobileFileGallery.tsx b/client/src/components/Chat/Input/Files/MobileFileGallery.tsx
+new file mode 100644
+index 0000000..ca628aa
+--- /dev/null
++++ b/client/src/components/Chat/Input/Files/MobileFileGallery.tsx
+@@ -0,0 +1,205 @@
++import { useSetAtom } from 'jotai';
++import { filesFamily } from '@librechat/chat/react';
++import { useState } from 'react';
++import { Check, FileText, ImageOff, Video } from 'lucide-react';
++import { Button, FilterInput, useToastContext } from '@librechat/client';
++import { useInfiniteQuery } from '@tanstack/react-query';
++import { request } from 'librechat-data-provider';
++import useDeleteFilesFromTable from '~/hooks/Files/useDeleteFilesFromTable';
++import type { TFile } from 'librechat-data-provider';
++import { useChatContext } from '~/Providers/ChatContext';
++import useAttachExisting from '~/hooks/Files/useAttachExisting';
++import useAttachTarget from '~/hooks/Input/useAttachTarget';
++import useRequiresKey from '~/hooks/Input/useRequiresKey';
++
++function FileCard({
++  file,
++  selected,
++  toggle,
++}: {
++  file: TFile;
++  selected: boolean;
++  toggle: () => void;
++}) {
++  const [failedUrl, setFailedUrl] = useState<string>();
++  const poster = (file as TFile & { xworkPoster?: string }).xworkPoster;
++  const image = file.type?.startsWith('image/');
++  return (
++    <button
++      type="button"
++      className="xwork-file-card"
++      aria-pressed={selected}
++      aria-label={file.filename}
++      onClick={toggle}
++    >
++      {image && file.filepath && failedUrl !== file.filepath ? (
++        <img
++          src={file.filepath}
++          alt=""
++          loading="lazy"
++          decoding="async"
++          onError={() => setFailedUrl(file.filepath)}
++        />
++      ) : file.type?.startsWith('video/') && poster ? (
++        <img src={poster} loading="lazy" alt="" />
++      ) : file.type?.startsWith('video/') && file.filepath && failedUrl !== file.filepath ? (
++        <video
++          src={file.filepath + '#t=0.01'}
++          muted
++          playsInline
++          preload="metadata"
++          onError={() => setFailedUrl(file.filepath)}
++        />
++      ) : file.type?.startsWith('video/') ? (
++        <Video aria-hidden="true" />
++      ) : image ? (
++        <ImageOff aria-hidden="true" />
++      ) : (
++        <FileText aria-hidden="true" />
++      )}
++      <span className="xwork-file-check" aria-hidden="true">
++        {selected && <Check size={15} />}
++      </span>
++      <span className="xwork-file-name">
++        {(file.metadata as { relativePath?: string })?.relativePath || file.filename}
++      </span>
++    </button>
++  );
++}
++
++type Page = { files: TFile[]; next: string | null };
++
++function ApplyFiles({ chosen, done }: { chosen: TFile[]; done: () => void }) {
++  const { files, setFiles, conversation } = useChatContext();
++  const { requiresKey } = useRequiresKey();
++  const target = useAttachTarget(conversation, !!requiresKey);
++  const attach = useAttachExisting({ files, setFiles, conversation, ...target });
++  const { showToast } = useToastContext();
++  function apply() {
++    const staged = new Map(files);
++    const sizes = new Map(Array.from(files, ([id, file]) => [id, file.size]));
++    for (const file of chosen) sizes.set(file.file_id, file.bytes);
++    if ([...sizes.values()].reduce((a, b) => a + b, 0) > 50 * 1024 ** 2) {
++      showToast({ message: '每条消息的附件合计最多 50 MB，请减少所选文件。', status: 'error' });
++      return;
++    }
++    for (const file of chosen) {
++      const item = attach(file, staged);
++      if (!item) return;
++      staged.set(item.file_id, item);
++    }
++    done();
++  }
++  return (
++    <Button disabled={!target.canAttach} onClick={apply}>
++      应用
++    </Button>
++  );
++}
++
++export default function MobileFileGallery({ onApply }: { onApply?: () => void }) {
++  const setFiles = useSetAtom(filesFamily(0));
++  const [manage, setManage] = useState(!onApply);
++  const [selected, setSelected] = useState<Map<string, TFile>>(() => new Map());
++  const [query, setQuery] = useState('');
++  const search = query.trim();
++  const pages = useInfiniteQuery<Page>({
++    queryKey: ['xwork-file-gallery', search],
++    queryFn: ({ pageParam }) => {
++      const params = new URLSearchParams({ q: search });
++      if (pageParam) params.set('after', pageParam);
++      return request.get('/api/files/gallery?' + params.toString());
++    },
++    getNextPageParam: (last) => last.next ?? undefined,
++    cacheTime: 0,
++    refetchOnWindowFocus: false,
++  });
++  const { deleteFiles } = useDeleteFilesFromTable(() => {
++    void pages.refetch();
++  });
++  const rows = pages.data?.pages.flatMap((page) => page.files) ?? [];
++  const chosen = [...selected.values()];
++  function toggle(file: TFile) {
++    setSelected((previous) => {
++      const next = new Map(previous);
++      if (next.has(file.file_id)) next.delete(file.file_id);
++      else next.set(file.file_id, file);
++      return next;
++    });
++  }
++  return (
++    <div className="flex min-h-0 flex-col gap-3">
++      <div className="flex items-center gap-2">
++        <FilterInput
++          inputId="gallery-search"
++          label="筛选文件"
++          value={query}
++          onChange={(e) => setQuery(e.target.value)}
++          surface="dialog"
++          containerClassName="min-w-0 flex-1"
++        />
++        {onApply && (
++          <Button
++            variant="outline"
++            onClick={() => {
++              setSelected(new Map());
++              setManage(!manage);
++            }}
++          >
++            {manage ? '返回选择' : '管理'}
++          </Button>
++        )}
++      </div>
++      {pages.isLoading ? (
++        <p role="status">正在加载…</p>
++      ) : rows.length > 0 ? (
++        <div className="xwork-file-gallery">
++          {rows.map((file) => (
++            <FileCard
++              key={file.file_id}
++              file={file}
++              selected={selected.has(file.file_id)}
++              toggle={() => toggle(file)}
++            />
++          ))}
++          {pages.hasNextPage && (
++            <Button
++              className="col-span-2"
++              variant="outline"
++              disabled={pages.isFetching}
++              onClick={() => pages.fetchNextPage()}
++            >
++              {pages.isFetchingNextPage ? '正在加载…' : '拉取更多'}
++            </Button>
++          )}
++        </div>
++      ) : (
++        !pages.isError && <p role="status">{search ? '没有匹配的文件' : '暂无文件'}</p>
++      )}
++      {pages.isError && (
++        <Button variant="outline" onClick={() => pages.refetch()}>
++          重新加载文件
++        </Button>
++      )}
++      {chosen.length > 0 && (
++        <div className="flex items-center justify-between gap-3">
++          <span aria-live="polite">已选 {chosen.length} 项</span>
++          {manage ? (
++            <Button
++              variant="destructive"
++              onClick={() => {
++                if (!window.confirm(`确定删除选中的 ${chosen.length} 个文件吗？`)) return;
++                deleteFiles({ files: chosen, setFiles });
++                setSelected(new Map());
++              }}
++            >
++              删除
++            </Button>
++          ) : (
++            onApply && <ApplyFiles chosen={chosen} done={onApply} />
++          )}
++        </div>
++      )}
++    </div>
++  );
++}
+diff --git a/client/src/components/Chat/Input/Files/MyFilesModal.spec.tsx b/client/src/components/Chat/Input/Files/MyFilesModal.spec.tsx
+index b253a82..31662ca 100644
+--- a/client/src/components/Chat/Input/Files/MyFilesModal.spec.tsx
++++ b/client/src/components/Chat/Input/Files/MyFilesModal.spec.tsx
+@@ -11,10 +11,7 @@ jest.mock('~/hooks', () => ({
+   useLocalize: () => (key: string) => key,
+ }));
+ 
+-jest.mock('./Table', () => ({
+-  columns: [],
+-  DataTable: () => <div data-testid="files-table" />,
+-}));
++jest.mock('./MobileFileGallery', () => () => <input placeholder="筛选文件" />);
+ 
+ function Harness({ trigger }: { trigger: HTMLElement }) {
+   const [open, setOpen] = useState(true);
+diff --git a/client/src/components/Chat/Input/Files/MyFilesModal.tsx b/client/src/components/Chat/Input/Files/MyFilesModal.tsx
+index f2680c2..76fcb61 100644
+--- a/client/src/components/Chat/Input/Files/MyFilesModal.tsx
++++ b/client/src/components/Chat/Input/Files/MyFilesModal.tsx
+@@ -1,56 +1,48 @@
+-import { useCallback, useRef } from 'react';
+-import { FileSources, FileContext } from 'librechat-data-provider';
++import { useRef } from 'react';
+ import { OGDialog, OGDialogContent, OGDialogHeader, OGDialogTitle } from '@librechat/client';
+-import type { TFile } from 'librechat-data-provider';
+-import { useGetFiles } from '~/data-provider';
+-import { DataTable, columns } from './Table';
++import MobileFileGallery from './MobileFileGallery';
+ import { useLocalize } from '~/hooks';
+ 
+ export function MyFilesModal({
+   open,
+   onOpenChange,
+   triggerRef,
++  onApply,
+ }: {
+   open: boolean;
+   onOpenChange: (open: boolean) => void;
++  onApply?: () => void;
+   triggerRef?: React.RefObject<HTMLElement | null>;
+ }) {
+   const localize = useLocalize();
+   const returnFocusRef = useRef<HTMLElement | null>(null);
+-
+-  const captureReturnFocus = useCallback(() => {
+-    const activeElement = document.activeElement;
+-    const canRestoreShortcutFocus =
+-      activeElement instanceof HTMLElement &&
+-      activeElement !== document.body &&
+-      activeElement.isConnected &&
+-      activeElement.closest('[inert]') == null &&
+-      activeElement.closest('[role="menu"]') == null;
+-    returnFocusRef.current = canRestoreShortcutFocus
+-      ? activeElement
+-      : (triggerRef?.current ?? null);
+-  }, [triggerRef]);
+-
+-  const { data: files = [] } = useGetFiles<TFile[]>({
+-    select: (files) =>
+-      files.map((file) => {
+-        file.context = file.context ?? FileContext.unknown;
+-        file.filterSource = file.source === FileSources.firebase ? FileSources.local : file.source;
+-        return file;
+-      }),
+-  });
+-
++  const heading = useRef<HTMLSpanElement>(null);
+   return (
+     <OGDialog open={open} onOpenChange={onOpenChange} triggerRef={returnFocusRef}>
+       <OGDialogContent
+         title={localize('com_nav_my_files')}
+-        onOpenAutoFocus={captureReturnFocus}
+         className="text-text-primary w-11/12 shadow-2xl"
++        onOpenAutoFocus={(event) => {
++          const active = document.activeElement;
++          returnFocusRef.current =
++            active instanceof HTMLElement &&
++            active !== document.body &&
++            active.isConnected &&
++            !active.closest('[inert], [role="menu"]')
++              ? active
++              : (triggerRef?.current ?? null);
++          event.preventDefault();
++          heading.current?.focus({ preventScroll: true });
++        }}
+       >
+         <OGDialogHeader>
+-          <OGDialogTitle>{localize('com_nav_my_files')}</OGDialogTitle>
++          <OGDialogTitle>
++            <span tabIndex={-1} ref={heading}>
++              {localize('com_nav_my_files')}
++            </span>
++          </OGDialogTitle>
+         </OGDialogHeader>
+-        <DataTable columns={columns} data={files} />
++        {open && <MobileFileGallery onApply={onApply} />}
+       </OGDialogContent>
+     </OGDialog>
+   );
+diff --git a/client/src/components/Chat/Input/TokenUsage/index.spec.tsx b/client/src/components/Chat/Input/TokenUsage/index.spec.tsx
+index a81475a..aafc2e0 100644
+--- a/client/src/components/Chat/Input/TokenUsage/index.spec.tsx
++++ b/client/src/components/Chat/Input/TokenUsage/index.spec.tsx
+@@ -104,6 +104,19 @@ describe('TokenUsage gauge', () => {
+     jest.clearAllMocks();
+   });
+ 
++  it('only displays the phone warning at 90 percent of a known context limit', () => {
++    mockStartupConfig.mockReturnValue(config({ balanceEnabled: false }));
++    mockTokenUsage.mockReturnValue(usage(179999));
++    const tree = (submitting = false) => (
++      <TokenUsage paletteMode index={0} conversation={conversation} isSubmitting={submitting} />
++    );
++    const { rerender } = render(tree());
++    expect(screen.queryByText(/上下文.*%/)).not.toBeInTheDocument();
++    mockTokenUsage.mockReturnValue(usage(180000));
++    rerender(tree(true));
++    expect(screen.getByText('上下文 90%')).toBeInTheDocument();
++  });
++
+   it('stays hidden on a fresh chat when balance is off', () => {
+     mockStartupConfig.mockReturnValue(config({ balanceEnabled: false }));
+     renderGauge();
+diff --git a/client/src/components/Chat/Input/TokenUsage/index.tsx b/client/src/components/Chat/Input/TokenUsage/index.tsx
+index 4bc083a..80e7070 100644
+--- a/client/src/components/Chat/Input/TokenUsage/index.tsx
++++ b/client/src/components/Chat/Input/TokenUsage/index.tsx
+@@ -1,4 +1,5 @@
+ import { memo } from 'react';
++import * as Ariakit from '@ariakit/react';
+ import { Spinner } from '@librechat/client';
+ import { useAtom, useAtomValue } from 'jotai';
+ import { Constants } from 'librechat-data-provider';
+@@ -20,7 +21,38 @@ import { contextBreakdownExpandedAtom } from './store';
+ import { formatTokens } from '~/utils';
+ import { useLocalize } from '~/hooks';
+ 
+-interface TokenUsageProps {
++interface MobileUsageProps {
++  paletteMode?: boolean;
++  open?: boolean;
++  setOpen?: (value: boolean) => void;
++}
++function MobileUsage({
++  open = false,
++  setOpen,
++  index,
++  children,
++}: MobileUsageProps & { index: number; children: React.ReactNode }) {
++  const store = Ariakit.useDialogStore({ open, setOpen });
++  return (
++    <Ariakit.Dialog
++      store={store}
++      unmountOnHide
++      aria-label="对话用量"
++      finalFocus={document.querySelector<HTMLElement>(
++        `[data-chat-pane="${index}"] [data-testid="composer-palette-button"]`,
++      )}
++      backdrop={<div className="fixed inset-0 z-[130] bg-black/40" />}
++      className="bg-surface-primary text-text-primary fixed inset-x-3 top-1/2 z-[131] max-h-[80dvh] -translate-y-1/2 overflow-auto rounded-xl p-4 shadow-lg"
++    >
++      <header className="mb-3 flex items-center justify-between">
++        <Ariakit.DialogHeading>对话用量</Ariakit.DialogHeading>
++        <Ariakit.DialogDismiss className="p-2">关闭</Ariakit.DialogDismiss>
++      </header>
++      {children}
++    </Ariakit.Dialog>
++  );
++}
++interface TokenUsageProps extends MobileUsageProps {
+   index: number;
+   conversation: TConversation | null;
+   isSubmitting: boolean;
+@@ -94,6 +126,9 @@ function TokenUsageIndicator({
+   currency,
+   langfuseConnectionAccess,
+   compactionEnabled,
++  paletteMode,
++  open,
++  setOpen,
+   balanceEnabled,
+ }: TokenUsageProps & {
+   showCost: boolean;
+@@ -115,7 +150,7 @@ function TokenUsageIndicator({
+   /** Without balance, hide until the branch has data — keeps a fresh,
+    *  message-less chat clean and lets the indicator animate into view once the
+    *  first tokens land. With balance, the card always has something to show. */
+-  if (!hasContext && !balanceEnabled) {
++  if (!paletteMode && !hasContext && !balanceEnabled) {
+     return null;
+   }
+ 
+@@ -134,6 +169,44 @@ function TokenUsageIndicator({
+     ? localize('com_ui_context_compacting')
+     : usageAriaLabel;
+ 
++  const card = (
++    <div className="space-y-3" data-testid="token-usage-card">
++      {!hasContext && !balanceEnabled && <p>当前对话暂无用量记录。</p>}
++      {hasContext && (
++        <ContextCard
++          view={view}
++          conversationId={conversationId}
++          isSubmitting={isSubmitting}
++          showCost={showCost}
++          currency={currency}
++          langfuseConnectionAccess={langfuseConnectionAccess}
++          compaction={compaction}
++          compactionAvailable={compactionAvailable}
++        />
++      )}
++      {balanceEnabled && (
++        <Balance className={hasContext ? 'border-border-light border-t pt-3' : undefined} />
++      )}
++    </div>
++  );
++  if (paletteMode)
++    return (
++      <>
++        {hasMax && view.percent >= 90 && (
++          <button
++            type="button"
++            className="text-status-warning px-1 text-xs"
++            onClick={() => setOpen?.(true)}
++            aria-label={ariaLabel}
++          >
++            上下文 {Math.round(view.percent)}%
++          </button>
++        )}
++        <MobileUsage index={index} open={open} setOpen={setOpen}>
++          {card}
++        </MobileUsage>
++      </>
++    );
+   return (
+     <UsagePopover
+       resetKey={conversationId}
+@@ -158,32 +231,28 @@ function TokenUsageIndicator({
+         )
+       }
+     >
+-      <div className="space-y-3" data-testid="token-usage-card">
+-        {hasContext && (
+-          <ContextCard
+-            view={view}
+-            conversationId={conversationId}
+-            isSubmitting={isSubmitting}
+-            showCost={showCost}
+-            currency={currency}
+-            langfuseConnectionAccess={langfuseConnectionAccess}
+-            compaction={compaction}
+-            compactionAvailable={compactionAvailable}
+-          />
+-        )}
+-        {balanceEnabled && (
+-          <Balance className={hasContext ? 'border-border-light border-t pt-3' : undefined} />
+-        )}
+-      </div>
++      {card}
+     </UsagePopover>
+   );
+ }
+ 
+ /** The gauge for a deployment that turned context usage off but meters credits:
+  *  its ring is the share of the balance allotment spent. */
+-function BalanceIndicator({ conversationId }: { conversationId: string }) {
++function BalanceIndicator({
++  conversationId,
++  paletteMode,
++  index,
++  open,
++  setOpen,
++}: MobileUsageProps & { conversationId: string; index: number }) {
+   const localize = useLocalize();
+   const { state, currency } = useBalanceSummary();
++  if (paletteMode)
++    return (
++      <MobileUsage index={index} open={open} setOpen={setOpen}>
++        <BalanceSummary state={state} currency={currency} />
++      </MobileUsage>
++    );
+   if (state.status === 'empty') {
+     return null;
+   }
+@@ -236,7 +305,7 @@ const TokenUsage = memo(function TokenUsage(props: TokenUsageProps) {
+   const balanceEnabled = startupConfig.balance?.enabled === true;
+   if (startupConfig.interface?.contextUsage === false) {
+     return balanceEnabled ? (
+-      <BalanceIndicator conversationId={props.conversation?.conversationId ?? ''} />
++      <BalanceIndicator {...props} conversationId={props.conversation?.conversationId ?? ''} />
+     ) : null;
+   }
+   return (
+diff --git a/client/src/components/Conversations/ChatFilterMenu.tsx b/client/src/components/Conversations/ChatFilterMenu.tsx
+index 506b379..58a00dd 100644
+--- a/client/src/components/Conversations/ChatFilterMenu.tsx
++++ b/client/src/components/Conversations/ChatFilterMenu.tsx
+@@ -2,7 +2,7 @@ import { memo, useCallback, useId, useMemo, useRef, useState } from 'react';
+ import * as Ariakit from '@ariakit/react';
+ import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+ import { BookmarkFilledIcon, BookmarkIcon } from '@radix-ui/react-icons';
+-import { TooltipAnchor, buttonVariants, usePopoverZIndex } from '@librechat/client';
++import { TooltipAnchor, buttonVariants, useMediaQuery, usePopoverZIndex } from '@librechat/client';
+ import { alternateName, PermissionTypes, Permissions } from 'librechat-data-provider';
+ import {
+   Archive,
+@@ -153,11 +153,24 @@ const PropertyRow = ({
+ }: PropertyRowProps) => {
+   const zIndex = usePopoverZIndex();
+   const submenuSide = inlineSide(useDirection(), 'end');
++  const narrow = useMediaQuery('(max-width: 767px)');
++  const trigger = useRef<HTMLDivElement>(null);
++  const [open, setOpen] = useState(false);
++  const localize = useLocalize();
++  const anchor = () => {
++    const rect = trigger.current?.closest('[role="menu"]')?.getBoundingClientRect();
++    return rect ? { x: rect.left, y: rect.top, width: rect.width, height: 0 } : null;
++  };
+ 
+   return (
+-    <Ariakit.MenuProvider placement={`${submenuSide}-start`} focusLoop={true}>
++    <Ariakit.MenuProvider
++      open={open}
++      setOpen={setOpen}
++      placement={narrow ? 'bottom-start' : `${submenuSide}-start`}
++      focusLoop={true}
++    >
+       <Ariakit.MenuButton
+-        render={<Ariakit.MenuItem />}
++        render={<Ariakit.MenuItem ref={trigger} />}
+         data-testid={testId}
+         className={rowClassName}
+       >
+@@ -176,14 +189,31 @@ const PropertyRow = ({
+       </Ariakit.MenuButton>
+       <Ariakit.Menu
+         portal={true}
+-        gutter={4}
+-        shift={-8}
++        gutter={narrow ? 0 : 4}
++        shift={narrow ? 0 : -8}
++        getAnchorRect={narrow ? anchor : undefined}
++        data-xwork-filter-panel={narrow || undefined}
++        sameWidth={narrow}
++        flip={!narrow}
++        slide={true}
+         unmountOnHide={true}
+-        initialFocus={initialFocus}
++        initialFocus={narrow ? undefined : initialFocus}
+         /** Portaled beside modal dialog layers, which disable pointer events on body. */
+         className="popover-ui pointer-events-auto max-w-72 min-w-48"
+-        style={{ zIndex }}
++        style={{
++          zIndex,
++          ...(narrow && { maxHeight: 'var(--popover-available-height)', overflowY: 'auto' }),
++        }}
+       >
++        {narrow && (
++          <Ariakit.MenuItem
++            hideOnClick={false}
++            onClick={() => setOpen(false)}
++            className={itemClassName}
++          >
++            ‹ {localize('com_ui_go_back')}
++          </Ariakit.MenuItem>
++        )}
+         {children}
+       </Ariakit.Menu>
+     </Ariakit.MenuProvider>
+@@ -883,6 +913,7 @@ const ChatFilterMenu = () => {
+       />
+       <Ariakit.Menu
+         id={menuId}
++        data-xwork-filter-panel
+         portal={true}
+         gutter={8}
+         unmountOnHide={true}
+diff --git a/client/src/components/Conversations/ImportSharedChat.tsx b/client/src/components/Conversations/ImportSharedChat.tsx
+new file mode 100644
+index 0000000..9b1713f
+--- /dev/null
++++ b/client/src/components/Conversations/ImportSharedChat.tsx
+@@ -0,0 +1,219 @@
++import { useEffect, useId, useRef, useState } from 'react';
++import { useNavigate } from 'react-router-dom';
++import { Link2 } from 'lucide-react';
++import { apiBaseUrl, request } from 'librechat-data-provider';
++import {
++  Button,
++  Input,
++  Label,
++  OGDialog,
++  OGDialogContent,
++  OGDialogDescription,
++  OGDialogTitle,
++  OGDialogTrigger,
++  useToastContext,
++} from '@librechat/client';
++import { useGetStartupConfig, useUploadConversationsMutation } from '~/data-provider';
++import { getChatGPTShareId, getSharedChatPath } from '~/utils/share';
++import { useLocalize } from '~/hooks';
++
++type SharedTranscript = {
++  title: string;
++  conversationId: string;
++  messages: { messageId: string; isCreatedByUser: boolean; text: string }[];
++};
++
++function ImportDialog({ close }: { close: () => void }) {
++  const localize = useLocalize();
++  const navigate = useNavigate();
++  const { showToast } = useToastContext();
++  const fieldId = useId();
++  const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
++  const title = useRef<HTMLHeadingElement>(null);
++  const pending = useRef<AbortController | null>(null);
++  const [loading, setLoading] = useState(false);
++  const [error, setError] = useState('');
++  const [preview, setPreview] = useState<SharedTranscript | null>(null);
++  const upload = useUploadConversationsMutation({
++    onSuccess: () => {
++      showToast({ message: localize('com_ui_import_conversation_success'), status: 'success' });
++      close();
++    },
++    onError: () => setError(localize('com_ui_import_conversation_error')),
++  });
++
++  useEffect(() => {
++    const viewport = window.visualViewport;
++    if (!dialog || !viewport) return;
++    const resize = () => {
++      if (Math.abs(viewport.scale - 1) > 0.01) return;
++      dialog.style.top = `${viewport.offsetTop + viewport.height / 2}px`;
++      dialog.style.maxHeight = `${Math.max(0, viewport.height - 24)}px`;
++    };
++    resize();
++    viewport?.addEventListener('resize', resize);
++    viewport?.addEventListener('scroll', resize);
++    return () => {
++      viewport?.removeEventListener('resize', resize);
++      viewport?.removeEventListener('scroll', resize);
++    };
++  }, [dialog]);
++
++  useEffect(() => () => pending.current?.abort(), []);
++
++  async function openLink(value: string) {
++    const path = getSharedChatPath(value);
++    if (path) {
++      navigate(path);
++      return;
++    }
++    const shareId = getChatGPTShareId(value);
++    if (!shareId) {
++      setError(localize('com_ui_import_chat_invalid'));
++      return;
++    }
++    if (pending.current) return;
++    const controller = new AbortController();
++    pending.current = controller;
++    setLoading(true);
++    setError('');
++    try {
++      const data: SharedTranscript = await request.post(
++        `${apiBaseUrl()}/api/convos/chatgpt/preview`,
++        { shareId },
++        { signal: controller.signal },
++      );
++      if (!controller.signal.aborted) {
++        setPreview(data);
++        title.current?.focus({ preventScroll: true });
++      }
++    } catch {
++      if (!controller.signal.aborted) setError(localize('com_ui_import_chat_unavailable'));
++    } finally {
++      pending.current = null;
++      if (!controller.signal.aborted) setLoading(false);
++    }
++  }
++
++  function save() {
++    if (!preview || upload.isLoading) return;
++    setError('');
++    const data = new FormData();
++    data.append(
++      'file',
++      new Blob([JSON.stringify(preview)], { type: 'application/json' }),
++      'conversation.json',
++    );
++    upload.mutate(data);
++  }
++
++  return (
++    <OGDialogContent
++      ref={setDialog}
++      className="w-11/12 max-w-md"
++      onOpenAutoFocus={(event) => {
++        if (window.matchMedia('(pointer: coarse)').matches) {
++          event.preventDefault();
++          title.current?.focus({ preventScroll: true });
++        }
++      }}
++    >
++      <OGDialogTitle ref={title} tabIndex={-1} className="pe-6">
++        {preview?.title || localize('com_ui_import_chat_link')}
++      </OGDialogTitle>
++      <OGDialogDescription>
++        {preview
++          ? localize('com_ui_import_chat_count', { 0: preview.messages.length })
++          : localize('com_ui_import_chat_hint')}
++      </OGDialogDescription>
++      {preview ? (
++        <>
++          <div
++            tabIndex={0}
++            className="border-border-light max-h-64 space-y-3 overflow-y-auto rounded-lg border p-3"
++          >
++            {preview.messages.map((turn) => (
++              <div key={turn.messageId}>
++                <strong className="text-sm">
++                  {turn.isCreatedByUser ? localize('com_ui_user') : 'ChatGPT'}
++                </strong>
++                <p className="text-sm break-words whitespace-pre-wrap">{turn.text}</p>
++              </div>
++            ))}
++          </div>
++          <div className="flex justify-end gap-2">
++            <Button
++              variant="outline"
++              disabled={upload.isLoading}
++              onClick={() => {
++                setPreview(null);
++                setError('');
++              }}
++            >
++              {localize('com_ui_back')}
++            </Button>
++            <Button disabled={upload.isLoading} onClick={save}>
++              {localize('com_ui_import')}
++            </Button>
++          </div>
++        </>
++      ) : (
++        <form
++          className="space-y-3"
++          onSubmit={(event) => {
++            event.preventDefault();
++            void openLink(String(new FormData(event.currentTarget).get('link') ?? ''));
++          }}
++        >
++          <Label htmlFor={fieldId}>{localize('com_ui_shared_link')}</Label>
++          <Input
++            id={fieldId}
++            name="link"
++            type="text"
++            inputMode="url"
++            autoComplete="off"
++            autoCapitalize="none"
++            spellCheck={false}
++            required
++            readOnly={loading}
++            className="text-base"
++            aria-invalid={Boolean(error)}
++            aria-describedby={error ? `${fieldId}-error` : undefined}
++            onChange={() => setError('')}
++          />
++          <div className="flex justify-end">
++            <Button type="submit" disabled={loading}>
++              {localize(loading ? 'com_ui_loading' : 'com_ui_preview')}
++            </Button>
++          </div>
++        </form>
++      )}
++      {error && (
++        <p id={`${fieldId}-error`} role="alert" className="text-text-warning text-sm">
++          {error}
++        </p>
++      )}
++    </OGDialogContent>
++  );
++}
++
++export default function ImportSharedChat() {
++  const { data: config } = useGetStartupConfig();
++  const localize = useLocalize();
++  const [open, setOpen] = useState(false);
++  if (!config?.sharedLinksEnabled) return null;
++  return (
++    <OGDialog open={open} onOpenChange={setOpen}>
++      <OGDialogTrigger asChild>
++        <button
++          type="button"
++          className="text-text-secondary hover:bg-surface-hover mx-3 mb-1 flex shrink-0 items-center gap-2 rounded-lg px-2 py-2 text-sm"
++        >
++          <Link2 className="size-4" aria-hidden="true" />
++          {localize('com_ui_import_chat_link')}
++        </button>
++      </OGDialogTrigger>
++      {open && <ImportDialog close={() => setOpen(false)} />}
++    </OGDialog>
++  );
++}
+diff --git a/client/src/components/Nav/AccountSettings.tsx b/client/src/components/Nav/AccountSettings.tsx
+index 8907a15..5e7e1b8 100644
+--- a/client/src/components/Nav/AccountSettings.tsx
++++ b/client/src/components/Nav/AccountSettings.tsx
+@@ -22,6 +22,7 @@ import { useAuthContext } from '~/hooks/AuthContext';
+ import { openInNewTab, policyUrls } from '~/utils';
+ import { settingsOpenAtom } from './Settings';
+ import { useLocalize } from '~/hooks';
++import { PwaRefreshItem, useMobilePwa } from '~/hooks/Input/usePwaRefresh';
+ import store from '~/store';
+ 
+ function HelpSubmenu({
+@@ -99,6 +100,7 @@ function HelpSubmenu({
+ }
+ 
+ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
++  const mobilePwa = useMobilePwa();
+   const localize = useLocalize();
+   const { user, logout } = useAuthContext();
+   const { data: startupConfig } = useGetStartupConfig();
+@@ -116,7 +118,7 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
+     <Menu.MenuProvider placement={collapsed ? `${railSide}-end` : undefined}>
+       <Menu.MenuButton
+         ref={accountSettingsButtonRef}
+-        aria-label={localize('com_nav_account_settings')}
++        aria-label={mobilePwa ? '更多' : localize('com_nav_account_settings')}
+         data-testid="nav-user"
+         className={
+           collapsed
+@@ -174,6 +176,7 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
+           <Files className="icon-md" aria-hidden="true" />
+           {localize('com_nav_my_files')}
+         </Menu.MenuItem>
++        {mobilePwa && <PwaRefreshItem />}
+         <Menu.MenuItem
+           onClick={() => setShowSettings(true)}
+           className="select-item text-sm"
+diff --git a/client/src/components/UnifiedSidebar/ConversationsSection.tsx b/client/src/components/UnifiedSidebar/ConversationsSection.tsx
+index 0b2b123..6110248 100644
+--- a/client/src/components/UnifiedSidebar/ConversationsSection.tsx
++++ b/client/src/components/UnifiedSidebar/ConversationsSection.tsx
+@@ -25,6 +25,7 @@ import {
+ } from '~/hooks';
+ import { chatFacetParamsAtom, useFreshLocalDay } from '~/components/Conversations/facets';
+ import ProjectsSection from '~/components/Conversations/ProjectsSection';
++import ImportSharedChat from '~/components/Conversations/ImportSharedChat';
+ import ChatFilterMenu from '~/components/Conversations/ChatFilterMenu';
+ import PinnedSection from '~/components/Conversations/PinnedSection';
+ import ProjectNamesProvider from '~/Providers/ProjectNamesContext';
+@@ -224,6 +225,7 @@ const ConversationsSection = memo(() => {
+         role="region"
+         aria-label={localize('com_ui_chat_history')}
+       >
++        {isAuthenticated && <ImportSharedChat />}
+         {/* The search field owns this row alone; filtering and ordering moved beside the
+           Chats heading, where the list they act on is labelled. On mobile the field
+           itself lives in the drawer's bottom bar, within thumb reach. */}
+diff --git a/client/src/components/UnifiedSidebar/ExpandedPanel.tsx b/client/src/components/UnifiedSidebar/ExpandedPanel.tsx
+index d3971fa..14e1763 100644
+--- a/client/src/components/UnifiedSidebar/ExpandedPanel.tsx
++++ b/client/src/components/UnifiedSidebar/ExpandedPanel.tsx
+@@ -1,4 +1,5 @@
+ import { memo, useCallback, Suspense } from 'react';
++import ThemeToggle from './ThemeToggle';
+ import { SquarePen } from 'lucide-react';
+ import { useLocation } from 'react-router-dom';
+ import { Skeleton, Sidebar, Button, TooltipAnchor } from '@librechat/client';
+@@ -195,6 +196,7 @@ function ExpandedPanel({
+       </div>
+ 
+       <div className="mt-auto">
++        <ThemeToggle />
+         <Suspense fallback={<Skeleton className="h-9 w-9 rounded-lg" />}>
+           <AccountSettings collapsed />
+         </Suspense>
+diff --git a/client/src/components/UnifiedSidebar/ThemeToggle.tsx b/client/src/components/UnifiedSidebar/ThemeToggle.tsx
+new file mode 100644
+index 0000000..be6faba
+--- /dev/null
++++ b/client/src/components/UnifiedSidebar/ThemeToggle.tsx
+@@ -0,0 +1,19 @@
++import { useContext } from 'react';
++import { Moon, Sun } from 'lucide-react';
++import { IconButton, ThemeContext } from '@librechat/client';
++
++export default function ThemeToggle() {
++  const { resolvedMode, highContrast, setTheme } = useContext(ThemeContext);
++  const next = resolvedMode === 'dark' ? 'light' : 'dark';
++  const label = next === 'dark' ? '切换到深色模式' : '切换到浅色模式';
++  return (
++    <IconButton
++      label={label}
++      title={label}
++      size="md"
++      onClick={() => setTheme(highContrast ? 'high-contrast-' + next : next)}
++    >
++      {next === 'dark' ? <Moon className="size-5" /> : <Sun className="size-5" />}
++    </IconButton>
++  );
++}
+diff --git a/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx b/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx
+index de1a9a5..4d51ad5 100644
+--- a/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx
++++ b/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx
+@@ -256,69 +256,63 @@ function UnifiedSidebar({
+       }}
+       inert={!expanded ? '' : undefined}
+     >
+-      <SidebarChatProvider>
+-        <ActivePanelProvider>
+-          <MobileHeader
+-            links={links}
+-            expanded={expanded}
+-            onClose={handleCollapse}
+-            onNewChat={handleCollapse}
+-            switchToHistory={switchToHistory}
+-            onLeaveInsights={handleLeaveInsights}
+-            routeActiveId={isInsightsRoute ? 'insights' : undefined}
+-          />
+-          {/* Above the panel rather than inside it: the marketplace is a
++      <ActivePanelProvider>
++        <MobileHeader
++          links={links}
++          expanded={expanded}
++          onClose={handleCollapse}
++          onNewChat={handleCollapse}
++          switchToHistory={switchToHistory}
++          onLeaveInsights={handleLeaveInsights}
++          routeActiveId={isInsightsRoute ? 'insights' : undefined}
++        />
++        {/* Above the panel rather than inside it: the marketplace is a
+               destination like the panels themselves, not a row of whichever
+               list happens to be showing, so it stays put while they change and
+               does not scroll away with the chats. */}
+-          <div className="shrink-0 px-3 pt-2 empty:hidden">
+-            <AgentMarketplaceButton layout="row" onNavigate={handleCollapse} />
+-          </div>
+-          <nav id="chat-history-nav" className="bg-surface-sidebar min-h-0 flex-1 overflow-hidden">
+-            <SidePanelNav links={links} />
+-          </nav>
+-          <MobileShortcutTargets
+-            links={links}
+-            onLeaveInsights={handleLeaveInsights}
+-            routeActiveId={isInsightsRoute ? 'insights' : undefined}
+-          />
+-          <MobileBottomBar links={links} />
+-        </ActivePanelProvider>
+-      </SidebarChatProvider>
++        <div className="shrink-0 px-3 pt-2 empty:hidden">
++          <AgentMarketplaceButton layout="row" onNavigate={handleCollapse} />
++        </div>
++        <nav id="chat-history-nav" className="bg-surface-sidebar min-h-0 flex-1 overflow-hidden">
++          <SidePanelNav links={links} />
++        </nav>
++        <MobileShortcutTargets
++          links={links}
++          onLeaveInsights={handleLeaveInsights}
++          routeActiveId={isInsightsRoute ? 'insights' : undefined}
++        />
++        <MobileBottomBar links={links} />
++      </ActivePanelProvider>
+     </div>
+   ) : (
+-    <SidebarChatProvider>
+-      <ActivePanelProvider>
+-        <aside
+-          className="relative flex h-full shrink-0 overflow-hidden"
+-          style={{
+-            width: pxToRem(panelExpanded ? sidebarWidth : COLLAPSED_WIDTH),
+-            minWidth: panelExpanded
+-              ? `min(${pxToRem(EXPANDED_MIN)}, 40%)`
+-              : pxToRem(COLLAPSED_WIDTH),
+-            maxWidth: panelExpanded ? '40%' : pxToRem(COLLAPSED_WIDTH),
+-            transition: isResizing
+-              ? 'none'
+-              : `width ${TRANSITION_MS}ms ${EASING}, min-width ${TRANSITION_MS}ms ${EASING}, max-width ${TRANSITION_MS}ms ${EASING}`,
+-          }}
+-          aria-label={localize('com_nav_control_panel')}
+-        >
+-          <Sidebar
+-            links={links}
+-            expanded={panelExpanded}
+-            width={resizeNow}
+-            minWidth={panelExpanded ? resizeMin : COLLAPSED_WIDTH}
+-            maxWidth={panelExpanded ? resizeMax : COLLAPSED_WIDTH}
+-            onCollapse={handleCollapse}
+-            onExpand={handlePanelExpand}
+-            onLeaveInsights={handleLeaveInsights}
+-            switchToHistory={switchToHistory}
+-            onResizeStart={handleResizeStart}
+-            onResizeKeyboard={handleResizeKeyboard}
+-          />
+-        </aside>
+-      </ActivePanelProvider>
+-    </SidebarChatProvider>
++    <ActivePanelProvider>
++      <aside
++        className="relative flex h-full shrink-0 overflow-hidden"
++        style={{
++          width: pxToRem(panelExpanded ? sidebarWidth : COLLAPSED_WIDTH),
++          minWidth: panelExpanded ? `min(${pxToRem(EXPANDED_MIN)}, 40%)` : pxToRem(COLLAPSED_WIDTH),
++          maxWidth: panelExpanded ? '40%' : pxToRem(COLLAPSED_WIDTH),
++          transition: isResizing
++            ? 'none'
++            : `width ${TRANSITION_MS}ms ${EASING}, min-width ${TRANSITION_MS}ms ${EASING}, max-width ${TRANSITION_MS}ms ${EASING}`,
++        }}
++        aria-label={localize('com_nav_control_panel')}
++      >
++        <Sidebar
++          links={links}
++          expanded={panelExpanded}
++          width={resizeNow}
++          minWidth={panelExpanded ? resizeMin : COLLAPSED_WIDTH}
++          maxWidth={panelExpanded ? resizeMax : COLLAPSED_WIDTH}
++          onCollapse={handleCollapse}
++          onExpand={handlePanelExpand}
++          onLeaveInsights={handleLeaveInsights}
++          switchToHistory={switchToHistory}
++          onResizeStart={handleResizeStart}
++          onResizeKeyboard={handleResizeKeyboard}
++        />
++      </aside>
++    </ActivePanelProvider>
+   );
+ 
+   const closeFiles = useCallback(
+@@ -334,16 +328,24 @@ function UnifiedSidebar({
+   );
+ 
+   return (
+-    <>
++    <SidebarChatProvider>
+       {sidebarContent}
+       {showFiles && (
+         <MyFilesModal
+           open={showFiles}
+           onOpenChange={closeFiles}
++          onApply={
++            isSmallScreen && location.pathname.startsWith('/c/')
++              ? () => {
++                  closeFiles(false);
++                  handleCollapse();
++                }
++              : undefined
++          }
+           triggerRef={filesDialogTrigger ?? undefined}
+         />
+       )}
+-    </>
++    </SidebarChatProvider>
+   );
+ }
+ 
+diff --git a/client/src/components/UnifiedSidebar/mobile/BottomBar.tsx b/client/src/components/UnifiedSidebar/mobile/BottomBar.tsx
+index ee3282c..cda753d 100644
+--- a/client/src/components/UnifiedSidebar/mobile/BottomBar.tsx
++++ b/client/src/components/UnifiedSidebar/mobile/BottomBar.tsx
+@@ -3,8 +3,8 @@ import { useRecoilValue } from 'recoil';
+ import type { NavLink } from '~/common';
+ import { useActivePanel, resolveActivePanel, DEFAULT_PANEL } from '~/Providers';
+ import SearchBar from '~/components/Nav/SearchBar';
+-import { cn } from '~/utils';
+ import store from '~/store';
++import ThemeToggle from '../ThemeToggle';
+ 
+ /**
+  * Search, in reach of a thumb. A flex footer rather than an overlay, so the
+@@ -21,17 +21,16 @@ function BottomBar({ links }: { links: NavLink[] }) {
+   /** Searching messages only means anything from the conversation list. */
+   const showSearch = search.enabled === true && resolveActivePanel(active, links) === DEFAULT_PANEL;
+ 
+-  /** Without search the footer shrinks to the bottom safe-area inset alone, so
+-   *  the panel content still stops above the home indicator. */
+   return (
+     <div
+-      className={cn('flex shrink-0 items-center', showSearch && 'px-3 pt-2')}
++      className="flex shrink-0 items-center gap-2 px-3 pt-2"
+       style={{
+         paddingBottom: showSearch
+           ? 'calc(0.75rem + env(safe-area-inset-bottom, 0px))'
+           : 'env(safe-area-inset-bottom, 0px)',
+       }}
+     >
++      <ThemeToggle />
+       {showSearch && (
+         <div className="min-w-0 flex-1">
+           <SearchBar isSmallScreen={true} />
+diff --git a/client/src/components/UnifiedSidebar/mobile/__tests__/BottomBar.spec.tsx b/client/src/components/UnifiedSidebar/mobile/__tests__/BottomBar.spec.tsx
+index 88e7091..9936716 100644
+--- a/client/src/components/UnifiedSidebar/mobile/__tests__/BottomBar.spec.tsx
++++ b/client/src/components/UnifiedSidebar/mobile/__tests__/BottomBar.spec.tsx
+@@ -40,28 +40,26 @@ describe('mobile bottom bar', () => {
+ 
+   /** New chat moved to the header strip: repeated under every panel it was a
+    *  second, larger copy of a destination the panel has nothing to do with. */
+-  it('carries search and nothing else', () => {
++  it('shows search and the theme toggle in conversations', () => {
+     renderBar();
+ 
+     expect(screen.getByTestId('search-bar')).toBeInTheDocument();
++    expect(screen.getByRole('button', { name: /切换到.*色模式/ })).toBeInTheDocument();
+     expect(screen.queryByTestId('nav-new-chat-fab')).not.toBeInTheDocument();
+   });
+ 
+-  /** Searching messages only means anything from the conversation list. What
+-   *  remains is an empty spacer for the bottom safe-area inset, so the panel
+-   *  above still stops short of the home indicator. */
+-  it('stands down to the safe-area spacer on a panel that has nothing to search', () => {
++  it('keeps the theme toggle on panels without search', () => {
+     activePanel.active = 'prompts';
+-    const { container } = renderBar();
++    renderBar();
+ 
+     expect(screen.queryByTestId('search-bar')).not.toBeInTheDocument();
+-    expect(container.firstElementChild).toBeEmptyDOMElement();
++    expect(screen.getByRole('button', { name: /切换到.*色模式/ })).toBeInTheDocument();
+   });
+ 
+-  it('stands down to the safe-area spacer where the deployment has search off', () => {
+-    const { container } = renderBar(false);
++  it('keeps the theme toggle when the deployment has search off', () => {
++    renderBar(false);
+ 
+     expect(screen.queryByTestId('search-bar')).not.toBeInTheDocument();
+-    expect(container.firstElementChild).toBeEmptyDOMElement();
++    expect(screen.getByRole('button', { name: /切换到.*色模式/ })).toBeInTheDocument();
+   });
+ });
+diff --git a/client/src/hooks/Chat/services.ts b/client/src/hooks/Chat/services.ts
+index 46d26b8..b3a4639 100644
+--- a/client/src/hooks/Chat/services.ts
++++ b/client/src/hooks/Chat/services.ts
+@@ -21,6 +21,7 @@ import { useAgentsMapContext } from '~/Providers/AgentsMapContext';
+ import { useChatSettings } from '~/Providers/ChatSettingsContext';
+ import useCodeWorkspace from '~/hooks/Agents/useCodeWorkspace';
+ import { cancelUploads } from '~/hooks/Files/useFileHandling';
++import { managedSpec, searchChoice, searchKey } from './xworkSearch';
+ import useUserKey from '~/hooks/Input/useUserKey';
+ import { isTargetReady } from './ask/guards';
+ 
+@@ -75,7 +76,13 @@ export default function useTurnServices({
+     modelSpecs: config.modelSpecs,
+     getEndpointsConfig: () => queryClient.getQueryData<TEndpointsConfig>([QueryKeys.endpoints]),
+     agentsMap,
+-    getEphemeralAgent,
++    getEphemeralAgent: (id) => {
++      const original = getEphemeralAgent(id);
++      const spec = managedSpec(conversation, config.modelSpecs);
++      if (!auth.user || !spec) return original;
++      const enabled = searchChoice(searchKey(auth.user.id, id, index)) ?? spec.webSearch ?? false;
++      return { ...original, web_search: enabled };
++    },
+     getUserKey: getExpiry,
+     getRouteProjectId: getRouteChatProjectId,
+     canSubmit: (submitted) => {
+diff --git a/client/src/hooks/Chat/xworkSearch.ts b/client/src/hooks/Chat/xworkSearch.ts
+new file mode 100644
+index 0000000..6fe3114
+--- /dev/null
++++ b/client/src/hooks/Chat/xworkSearch.ts
+@@ -0,0 +1,56 @@
++import { useSyncExternalStore } from 'react';
++import type { TConversation, TModelSpec } from 'librechat-data-provider';
++import { getNewConversationDraftRevision } from '~/utils/drafts';
++
++export function managedSpec(conversation: TConversation | null, specs?: TModelSpec[]) {
++  return specs?.find(
++    (spec) =>
++      spec.preset?.agent_id?.startsWith('agent_xwork_chat_') &&
++      (conversation?.agent_id
++        ? spec.preset.agent_id === conversation.agent_id
++        : spec.name === conversation?.spec),
++  );
++}
++
++export function searchKey(userId: string, conversationId: string, index: number) {
++  const id =
++    !conversationId || conversationId === 'new'
++      ? 'draft:' + getNewConversationDraftRevision(index)
++      : conversationId;
++  return 'xwork:search:' + userId + ':' + id;
++}
++
++const changes = new EventTarget();
++const memory = new Map<string, boolean>();
++function storageFor(key: string) {
++  return key.includes(':draft:') ? sessionStorage : localStorage;
++}
++export function searchChoice(key: string) {
++  try {
++    const value = storageFor(key).getItem(key);
++    if (value !== null) return value === '1';
++  } catch {
++    /* Storage may be restricted. */
++  }
++  return memory.get(key);
++}
++export function saveSearch(key: string, enabled: boolean) {
++  try {
++    storageFor(key).setItem(key, enabled ? '1' : '0');
++  } catch {
++    /* Keep the live choice. */
++  }
++  memory.set(key, enabled);
++  changes.dispatchEvent(new Event('change'));
++}
++function subscribe(listener: () => void) {
++  changes.addEventListener('change', listener);
++  window.addEventListener('storage', listener);
++  return () => {
++    changes.removeEventListener('change', listener);
++    window.removeEventListener('storage', listener);
++  };
++}
++export function useSearchChoice(key: string, fallback: boolean) {
++  return useSyncExternalStore(subscribe, () => searchChoice(key) ?? fallback);
++}
+diff --git a/client/src/hooks/Files/__tests__/useFileHandling.test.ts b/client/src/hooks/Files/__tests__/useFileHandling.test.ts
+index 467b149..d1cd1c0 100644
+--- a/client/src/hooks/Files/__tests__/useFileHandling.test.ts
++++ b/client/src/hooks/Files/__tests__/useFileHandling.test.ts
+@@ -682,14 +682,14 @@ describe('useFileHandling', () => {
+       expect(mockMutate).toHaveBeenCalledTimes(1);
+     });
+ 
+-    it('rejects an image still at the individual size limit after resizing', async () => {
++    it('rejects an image still above the individual size limit after resizing', async () => {
+       jest.useFakeTimers();
+       try {
+         mockFileConfig = mergeFileConfig({
+           endpoints: { default: { fileSizeLimit: 5 } },
+         });
+         const originalFile = makeSizedFile('photo.jpg', 'image/jpeg', 6 * megabyte);
+-        const resizedFile = makeSizedFile('photo.jpg', 'image/jpeg', 5 * megabyte);
++        const resizedFile = makeSizedFile('photo.jpg', 'image/jpeg', 5 * megabyte + 1);
+         mockResizeImageIfNeeded.mockResolvedValueOnce({ file: resizedFile, resized: true });
+         const useFileHandling = await loadHook();
+         const { result } = renderHook(() => useFileHandling());
+@@ -753,6 +753,23 @@ describe('useFileHandling', () => {
+       }
+     });
+ 
++    it('accepts exactly 50 MiB and rejects an entire selection one byte over before uploading', async () => {
++      mockFileConfig = mergeFileConfig({
++        endpoints: { default: { fileSizeLimit: 50, totalSizeLimit: 50 } },
++      });
++      const useFileHandling = await loadHook();
++      const { result } = renderHook(() => useFileHandling());
++      const exact = makeSizedFile('large.zip', 'application/zip', 50 * megabyte);
++      await act(async () => {
++        await result.current.handleFiles([exact, makeSizedFile('tiny.txt', 'text/plain', 1)]);
++      });
++      expect(mockMutate).not.toHaveBeenCalled();
++      await act(async () => {
++        await result.current.handleFiles([exact]);
++      });
++      expect(mockMutate).toHaveBeenCalledTimes(1);
++    });
++
+     it('names every oversized file it skipped', async () => {
+       jest.useFakeTimers();
+       try {
+@@ -762,7 +779,7 @@ describe('useFileHandling', () => {
+         const batch = [
+           makeSizedFile('huge.txt', 'text/plain', 21 * megabyte),
+           makeSizedFile('small.txt', 'text/plain', 1 * megabyte),
+-          makeSizedFile('massive.txt', 'text/plain', 40 * megabyte),
++          makeSizedFile('massive.txt', 'text/plain', 22 * megabyte),
+         ];
+         const useFileHandling = await loadHook();
+         const { result } = renderHook(() => useFileHandling());
+@@ -1327,8 +1344,12 @@ describe('useFileHandling', () => {
+           jest.advanceTimersByTime(250);
+         });
+ 
+-        expect(mockValidateFileSizes).toHaveBeenCalledTimes(2);
+-        expect(mockValidateFileSizes.mock.calls[1][0].files.size).toBe(1);
++        const finalChecks = mockValidateFileSizes.mock.calls.filter(
++          ([params]: [{ endpointFileConfig: { totalSizeLimit?: number } }]) =>
++            params.endpointFileConfig.totalSizeLimit === 7 * megabyte,
++        );
++        expect(finalChecks).toHaveLength(2);
++        expect(finalChecks[1][0].files.size).toBe(1);
+         expect(mockMutate).toHaveBeenCalledTimes(1);
+         expect(mockShowToast).toHaveBeenCalledWith({
+           message: 'Total file size limit exceeded: 7 MB',
+diff --git a/client/src/hooks/Files/useAttachExisting.ts b/client/src/hooks/Files/useAttachExisting.ts
+index cf6812e..4d63d90 100644
+--- a/client/src/hooks/Files/useAttachExisting.ts
++++ b/client/src/hooks/Files/useAttachExisting.ts
+@@ -47,7 +47,7 @@ export interface AttachExistingContext {
+  * is mounted for the whole conversation, so subscribing there re-rendered the
+  * composer's whole tool catalog every time the context value changed.
+  */
+-export default function useAttachExisting(context: AttachExistingContext): (file: TFile) => void {
++export default function useAttachExisting(context: AttachExistingContext) {
+   const localize = useLocalize();
+   const { showToast } = useToastContext();
+   const {
+@@ -71,7 +71,7 @@ export default function useAttachExisting(context: AttachExistingContext): (file
+   );
+ 
+   return useCallback(
+-    (file: TFile) => {
++    (file: TFile, staged = files) => {
+       /* The selected row is authoritative. Recent files use a separate query
+          that can refresh an S3 signed URL after the full file-map cache was
+          populated, so consulting that cache here can replace a valid row with
+@@ -105,12 +105,12 @@ export default function useAttachExisting(context: AttachExistingContext): (file
+         return;
+       }
+ 
+-      const isReattach = files.has(fileData.file_id);
++      const isReattach = staged.has(fileData.file_id);
+ 
+       if (
+         endpointFileConfig.fileLimit &&
+         !isReattach &&
+-        files.size >= endpointFileConfig.fileLimit
++        staged.size >= endpointFileConfig.fileLimit
+       ) {
+         showToast({
+           message: localize(
+@@ -143,10 +143,10 @@ export default function useAttachExisting(context: AttachExistingContext): (file
+       }
+ 
+       if (endpointFileConfig.totalSizeLimit) {
+-        const existing = files.get(fileData.file_id);
++        const existing = staged.get(fileData.file_id);
+         let currentTotalSize = 0;
+-        for (const staged of files.values()) {
+-          currentTotalSize += staged.size;
++        for (const item of staged.values()) {
++          currentTotalSize += item.size;
+         }
+         currentTotalSize -= existing?.size ?? 0;
+         if (currentTotalSize + fileData.bytes > endpointFileConfig.totalSizeLimit) {
+@@ -170,7 +170,7 @@ export default function useAttachExisting(context: AttachExistingContext): (file
+         setEphemeralAgent((prev) => ({ ...prev, [EToolResources.file_search]: true }));
+       }
+ 
+-      addFile({
++      const attachment: ExtendedFile = {
+         progress: 1,
+         attached: true,
+         file_id: fileData.file_id,
+@@ -187,7 +187,9 @@ export default function useAttachExisting(context: AttachExistingContext): (file
+          *  addFile call; the delivery path has to ride along here now that every
+          *  attach-existing surface routes through this hook. */
+         llmDeliveryPath: fileData.llmDeliveryPath,
+-      });
++      };
++      addFile(attachment);
++      return attachment;
+     },
+     [
+       addFile,
+diff --git a/client/src/hooks/Files/useFileHandling.ts b/client/src/hooks/Files/useFileHandling.ts
+index a83c63b..20eafec 100644
+--- a/client/src/hooks/Files/useFileHandling.ts
++++ b/client/src/hooks/Files/useFileHandling.ts
+@@ -600,6 +600,8 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
+     if (usesResponsesApi === true) {
+       formData.append('useResponsesApi', 'true');
+     }
++    if (extendedFile.file?.webkitRelativePath)
++      formData.append('relativePath', extendedFile.file.webkitRelativePath);
+     formData.append('file', extendedFile.file as File, encodeURIComponent(filename));
+     formData.append('file_id', extendedFile.file_id);
+     if (
+@@ -779,6 +781,18 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
+         ? selection.keptIndices.map((index) => fileList[index])
+         : fileList;
+ 
++    if (
++      isConversationUpload &&
++      !validateFileSizes({
++        files: filesForValidation,
++        fileList: acceptedFileList,
++        endpointFileConfig: { totalSizeLimit: 50 * megabyte },
++        setError: () => setError('每条消息的附件合计最多 50 MB，请减少所选文件。'),
++      })
++    ) {
++      setFilesLoading(false);
++      return false;
++    }
+     /* Validate files */
+     let filesAreValid: boolean;
+     try {
+@@ -937,6 +951,10 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
+         if (!canStageUpload(file_id, recovery)) continue;
+         // If file was processed (HEIC converted or resized), update with new file and preview
+         if (finalProcessedFile !== originalFile) {
++          if (originalFile.webkitRelativePath)
++            Object.defineProperty(finalProcessedFile, 'webkitRelativePath', {
++              value: originalFile.webkitRelativePath,
++            });
+           URL.revokeObjectURL(initialPreview); // Clean up original preview
+           const newPreview = URL.createObjectURL(finalProcessedFile);
+           currentPreview = newPreview;
+diff --git a/client/src/hooks/Input/usePwaRefresh.tsx b/client/src/hooks/Input/usePwaRefresh.tsx
+new file mode 100644
+index 0000000..5516023
+--- /dev/null
++++ b/client/src/hooks/Input/usePwaRefresh.tsx
+@@ -0,0 +1,233 @@
++import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
++import * as Menu from '@ariakit/react';
++import { useActiveJobs } from '~/data-provider';
++import { searchKey, searchChoice, saveSearch } from '../Chat/xworkSearch';
++import { RotateCw } from 'lucide-react';
++import { useMediaQuery } from '@librechat/client';
++import type { UseFormReturn } from 'react-hook-form';
++import type { ChatFormValues, ExtendedFile, FileSetter } from '~/common';
++
++export function useMobilePwa() {
++  const phone = useMediaQuery('(max-width: 767px), (pointer: coarse) and (max-height: 600px)');
++  const installed = useMediaQuery('(display-mode: standalone)');
++  return (
++    phone && (installed || (navigator as Navigator & { standalone?: boolean }).standalone === true)
++  );
++}
++type Snapshot = { text: string; files: ExtendedFile[]; search?: boolean };
++type Composer = {
++  key: string;
++  busy: string;
++  spec?: string | null;
++  capture: () => { data: Snapshot; lost: boolean };
++};
++const composers = new Map<number, Composer>();
++const changes = new EventTarget();
++const notify = () => changes.dispatchEvent(new Event('change'));
++const blocked = () =>
++  !navigator.onLine
++    ? '离线，暂时无法刷新'
++    : ([...composers.values()].find((c) => c.busy)?.busy ?? '');
++function subscribe(callback: () => void) {
++  changes.addEventListener('change', callback);
++  window.addEventListener('online', callback);
++  window.addEventListener('offline', callback);
++  return () => {
++    changes.removeEventListener('change', callback);
++    window.removeEventListener('online', callback);
++    window.removeEventListener('offline', callback);
++  };
++}
++
++export function useRefreshComposer(
++  index: number,
++  user: string | undefined,
++  id: string,
++  spec: string | null | undefined,
++  methods: Pick<UseFormReturn<ChatFormValues>, 'getValues' | 'setValue'>,
++  files: Map<string, ExtendedFile>,
++  submitting: boolean,
++  setFiles: FileSetter,
++  ready: boolean,
++  defaultSearch?: boolean,
++) {
++  const enabled = useMobilePwa();
++  const key = 'xwork:refresh:' + JSON.stringify([user, id, index, location.pathname]);
++  const busy = !ready
++    ? '页面就绪后可刷新'
++    : submitting
++      ? '回复完成后可刷新'
++      : [...files.values()].some((f) => f.progress < 1)
++        ? '文件上传结束后可刷新'
++        : '';
++  useLayoutEffect(() => {
++    if (!enabled || !user) return;
++    composers.set(index, {
++      key,
++      spec,
++      busy,
++      capture() {
++        const saved: ExtendedFile[] = [];
++        let lost = false;
++        for (const file of files.values()) {
++          if (!file.file_id || !file.filepath || file.progress < 1) {
++            lost = true;
++            continue;
++          }
++          const { file: _binary, preview: _preview, ...persistable } = file;
++          saved.push(persistable);
++        }
++        return {
++          data: {
++            text: methods.getValues('text'),
++            files: saved,
++            search:
++              defaultSearch == null
++                ? undefined
++                : (searchChoice(searchKey(user, id, index)) ?? defaultSearch),
++          },
++          lost,
++        };
++      },
++    });
++    notify();
++    return () => {
++      composers.delete(index);
++      notify();
++    };
++  }, [enabled, user, id, index, key, spec, busy, methods, files, defaultSearch]);
++
++  useEffect(() => {
++    if (!enabled || !user || !ready) return;
++    try {
++      const raw = sessionStorage.getItem(key);
++      if (!raw) return;
++      const data: Snapshot = JSON.parse(raw);
++      if (typeof data.search === 'boolean') saveSearch(searchKey(user, id, index), data.search);
++      if (typeof data.text === 'string') methods.setValue('text', data.text);
++      if (data.files?.length)
++        setFiles((prev) => {
++          const next = new Map(prev);
++          for (const file of data.files) next.set(file.file_id, file);
++          return next;
++        });
++      sessionStorage.removeItem(key);
++    } catch {
++      /* A blocked store cannot supply a saved draft. */
++    }
++  }, [enabled, user, id, index, key, methods, setFiles, ready]);
++}
++
++function saveDrafts() {
++  const lost = new Set<string>();
++  const written: string[] = [];
++  for (const composer of composers.values()) {
++    const { data, lost: missing } = composer.capture();
++    if (missing) lost.add('部分附件');
++    try {
++      sessionStorage.removeItem(composer.key);
++      const saved = JSON.stringify(data);
++      sessionStorage.setItem(composer.key, saved);
++      written.push(composer.key);
++    } catch {
++      if (data.text || data.files.length) lost.add('未发送的草稿');
++    }
++  }
++  if (!lost.size || window.confirm([...lost].join('和') + '可能无法恢复，仍然刷新？')) return true;
++  for (const key of written) sessionStorage.removeItem(key);
++  return false;
++}
++
++export function PwaRefreshItem() {
++  const localReason = useSyncExternalStore(subscribe, blocked);
++  const { data: jobs } = useActiveJobs();
++  const background = useRef(false);
++  background.current = Boolean(jobs?.activeJobIds?.length);
++  const reason = localReason || (background.current ? '回复完成后可刷新' : '');
++  const [waiting, setWaiting] = useState<ServiceWorker | null>(null);
++  const [loading, setLoading] = useState(false);
++  const [failed, setFailed] = useState(false);
++  const locked = useRef(false);
++  useEffect(() => {
++    if (!('serviceWorker' in navigator)) return;
++    const events = new AbortController();
++    const options = { signal: events.signal };
++    void navigator.serviceWorker
++      .getRegistration()
++      .then((reg) => {
++        if (!reg || events.signal.aborted) return;
++        const read = () => setWaiting(reg.waiting);
++        const watch = () => {
++          reg.installing?.addEventListener('statechange', read, options);
++          read();
++        };
++        reg.addEventListener('updatefound', watch, options);
++        watch();
++        if (navigator.onLine) void reg.update().catch(() => {});
++      })
++      .catch(() => {});
++    return () => events.abort();
++  }, []);
++  async function refresh() {
++    if (locked.current || background.current || blocked()) return;
++    locked.current = true;
++    setLoading(true);
++    setFailed(false);
++    let navigating = false;
++    try {
++      if (waiting && waiting.state !== 'activated') {
++        await new Promise<void>((resolve, reject) => {
++          const finish = (ok: boolean) => {
++            clearTimeout(timer);
++            waiting.removeEventListener('statechange', check);
++            if (ok) resolve();
++            else reject(Error('update'));
++          };
++          const check = () => {
++            if (waiting.state === 'activated') finish(true);
++            else if (waiting.state === 'redundant') finish(false);
++          };
++          const timer = setTimeout(() => finish(false), 10000);
++          waiting.addEventListener('statechange', check);
++          waiting.postMessage({ type: 'SKIP_WAITING' });
++          check();
++        });
++      }
++      if (background.current || blocked() || !saveDrafts()) return;
++      const spec = composers.get(0)?.spec;
++      if (spec && location.pathname.endsWith('/c/new')) {
++        const url = new URL(location.href);
++        url.searchParams.set('spec', spec);
++        history.replaceState(history.state, '', url);
++      }
++      location.reload();
++      navigating = true;
++    } catch {
++      setFailed(true);
++    } finally {
++      if (!navigating) {
++        locked.current = false;
++        setLoading(false);
++      }
++    }
++  }
++  return (
++    <Menu.MenuItem
++      className="select-item text-sm"
++      hideOnClick={false}
++      disabled={Boolean(reason || loading)}
++      onClick={refresh}
++      data-testid="pwa-refresh"
++    >
++      <RotateCw className="icon-md" aria-hidden="true" />
++      {reason ||
++        (loading
++          ? '正在刷新…'
++          : failed
++            ? '更新失败，点此重试'
++            : waiting
++              ? '更新并刷新'
++              : '刷新页面')}
++    </Menu.MenuItem>
++  );
++}
+diff --git a/client/src/hooks/SSE/services.ts b/client/src/hooks/SSE/services.ts
+index efaec10..30732da 100644
+--- a/client/src/hooks/SSE/services.ts
++++ b/client/src/hooks/SSE/services.ts
+@@ -40,6 +40,7 @@ import {
+   markTitleGenerationProcessed,
+   useReconcileConversationCodeEnvironmentMutation,
+ } from '~/data-provider';
++import { saveSearch, searchChoice, searchKey } from '../Chat/xworkSearch';
+ import { transferFileSearchPreference, withFileSearchPreference } from '~/hooks/Files/search';
+ import useFocusRegeneratedResponse from '~/hooks/Chat/useFocusRegeneratedResponse';
+ import { getFailedCodeDecisionRequest } from '~/hooks/Agents/codeDecision';
+@@ -101,7 +102,7 @@ export default function useEventServices({ setConversation }: EventServicesParam
+   const showRegenerated = useFocusRegeneratedResponse();
+   const { mutate: reconcileCodeDecision } =
+     useReconcileConversationCodeEnvironmentMutation(setConversation);
+-  const { token } = useChatSettings().auth;
++  const { token, user } = useChatSettings().auth;
+   const chatTransport = useChatTransport();
+ 
+   const conversations = useMemo(() => createConversationCache(queryClient), [queryClient]);
+@@ -120,20 +121,32 @@ export default function useEventServices({ setConversation }: EventServicesParam
+   );
+   const templates = useMemo<TemplateServices>(
+     () => ({
+-      apply: ({ targetId, sourceId, ephemeralAgent, specName }) =>
+-        applyAgentTemplate({
++      apply: ({ targetId, sourceId, ephemeralAgent, specName }) => {
++        const startupConfig = queryClient.getQueryData<TStartupConfig>(startupConfigKey(true));
++        const spec = startupConfig?.modelSpecs?.list?.find((item) => item.name === specName);
++        if (
++          user &&
++          targetId !== 'new' &&
++          spec?.preset?.agent_id?.startsWith('agent_xwork_chat_') &&
++          typeof ephemeralAgent?.web_search === 'boolean'
++        ) {
++          const key = searchKey(user.id, targetId, 0);
++          if (searchChoice(key) === undefined) saveSearch(key, ephemeralAgent.web_search);
++        }
++        return applyAgentTemplate({
+           targetId,
+           sourceId,
+           ephemeralAgent: withFileSearchPreference(targetId, ephemeralAgent),
+           specName,
+-          startupConfig: queryClient.getQueryData<TStartupConfig>(startupConfigKey(true)),
+-        }),
++          startupConfig,
++        });
++      },
+       reconcileFailedCode: (submission, failedConversationId) => {
+         const request = getFailedCodeDecisionRequest(submission, failedConversationId);
+         if (request != null) reconcileCodeDecision(request);
+       },
+     }),
+-    [applyAgentTemplate, reconcileCodeDecision, queryClient],
++    [applyAgentTemplate, reconcileCodeDecision, queryClient, user],
+   );
+   const files = useMemo<FileServices>(
+     () => ({
+diff --git a/client/src/locales/en/translation.json b/client/src/locales/en/translation.json
+index ece65bf..f59fab6 100644
+--- a/client/src/locales/en/translation.json
++++ b/client/src/locales/en/translation.json
+@@ -1,4 +1,9 @@
+ {
++  "com_ui_import_chat_link": "Import from link",
++  "com_ui_import_chat_unavailable": "Could not read this ChatGPT conversation. Check that the link opens without signing in and try again.",
++  "com_ui_import_chat_count": "{{0}} messages. Import this text into your chat history.",
++  "com_ui_import_chat_hint": "Paste a sharing link from Xwork or ChatGPT to preview the conversation.",
++  "com_ui_import_chat_invalid": "Paste a sharing link from this site or chatgpt.com/share.",
+   "com_ui_agent_actions": "Agent actions",
+   "com_ui_chat_target_failed": "Unable to load this chat’s model or agent.",
+   "com_ui_remove": "Remove",
+@@ -1557,6 +1562,7 @@
+   "com_ui_azure": "Azure",
+   "com_ui_azure_ad": "Entra ID",
+   "com_ui_back": "Back",
++  "com_ui_go_back": "Back",
+   "com_ui_back_to_builder": "Back to builder",
+   "com_ui_back_to_prompts": "Back to Prompts",
+   "com_ui_background_finished": "Finished in background",
+diff --git a/client/src/locales/zh-Hans/translation.json b/client/src/locales/zh-Hans/translation.json
+index 3316633..a424e2f 100644
+--- a/client/src/locales/zh-Hans/translation.json
++++ b/client/src/locales/zh-Hans/translation.json
+@@ -1,4 +1,11 @@
+ {
++  "com_ui_import_chat_link": "从链接导入",
++  "com_ui_import_chat_unavailable": "无法读取这段 ChatGPT 对话。请确认链接无需登录即可打开，然后重试。",
++  "com_ui_import_chat_count": "共 {{0}} 条消息，点击「导入」保存到你的聊天记录。",
++  "com_ui_import_chat_hint": "粘贴 Xwork 或 ChatGPT 的对话分享链接，预览后即可导入。",
++  "com_ui_import_chat_invalid": "请粘贴本站或 chatgpt.com/share 的对话分享链接。",
++  "com_ui_continue_chat": "继续聊天",
++  "com_ui_shared_link": "分享链接",
+   "chat_direction_left_to_right": "从左到右",
+   "chat_direction_right_to_left": "从右到左",
+   "com_a11y_ai_composing": "AI 仍在撰写中。",
+@@ -1445,5 +1452,107 @@
+   "com_ui_zoom_level": "缩放级别",
+   "com_ui_zoom_out": "缩小",
+   "com_user_message": "您",
+-  "com_ui_feedback_tag_other_issue": "其他问题"
++  "com_ui_feedback_tag_other_issue": "其他问题",
++  "com_ui_active_chats": "使用中的对话",
++  "com_ui_active_count": "已启用 {{count}} 项",
++  "com_ui_any": "不限",
++  "com_ui_any_time": "不限时间",
++  "com_ui_attachments": "附件",
++  "com_ui_balance_credits": "{{0}} 点额度",
++  "com_ui_balance_empty": "额度已用完",
++  "com_ui_balance_error": "无法加载额度",
++  "com_ui_balance_no_refill": "不自动补充",
++  "com_ui_balance_refill_amount_in": "{{1}}可增加 {{0}} 点",
++  "com_ui_balance_refill_amount_when_empty": "用完时补充 {{0}} 点",
++  "com_ui_balance_refill_in": "{{0}}可补充额度",
++  "com_ui_balance_refill_when_empty": "用完时自动补充",
++  "com_ui_balance_reset_amount_due": "下次请求时重置为 {{0}}",
++  "com_ui_balance_reset_amount_in": "{{1}}重置为 {{0}}",
++  "com_ui_balance_reset_due": "下次请求时重置用量",
++  "com_ui_balance_reset_in": "{{0}}重置用量",
++  "com_ui_balance_usage_limit": "额度上限",
++  "com_ui_balance_usage_unavailable": "暂无用量数据",
++  "com_ui_balance_used": "已用 {{0}}%",
++  "com_ui_balance_used_label": "额度使用比例",
++  "com_ui_cache_read": "读取缓存",
++  "com_ui_cache_write": "写入缓存",
++  "com_ui_chat_list": "对话列表",
++  "com_ui_clear_filters": "清除筛选",
++  "com_ui_context_cache_last_call": "本次上下文中的缓存输入",
++  "com_ui_context_cache_write": "写入缓存",
++  "com_ui_context_cached": "已缓存",
++  "com_ui_context_compact": "压缩上下文",
++  "com_ui_context_compact_info": "将此前的对话整理为摘要。你仍可查看原消息，后续发给模型的是摘要。",
++  "com_ui_context_compacting": "正在压缩上下文…",
++  "com_ui_context_compaction": "现在生成摘要预计可释放约 {{0}} 个词元",
++  "com_ui_context_cost": "费用",
++  "com_ui_context_cost_branch": "当前分支费用",
++  "com_ui_context_cost_current_turn": "本轮累计费用",
++  "com_ui_context_cost_last_turn": "上轮费用",
++  "com_ui_context_cost_total": "所有分支",
++  "com_ui_context_current_turn": "本轮累计",
++  "com_ui_context_dynamic_instructions": "助手指令",
++  "com_ui_context_estimated": "估算值",
++  "com_ui_context_free": "剩余空间",
++  "com_ui_context_insights": "上下文分析",
++  "com_ui_context_largest_tool": "占用最多的工具：{{0}}（{{1}}）",
++  "com_ui_context_last_turn": "上一轮",
++  "com_ui_context_messages": "消息",
++  "com_ui_context_pressure_danger": "上下文即将用尽",
++  "com_ui_context_pressure_warn": "上下文空间逐渐减少",
++  "com_ui_context_runway": "按当前增速估计还可对话约 {{0}} 轮",
++  "com_ui_context_subagents": "子助手",
++  "com_ui_context_subagents_all": "所有分支的子助手",
++  "com_ui_context_summary": "摘要",
++  "com_ui_context_system": "系统提示词",
++  "com_ui_context_this_branch": "当前分支",
++  "com_ui_context_tool_breakdown": "按工具查看",
++  "com_ui_context_tool_calls": "工具调用",
++  "com_ui_context_tools": "工具定义",
++  "com_ui_context_tools_mcp": "MCP 工具",
++  "com_ui_context_tools_mcp_deferred": "延迟加载的 MCP 工具",
++  "com_ui_context_tools_system": "系统工具",
++  "com_ui_context_tools_system_deferred": "延迟加载的系统工具",
++  "com_ui_context_totals": "合计",
++  "com_ui_context_unavailable_usage": "本轮暂无用量数据",
++  "com_ui_context_uncached_input": "未缓存的输入",
++  "com_ui_context_unknown": "上下文上限未知",
++  "com_ui_context_usage": "对话用量",
++  "com_ui_context_usage_label": "上下文已用 {{0}} / {{1}} 个词元（{{2}}%）",
++  "com_ui_context_usage_label_unknown": "上下文已用 {{0}} 个词元",
++  "com_ui_context_waiting_usage": "正在等待模型返回用量…",
++  "com_ui_context_window": "上下文窗口",
++  "com_ui_date_previous_year": "过去一年",
++  "com_ui_endpoint_filter_limit": "已达到服务筛选上限（{{count}}）",
++  "com_ui_estimated": "根据历史消息估算",
++  "com_ui_filter": "筛选",
++  "com_ui_filter_and_sort_chats": "筛选和排序对话",
++  "com_ui_filters_active": "已启用 {{count}} 个筛选条件",
++  "com_ui_has_attachments": "含附件",
++  "com_ui_langfuse_view_session": "在 Langfuse 查看会话",
++  "com_ui_new_project": "新建项目",
++  "com_ui_no_bookmarks_title": "暂无书签",
++  "com_ui_output": "输出",
++  "com_ui_project": "项目",
++  "com_ui_project_name_placeholder": "新建项目",
++  "com_ui_projects": "项目",
++  "com_ui_search_filters": "搜索筛选条件",
++  "com_ui_selected_count": "已选择 {{count}} 项",
++  "com_ui_shared_only": "仅已分享",
++  "com_ui_sharing": "分享",
++  "com_ui_show_project_chats": "显示项目中的对话",
++  "com_ui_skills": "技能",
++  "com_ui_sort": "排序",
++  "com_ui_sort_a_z": "字母升序",
++  "com_ui_sort_chats_by": "排序依据",
++  "com_ui_sort_created": "创建时间",
++  "com_ui_sort_newest": "最新优先",
++  "com_ui_sort_oldest": "最早优先",
++  "com_ui_sort_order": "排列顺序",
++  "com_ui_sort_title": "标题",
++  "com_ui_sort_updated": "更新时间",
++  "com_ui_sort_z_a": "字母降序",
++  "com_ui_composer_palette": "附件与工具",
++  "com_ui_composer_palette_search": "搜索工具、技能或服务",
++  "com_ui_all_projects": "所有项目"
+ }
+diff --git a/client/src/style.css b/client/src/style.css
+index b7b5ab5..4cf3f4c 100644
+--- a/client/src/style.css
++++ b/client/src/style.css
+@@ -2181,3 +2181,73 @@ html[data-input-modality='keyboard']
+ .ReactVirtualized__Grid {
+   direction: inherit !important;
+ }
++
++/* Leave an extra finger's clearance above the home gesture in an installed phone app.
++   The native composer already accounts for the device safe area. */
++form:has([data-xwork-mobile-composer]) {
++  padding-bottom: 10px;
++}
++[data-xwork-mobile-composer] [data-testid='composer-palette-button'] {
++  min-width: 44px;
++  min-height: 44px;
++}
++
++@media (max-width: 767px) {
++  /* The submenu is portaled, so the parent can keep its anchor geometry
++     while only the active level is visible and receives taps. */
++  [data-xwork-filter-panel]:has([aria-haspopup='menu'][aria-expanded='true']) {
++    opacity: 0 !important;
++    pointer-events: none;
++  }
++  [data-xwork-filter-panel] {
++    animation: none;
++    transition: none;
++  }
++}
++
++.xwork-file-gallery {
++  grid-auto-rows: max-content;
++  align-items: start;
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  align-content: start;
++  gap: 10px;
++  overflow-y: auto;
++  max-height: min(62dvh, calc(90dvh - 12rem));
++  padding: 3px;
++  overscroll-behavior: contain;
++}
++.xwork-file-card {
++  width: 100%;
++  min-width: 0;
++  position: relative;
++  display: grid;
++  place-items: center;
++  aspect-ratio: 4 / 5;
++  overflow: hidden;
++  border-radius: 12px;
++  background: var(--surface-secondary);
++  color: var(--text-secondary);
++}
++.xwork-file-card[aria-pressed='true'] { outline: 3px solid var(--text-primary); outline-offset: -1px; }
++.xwork-file-card img, .xwork-file-card video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
++.xwork-file-check {
++  position: absolute; top: 8px; right: 8px; width: 23px; height: 23px;
++  display: grid; place-items: center; border: 2px solid white; border-radius: 50%;
++  background: rgb(0 0 0 / 32%); color: white;
++}
++.xwork-file-card[aria-pressed='true'] .xwork-file-check { background: #161616; }
++.xwork-file-name {
++  position: absolute; inset: auto 0 0; padding: 24px 10px 9px; text-align: start;
++  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
++  background: linear-gradient(transparent, rgb(0 0 0 / 80%)); color: white;
++}
++
++/* Ariakit portals live outside the chat pane. Resolve foreground and surface together. */
++.xwork-actions-surface {
++  background-color: rgb(var(--surface-popover));
++  color: rgb(var(--text-primary));
++}
++.xwork-actions-surface [role^='menuitem'][data-active-item] {
++  background-color: rgb(var(--surface-hover));
++}
+diff --git a/client/src/utils/__tests__/share.test.ts b/client/src/utils/__tests__/share.test.ts
+index bbf8ea3..2f8edce 100644
+--- a/client/src/utils/__tests__/share.test.ts
++++ b/client/src/utils/__tests__/share.test.ts
+@@ -3,7 +3,7 @@ jest.mock('librechat-data-provider', () => ({
+ }));
+ 
+ import { apiBaseUrl } from 'librechat-data-provider';
+-import { buildShareLinkUrl } from '../share';
++import { buildShareLinkUrl, getSharedChatPath } from '../share';
+ 
+ describe('buildShareLinkUrl', () => {
+   it('includes the base path for subdirectory deployments', () => {
+@@ -20,3 +20,26 @@ describe('buildShareLinkUrl', () => {
+     );
+   });
+ });
++
++describe('getSharedChatPath', () => {
++  beforeEach(() => (apiBaseUrl as jest.Mock).mockReturnValue('/chat'));
++
++  it('opens the native preview within the router basename', () => {
++    const link = buildShareLinkUrl('W8_Ss-FG');
++    expect(getSharedChatPath(` ${link}/?source=copy#top `)).toBe('/share/W8_Ss-FG');
++  });
++
++  it.each([
++    'invalid',
++    '/chat/share/id',
++    'https://elsewhere.test/chat/share/id',
++    'http://user@localhost:3080/chat/share/id',
++    'http://localhost:3080/share/id',
++    'http://localhost:3080/chat/c/id',
++    'http://localhost:3080/chat/share/',
++    'http://localhost:3080/chat/share/id/more',
++    'http://localhost:3080/chat/share/a%2Fb',
++  ])('rejects %s', (value) => {
++    expect(getSharedChatPath(value)).toBeNull();
++  });
++});
+diff --git a/client/src/utils/files.ts b/client/src/utils/files.ts
+index 7ff58f6..1aa8111 100644
+--- a/client/src/utils/files.ts
++++ b/client/src/utils/files.ts
+@@ -184,7 +184,7 @@ export const validateFileSizes = ({
+ 
+   if (fileSizeLimit != null) {
+     for (const file of fileList) {
+-      if (file.size >= fileSizeLimit) {
++      if (file.size > fileSizeLimit) {
+         setError(`File size limit exceeded: ${fileSizeLimit / megabyte} MB`);
+         return false;
+       }
+@@ -260,7 +260,7 @@ export const partitionUploads = ({
+   for (const existingFile of files.values()) {
+     signatures.add(
+       getFileSignature(
+-        existingFile.file?.name ?? existingFile.filename,
++        existingFile.file?.webkitRelativePath || existingFile.file?.name || existingFile.filename,
+         existingFile.size,
+         existingFile.type,
+       ),
+@@ -269,14 +269,14 @@ export const partitionUploads = ({
+ 
+   for (let i = 0; i < fileList.length; i++) {
+     const file = fileList[i];
+-    const signature = getFileSignature(file.name, file.size, file.type);
++    const signature = getFileSignature(file.webkitRelativePath || file.name, file.size, file.type);
+     if (signatures.has(signature)) {
+       skipped.push({ index: i, file, reason: 'duplicate' });
+       continue;
+     }
+     signatures.add(signature);
+ 
+-    if (fileSizeLimit != null && file.size >= fileSizeLimit) {
++    if (fileSizeLimit != null && file.size > fileSizeLimit) {
+       skipped.push({ index: i, file, reason: 'fileSize' });
+       continue;
+     }
+@@ -300,10 +300,14 @@ export const validateFileDuplicates = ({
+ }: FileDuplicateValidationParams): boolean => {
+   const combinedFilesInfo = [
+     ...Array.from(files.values()).map((file) =>
+-      getFileSignature(file.file?.name ?? file.filename, file.size, file.type),
++      getFileSignature(
++        file.file?.webkitRelativePath || file.file?.name || file.filename,
++        file.size,
++        file.type,
++      ),
+     ),
+     ...fileList.map((file: File | undefined) =>
+-      getFileSignature(file?.name, file?.size, file?.type),
++      getFileSignature(file?.webkitRelativePath || file?.name, file?.size, file?.type),
+     ),
+   ];
+ 
+@@ -357,7 +361,27 @@ export const validateFiles = ({
+ 
+   for (let i = 0; i < fileList.length; i++) {
+     let originalFile = fileList[i];
+-    const fileType = inferMimeType(originalFile.name, originalFile.type);
++    const inferred = inferMimeType(originalFile.name, originalFile.type);
++    const mediaTypes: Record<string, string> = {
++      mp4: 'video/mp4',
++      m4v: 'video/mp4',
++      mov: 'video/quicktime',
++      webm: 'video/webm',
++      mp3: 'audio/mpeg',
++      m4a: 'audio/mp4',
++      wav: 'audio/wav',
++    };
++    const extension = originalFile.name.split('.').pop()?.toLowerCase() ?? '';
++    const fileType =
++      inferred === 'video/mov'
++        ? 'video/quicktime'
++        : inferred && inferred !== 'application/octet-stream'
++          ? inferred
++          : mediaTypes[extension] ||
++            inferred ||
++            (checkType('application/octet-stream', supportedMimeTypes)
++              ? 'application/octet-stream'
++              : '');
+ 
+     // Check if the file type is still empty after the extension check
+     if (!fileType) {
+@@ -368,6 +392,10 @@ export const validateFiles = ({
+     // Replace empty type with inferred type
+     if (originalFile.type !== fileType) {
+       const newFile = new File([originalFile], originalFile.name, { type: fileType });
++      if (originalFile.webkitRelativePath)
++        Object.defineProperty(newFile, 'webkitRelativePath', {
++          value: originalFile.webkitRelativePath,
++        });
+       originalFile = newFile;
+       fileList[i] = newFile;
+     }
+diff --git a/client/src/utils/share.ts b/client/src/utils/share.ts
+index 1be1aea..41a40fa 100644
+--- a/client/src/utils/share.ts
++++ b/client/src/utils/share.ts
+@@ -4,3 +4,40 @@ export const buildShareLinkUrl = (shareId: string): string => {
+   const baseURL = apiBaseUrl();
+   return new URL(`${baseURL}/share/${shareId}`, window.location.origin).toString();
+ };
++
++/** Return a router-relative path only for a share created by this deployment. */
++export function getSharedChatPath(value: string): string | null {
++  let link: URL;
++  try {
++    link = new URL(value.trim());
++  } catch {
++    return null;
++  }
++
++  const prefix = new URL(buildShareLinkUrl(''));
++  if (
++    link.origin !== prefix.origin ||
++    link.username ||
++    link.password ||
++    !link.pathname.startsWith(prefix.pathname)
++  ) {
++    return null;
++  }
++
++  const match = /^([\w-]+)\/?$/.exec(link.pathname.slice(prefix.pathname.length));
++  return match ? `/share/${match[1]}` : null;
++}
++
++export function getChatGPTShareId(value: string): string | null {
++  try {
++    const url = new URL(value.trim());
++    if (url.origin !== 'https://chatgpt.com' || url.username || url.password) return null;
++    return (
++      /^\/share\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})\/?$/i
++        .exec(url.pathname)?.[1]
++        .toLowerCase() ?? null
++    );
++  } catch {
++    return null;
++  }
++}
+diff --git a/client/vite.config.ts b/client/vite.config.ts
+index 5ed9b30..061e3aa 100644
+--- a/client/vite.config.ts
++++ b/client/vite.config.ts
+@@ -105,7 +105,7 @@ export default defineConfig(({ command }) => ({
+        *  the loading canvas, cannot paint until most of the bundle has downloaded.
+        *  Registration itself waits for `load` either way. */
+       injectRegister: 'script-defer',
+-      registerType: 'autoUpdate', // 'prompt' | 'autoUpdate'
++      registerType: 'prompt', // The refresh menu applies waiting updates after saving drafts.
+       devOptions: {
+         enabled: false, // disable service worker registration in development mode
+       },
+@@ -129,6 +129,8 @@ export default defineConfig(({ command }) => ({
+           'assets/rum.*.js',
+           'assets/locale-*.js',
+           'assets/query-devtools*.js',
++          'assets/mermaid.*.js',
++          'assets/heic-converter.*.js',
+         ],
+         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+         /**
+@@ -146,6 +148,16 @@ export default defineConfig(({ command }) => ({
+          * have no working code of their own to recover with. */
+         importScripts: ['sw-heal.js'],
+         runtimeCaching: [
++          {
++            urlPattern: ({ sameOrigin, url }) =>
++              sameOrigin && /\/assets\/(?:mermaid|heic-converter)\.[\w-]{8}\.js$/.test(url.pathname),
++            handler: 'CacheFirst',
++            options: {
++              cacheName: 'optional-media-chunks',
++              cacheableResponse: { statuses: [200] },
++              expiration: { maxEntries: 12, maxAgeSeconds: 30 * 24 * 60 * 60 },
++            },
++          },
+           {
+             urlPattern: ({ url }) => /\/assets\/locale-[^/]+\.js$/.test(url.pathname),
+             handler: 'StaleWhileRevalidate',
+diff --git a/packages/chat/src/components/composer/Palette.tsx b/packages/chat/src/components/composer/Palette.tsx
+index 70abfd0..1ad76db 100644
+--- a/packages/chat/src/components/composer/Palette.tsx
++++ b/packages/chat/src/components/composer/Palette.tsx
+@@ -776,6 +776,10 @@ function Palette({
+       /* Every catalog row is a toggle, so the palette stays open and several can
+          be flipped in one visit. Only an attach destination, which hands off to
+          a file picker, dismisses it. */
++      if (row.entry.key === 'xwork:usage') {
++        openingCatalogRef.current = true;
++        popover.hide();
++      }
+       row.entry.onSelect();
+     },
+     [rows, popover, attachFile, showAllAttach, anchorRef],

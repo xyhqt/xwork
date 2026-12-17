@@ -1,0 +1,1474 @@
+const { test, before, after } = require('node:test')
+const assert = require('node:assert/strict')
+const { chromium } = require('playwright')
+const path = require('node:path')
+const fs = require('node:fs')
+const origin = 'https://tools.xyh.com.de'
+const user = {
+  id: '00000000-0000-4000-8000-000000000001',
+  email: 'fixture@example.org',
+}
+let browser
+before(
+  async () =>
+    (browser = await chromium.launch({
+      channel: process.env.CHROME_CHANNEL || undefined,
+    })),
+)
+after(async () => browser.close())
+async function fixture(t, signed = true, options = {}) {
+  const context = await browser.newContext(options)
+  const page = await context.newPage()
+  const state = { requests: [], errors: [], history: 0 }
+  page.on('pageerror', (e) => state.errors.push(e.message))
+  page.setDefaultTimeout(7000)
+  t.after(async () => {
+    await context.close()
+    assert.deepEqual(state.errors, [])
+  })
+  if (signed)
+    await context.addInitScript((user) => {
+      localStorage.setItem(
+        'xwork-auth-wkwnfzspbwvjieqojhhg.supabase.co',
+        JSON.stringify({
+          user,
+          access_token: 'fixture',
+          refresh_token: 'test',
+          expires_at: Math.floor(Date.now() / 1000) + 3600,
+          token_type: 'bearer',
+        }),
+      )
+    }, user)
+  const models = ['gpt-6.2-sol', 'gpt-5.4-mini']
+  let settings = {
+    enabled: true,
+    users: [{ ...user, limit: null, enabled: true, used: 1 }],
+    limit: null,
+    version: 1,
+    day: '2026-12-16',
+    models,
+    available: models,
+    defaultModel: models[1],
+    changes: [],
+    used: 1,
+  }
+  await context.route('**/*', async (route) => {
+    const req = route.request(),
+      url = new URL(req.url()),
+      p = url.pathname
+    if (url.protocol === 'blob:') return route.continue()
+    if (url.origin === origin) {
+      const file = path.join(
+        __dirname,
+        '../..',
+        p,
+        p.endsWith('/') ? 'index.html' : '',
+      )
+      return fs.existsSync(file) ? route.fulfill({ path: file }) : route.abort()
+    }
+    const headers = {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Headers':
+        'Content-Type,Authorization,apikey,prefer,X-Xwork-File,X-Xwork-Art,X-Xwork-Size',
+      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+    }
+    const reply = (json) => route.fulfill({ json, headers })
+    if (req.method() === 'OPTIONS')
+      return route.fulfill({ status: 204, headers })
+    if (p.startsWith('/rest/v1/')) {
+      state.history++
+      return
+    }
+    if (p === '/api/admin/overview')
+      return reply({
+        user,
+        settings: { userLimit: null, globalLimit: null },
+        users: [],
+        today: { day: '2026-12-16', used: 0 },
+        audit: [],
+        history: [],
+        administrators: [],
+        checkedAt: Date.now(),
+        capabilities: {},
+      })
+    if (p === '/api/admin/me') return reply({ user, capabilities: {} })
+    if (p === '/api/access') return reply({ allowed: true })
+    if (url.hostname !== 'chat.xyh.com.de') return route.abort()
+    state.requests.push(p)
+    if (req.headers().authorization !== 'Bearer fixture')
+      return route.fulfill({ status: 401, headers })
+    if (p === '/v2/chat/upload') {
+      await state.uploadHold
+      if (state.uploadFail)
+        return route.fulfill({
+          status: 413,
+          headers,
+          json: { code: 'storage_full' },
+        })
+      const item = {
+        id: req.headers()['x-xwork-art'] || crypto.randomUUID(),
+        name: decodeURIComponent(req.headers()['x-xwork-file']),
+        size:
+          req.postDataBuffer()?.length ||
+          Number(req.headers()['content-length']),
+      }
+      ;(state.files ??= []).push(item)
+      return reply(item)
+    }
+    if (p === '/v2/chat/files') {
+      const data = req.postDataJSON()
+      if (data.agents) state.agents = data.agents
+      return reply({ agents: state.agents || [], files: state.files || [] })
+    }
+    if (p === '/v2/chat/cancel') {
+      state.cancel = req.postDataJSON().id
+      return route.fulfill({ status: 204, headers })
+    }
+    if (p === '/v2/chat/config')
+      return reply({ models, defaultModel: models[1] })
+    if (p === '/v2/chat/admin/ops') {
+      const action = req.method() === 'POST' ? req.postDataJSON() : null
+      if (action) state.job = action
+      return reply({
+        alerts: state.alerts || [],
+        total: 30475000000,
+        free: state.alerts?.includes('disk') ? 1500000000 : 24630000000,
+        pulse: Date.now(),
+        failures: 0,
+        snapshots: [{ name: 'snapshot-a', at: Date.now(), files: 2 }],
+        success: { at: Date.now(), files: 2, uploaded: 1, expired: 0 },
+        verified: { at: Date.now(), files: 2 },
+        busy: action?.action,
+      })
+    }
+    if (p === '/v2/chat/admin') {
+      if (req.method() === 'POST') {
+        state.saved = req.postDataJSON()
+        settings = { ...settings, ...state.saved, version: 2 }
+      }
+      return reply(settings)
+    }
+    if (p === '/v2/chat/image') {
+      state.lastForm = req.postDataBuffer().toString('latin1')
+      if (state.imageConflict && !state.lastForm.includes(state.imageConflict))
+        return route.fulfill({
+          status: 409,
+          headers,
+          json: { code: 'image_busy', conflict: state.imageConflict },
+        })
+      await state.waitImage
+      return route.fulfill({
+        headers,
+        contentType: 'application/x-ndjson',
+        body:
+          '{"type":"accepted"}\n\n' +
+          JSON.stringify({ type: 'image', mime: 'image/png', b64: png }) +
+          '\n',
+      })
+    }
+    if (p === '/v2/chat/timing') {
+      state.timing = req.postDataJSON()
+      return route.fulfill({ status: 204, headers })
+    }
+    if (p === '/v2/chat/stream') {
+      state.body = req.postDataJSON()
+      if (state.hang) return
+      if (state.conflict && state.body.replaces !== state.conflict)
+        return route.fulfill({
+          status: 409,
+          headers,
+          json: { code: 'busy', conflict: state.conflict },
+        })
+      return route.fulfill({
+        headers,
+        contentType: 'application/x-ndjson',
+        body: [
+          { type: 'accepted', prep: 1, timing: state.measure },
+          ...(state.body.web
+            ? [
+                { type: 'searching' },
+                {
+                  type: 'sources',
+                  items: [
+                    { title: 'Example', url: 'https://example.org/' },
+                    { title: 'bad', url: 'javascript:alert(1)' },
+                  ],
+                },
+              ]
+            : []),
+          {
+            type: 'delta',
+            text: state.long ? '好'.repeat(11000) : state.answer || 'OK',
+            first: 10,
+          },
+          ...(state.measure
+            ? Array(300).fill({ type: 'delta', text: 'x' })
+            : []),
+          ...(state.long ? [{ type: 'error', code: 'output_limit' }] : []),
+          { type: 'done' },
+        ]
+          .map((x) => JSON.stringify(x) + '\n')
+          .join(''),
+      })
+    }
+    return route.abort()
+  })
+  return { page, state }
+}
+test('main shortcut reuses persisted session with stalled sync and no legacy OAuth redirects', async (t) => {
+  const { page, state } = await fixture(t)
+  await page.goto(origin)
+  await page.locator('#chat-launch').click()
+  await page.waitForURL(origin + '/chat-lite/')
+  await page.waitForFunction(
+    () => document.querySelector('#model').value === 'gpt-5.4-mini',
+  )
+  await page.waitForTimeout(1200)
+  assert.ok(state.history > 0)
+  await page.fill('#input', 'test')
+  await page.click('#send')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(state.body.model, 'gpt-5.4-mini')
+  assert.deepEqual(state.requests, ['/v2/chat/config', '/v2/chat/stream'])
+  assert.equal(await page.locator('#site-links').isVisible(), true)
+})
+test('guests prompted for login without sending a message', async (t) => {
+  const { page, state } = await fixture(t, false)
+  await page.goto(origin + '/chat-lite/')
+  await page.fill('#input', 'draft')
+  await page.click('#send')
+  await page.locator('#auth-dialog[open]').waitFor()
+  assert.equal(await page.inputValue('#input'), 'draft')
+  assert.deepEqual(state.requests, [])
+})
+test('management reads settings and saves scopes only after confirmation', async (t) => {
+  const { page, state } = await fixture(t)
+  await page.goto(origin + '/admin/#lite')
+  await page.getByLabel('全站每日上限').fill('9')
+  await page.getByLabel('全站 图片每日上限').fill('4')
+  await page.getByLabel('fixture@example.org 生图').uncheck()
+  await page.getByLabel('fixture@example.org 允许聊天').uncheck()
+  await page.getByLabel('新增账号邮箱').fill('new@example.org')
+  await page.getByText('加入名单').click()
+  await page.getByLabel('默认模型', { exact: true }).selectOption('gpt-6.2-sol')
+  await page.getByText('保存聊天设置').click()
+  assert.equal(state.saved, undefined)
+  await page.click('#confirm-dialog [value=confirm]')
+  await page.getByText('新版聊天设置已保存。').waitFor()
+  assert.equal(state.saved.users.length, 2)
+  assert.equal(state.saved.users[0].enabled, false)
+  assert.equal(state.saved.limit, 9)
+  assert.equal(state.saved.imageLimit, 4)
+  assert.equal(state.saved.users[0].generate, false)
+  assert.equal(state.saved.version, 1)
+  assert.equal(state.saved.defaultModel, 'gpt-6.2-sol')
+})
+const png =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
+async function startTools(t) {
+  const ctx = await fixture(t)
+  const { page } = ctx
+  await page.setViewportSize({ width: 375, height: 750 })
+  await page.goto(origin + '/chat-lite/')
+  await page.waitForFunction(
+    () => document.querySelector('#model').value === 'gpt-5.4-mini',
+  )
+  ctx.submit = async (text) => {
+    await page.fill('#input', text)
+    await page.click('#send')
+  }
+  return ctx
+}
+test('mobile composer shows notices only when needed and clears them on reset', async (t) => {
+  const { page } = await startTools(t)
+  const hint = page.locator('#hint')
+  const status = page.locator('#status')
+  assert.equal(await hint.textContent(), '')
+  assert.equal(await status.textContent(), '')
+  await page.locator('[data-tool="generate"]').click()
+  assert.match(await hint.innerText(), /图片额度/)
+  await page.locator('[data-tool="search"]').click()
+  assert.match(await hint.innerText(), /不发送历史记录/)
+  await page.locator('[data-tool="search"]').click()
+  assert.equal(await hint.textContent(), '')
+  await page.click('#menu')
+  await page.click('#temp')
+  assert.match(await status.innerText(), /临时对话.*不保存/)
+  await page.click('#menu')
+  await page.click('#new')
+  assert.equal(await status.textContent(), '')
+  assert.equal(await hint.textContent(), '')
+})
+test('mobile generation, concurrent text, download, new edit from previous result, reload', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  let release
+  state.waitImage = new Promise((r) => (release = r))
+  await page.getByText('生图', { exact: true }).click()
+  await submit('画一幅风景')
+  await page.getByText('停止生图').waitFor()
+  try {
+    await submit('聊天')
+    await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
+    assert.deepEqual(state.body.messages, [{ role: 'user', content: '聊天' }])
+  } finally {
+    release()
+  }
+  await page.getByText('继续改图').waitFor()
+  assert.equal(
+    await page.locator('.artwork').evaluate((i) => i.naturalWidth),
+    1,
+  )
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    true,
+  )
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByText('下载图片').click(),
+  ])
+  assert.equal(await download.failure(), null)
+  await page.getByText('继续改图').click()
+  await page.locator('#reference img').waitFor()
+  await submit('换个颜色')
+  await page.locator('.artwork').nth(1).waitFor()
+  assert.match(state.lastForm, /name="image"/)
+  assert.match(state.lastForm, /\bedit\b/)
+  await page.click('#menu')
+  await page.locator('#books span').first().waitFor()
+  await page.reload()
+  await page.click('#menu')
+  await page.locator('#books span').first().click()
+  await page.locator('.artwork').nth(1).waitFor()
+})
+test('uploaded reference, search sources and single-turn tool selection', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByText('改图', { exact: true }).click(),
+  ])
+  await chooser.setFiles({
+    name: 'input.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  })
+  await page.locator('#reference img').waitFor()
+  await submit('美化')
+  await page.locator('.artwork').waitFor()
+  await page.getByText('联网', { exact: true }).click()
+  await submit('搜索')
+  await page.locator('a.source').waitFor()
+  assert.equal(await page.locator('a.source').count(), 1)
+  assert.equal(state.body.web, true)
+  await submit('普通')
+  await page.waitForFunction(
+    () => document.querySelectorAll('#thread article').length >= 7,
+  )
+  assert.equal(state.body.web, undefined)
+  assert.equal(state.body.messages.length, 3)
+})
+test('continue only on explicit click with bounded context after long model output', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  state.long = true
+  await submit('写文章')
+  await page.getByText('继续生成', { exact: true }).waitFor()
+  assert.equal(state.requests.filter((p) => p.endsWith('stream')).length, 1)
+  state.long = false
+  await page.click('#more')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(state.body.messages[1].content.length, 8192)
+  assert.match(state.body.messages.at(-1).content, /中断/)
+})
+test('stop sends an explicit cancellation and immediate resend identifies only the stopped request', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  state.hang = true
+  const pending = page.waitForRequest((r) => r.url().endsWith('/stream'))
+  await submit('暂停测试')
+  const old = (await pending).postDataJSON().id
+  const cancelled = page.waitForRequest((r) => r.url().endsWith('/cancel'))
+  await page.click('#stop')
+  await page.getByText('已停止', { exact: true }).waitFor()
+  assert.equal((await cancelled).postDataJSON().id, old)
+  assert.equal(await page.inputValue('#input'), '暂停测试')
+  state.hang = false
+  await submit('立即重新发送')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(state.body.replaces, old)
+  assert.notEqual(state.body.id, old)
+  assert.equal(state.requests.filter((r) => r.endsWith('/stream')).length, 2)
+})
+test('busy keeps draft and search selection and requires explicit replacement for another tab', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  state.conflict = crypto.randomUUID()
+  await page.getByText('联网', { exact: true }).click()
+  await submit('核对来源')
+  await page.locator('#replace').waitFor()
+  assert.equal(await page.inputValue('#input'), '核对来源')
+  assert.equal(state.requests.filter((r) => r.endsWith('/stream')).length, 1)
+  assert.equal(state.cancel, undefined)
+  await page.click('#replace')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(state.body.replaces, state.conflict)
+  assert.equal(state.body.web, true)
+  assert.equal(state.body.messages.length, 1)
+  assert.equal(state.requests.filter((r) => r.endsWith('/stream')).length, 2)
+})
+
+test('stop before session refresh returns releases text, search and image jobs', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  await page.evaluate(() => {
+    const auth = window.XworkAuth
+    const token = auth.getToken
+    const wait = new Promise((resolve) => {
+      window.resumeLogin = () => {
+        auth.getToken = token
+        resolve('fixture')
+      }
+    })
+    auth.getToken = () => wait
+  })
+  for (const tool of ['', 'search', 'generate']) {
+    if (tool) await page.click('[data-tool="' + tool + '"]')
+    await submit('登录等待')
+    if (tool === 'generate') {
+      await page.getByRole('button', { name: '停止生图' }).click()
+      await page.getByText('已停止生成图片', { exact: true }).waitFor()
+    } else {
+      await page.click('#stop')
+      await page.getByText('已停止', { exact: true }).waitFor()
+    }
+    assert.equal(await page.inputValue('#input'), '登录等待')
+    assert.ok(await page.locator('#input').isEditable())
+    assert.equal(await page.locator('#thread .user').count(), 0)
+    if (tool) await page.click('[data-tool="' + tool + '"]')
+  }
+  await page.evaluate(() => window.resumeLogin())
+  await submit('新问题')
+  await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
+  assert.deepEqual(state.requests, ['/v2/chat/config', '/v2/chat/stream'])
+  assert.equal(state.body.messages[0].content, '新问题')
+})
+test('pending text accepts a new draft, double taps cannot stop it, and stopping keeps the draft', async (t) => {
+  const { page, state } = await startTools(t)
+  state.hang = true
+  await page.fill('#input', '第一条')
+  const pending = page.waitForRequest((r) => r.url().endsWith('/stream'))
+  await page.dblclick('#send')
+  const id = (await pending).postDataJSON().id
+  await page.locator('#stop').waitFor()
+  assert.equal(await page.isDisabled('#send'), true)
+  assert.equal(state.cancel, undefined)
+  await page.fill('#input', '第二条')
+  await page.locator('#input').press('Enter')
+  assert.equal(await page.inputValue('#input'), '第二条\n')
+  await page.click('#stop')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(await page.inputValue('#input'), '第二条\n')
+  await page.locator('#entry').click({ position: { x: 5, y: 20 } })
+  assert.ok(
+    await page.locator('#input').evaluate((i) => i === document.activeElement),
+  )
+  state.hang = false
+  await page.click('#send')
+  await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
+  assert.equal(state.body.replaces, id)
+  assert.deepEqual(state.body.messages, [{ role: 'user', content: '第二条' }])
+  assert.equal(await page.locator('#stats').isVisible(), false)
+  assert.equal(await page.locator('#status').innerText(), '')
+})
+test('retry after image conflict keeps the attachment and only one prompt', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  state.imageConflict = crypto.randomUUID()
+  await page.setInputFiles('#choose-image', {
+    name: 'test.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  })
+  await submit('换个背景')
+  await page.locator('#replace').waitFor()
+  assert.equal(await page.inputValue('#input'), '换个背景')
+  assert.equal(await page.locator('#reference img').isVisible(), true)
+  assert.equal(await page.locator('#thread article').count(), 0)
+  await page.click('#replace')
+  await page.locator('.artwork').waitFor()
+  assert.match(state.lastForm, /name="image"/)
+  assert.ok(state.lastForm.includes(state.imageConflict))
+  assert.equal(await page.locator('#thread .user').count(), 1)
+  assert.equal(await page.locator('#status').textContent(), '')
+  assert.doesNotMatch(
+    await page.locator('#thread').innerText(),
+    /未结束|图片提示/,
+  )
+})
+test('streaming works without stream iterators, decoder streams or AbortSignal.any', async (t) => {
+  const { page, submit } = await startTools(t)
+  await page.evaluate(() => {
+    delete ReadableStream.prototype[Symbol.asyncIterator]
+    delete window.TextDecoderStream
+    delete AbortSignal.any
+    delete AbortSignal.timeout
+    delete AbortSignal.prototype.throwIfAborted
+  })
+  await submit('测试')
+  await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
+  await page.click('[data-tool="generate"]')
+  await submit('画一个圆')
+  await page.locator('.artwork').waitFor()
+  assert.equal(await page.locator('#status').innerText(), '')
+})
+test('split UTF-8 streaming paints before completion and stop preserves the partial reply and next draft', async (t) => {
+  const { page, submit } = await startTools(t)
+  await page.evaluate(() => {
+    const original = window.fetch
+    window.fetch = (url, opts) => {
+      if (!String(url).endsWith('/stream')) return original(url, opts)
+      return Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start(out) {
+              opts.signal.addEventListener('abort', () =>
+                out.error(new Error('aborted')),
+              )
+              const bytes = new TextEncoder().encode(
+                JSON.stringify({ type: 'delta', text: '你好🌻' }) + '\n',
+              )
+              for (const byte of bytes) out.enqueue(Uint8Array.of(byte))
+            },
+          }),
+        ),
+      )
+    }
+  })
+  await submit('第一条')
+  await page.locator('#thread').getByText('你好🌻').waitFor()
+  assert.ok(await page.locator('#stop').isVisible())
+  await page.fill('#input', '另一条草稿')
+  await page.click('#stop')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(await page.inputValue('#input'), '另一条草稿')
+  assert.match(await page.locator('#thread').innerText(), /你好🌻/)
+  assert.equal(await page.locator('#status').innerText(), '已停止')
+})
+
+test('guest temporary mode survives the email login flow without saving the first reply', async (t) => {
+  const { page } = await fixture(t, false)
+  let uploads = 0
+  await mockLogin(page)
+  await page.route('**/rest/v1/xwork_chat_history*', (route) => {
+    const req = route.request()
+    if (['POST', 'PATCH'].includes(req.method())) uploads++
+    return route.fulfill({
+      headers: {
+        'Access-Control-Allow-Origin': origin,
+        'Access-Control-Allow-Headers':
+          'authorization,apikey,content-type,prefer',
+        'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS',
+      },
+      json: [],
+    })
+  })
+  await page.goto(origin + '/chat-lite/')
+  await page.click('#temp')
+  await page.fill('#input', '临时对话')
+  await page.click('#send')
+  await page.fill('#auth-email', user.email)
+  await page.click('#auth-submit')
+  await page.fill('#auth-code', '111111')
+  await page.click('#auth-submit')
+  await page.locator('#auth-dialog').waitFor({ state: 'hidden' })
+  assert.equal(await page.inputValue('#input'), '临时对话')
+  assert.ok(await page.isHidden('#save'))
+  await page.click('#send')
+  await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
+  await page.locator('#send:enabled').waitFor()
+  await page.getByText('云端已同步').waitFor()
+  assert.match(await page.innerText('#status'), /临时对话.*不保存/)
+  assert.equal(await page.locator('#books span').count(), 0)
+  assert.equal(uploads, 0)
+})
+
+test('reference without text prompts before switching and stays usable on cancel', async (t) => {
+  const { page, submit, state } = await startTools(t)
+  await page.setInputFiles('#choose-image', {
+    name: 'ref.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  })
+  const prompts = []
+  page.on('dialog', async (d) => {
+    prompts.push(d.message())
+    await d.dismiss()
+  })
+  await page.click('#menu')
+  await page.click('#new')
+  assert.match(prompts[0], /参考图/)
+  await page.keyboard.press('Escape')
+  assert.ok(await page.isVisible('#reference img'))
+  await submit('修图')
+  await page.locator('.artwork').waitFor()
+  assert.match(state.lastForm, /name="image"/)
+})
+
+test('pinning a pending image never stores a placeholder or drops concurrent text', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  let release
+  state.waitImage = new Promise((resolve) => {
+    release = resolve
+  })
+  try {
+    await page.click('[data-tool="generate"]')
+    await submit('取消这张图')
+    const stop = page.getByRole('button', { name: '停止生图' })
+    await stop.waitFor()
+    await page.click('#save')
+    await page.click('#menu')
+    assert.equal(await page.locator('#books span').count(), 0)
+    await page.keyboard.press('Escape')
+    await submit('保留这条文字')
+    await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#books span')?.textContent === '保留这条文字',
+    )
+    await page.fill('#input', '下一条草稿')
+    await stop.click()
+    await page
+      .locator('#thread .user')
+      .filter({ hasText: '取消这张图' })
+      .waitFor({ state: 'detached' })
+    assert.equal(await page.inputValue('#input'), '下一条草稿')
+    await page.reload()
+    await page.click('#menu')
+    await page
+      .locator('#books span')
+      .filter({ hasText: '保留这条文字' })
+      .click()
+    assert.equal(await page.locator('#thread article').count(), 2)
+    assert.equal(await page.getAttribute('#save', 'aria-pressed'), 'true')
+  } finally {
+    release()
+  }
+})
+
+test('cancelling a pinned first image restores the draft without a stale history row', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  let release
+  state.waitImage = new Promise((resolve) => {
+    release = resolve
+  })
+  try {
+    await page.click('[data-tool="generate"]')
+    await submit('取消第一张图')
+    const stop = page.getByRole('button', { name: '停止生图' })
+    await stop.waitFor()
+    await page.click('#save')
+    await stop.click()
+    await page.getByText('已停止生成图片', { exact: true }).waitFor()
+    assert.equal(await page.inputValue('#input'), '取消第一张图')
+    await page.reload()
+    await page.click('#menu')
+    await page.waitForFunction(
+      () => !document.querySelector('#sync').innerText.includes('加载'),
+    )
+    assert.equal(await page.locator('#books span').count(), 0)
+  } finally {
+    release()
+  }
+})
+
+test('keyboard resize and pan keep both the mobile editor and send action visible', async (t) => {
+  const { page } = await fixture(t, true, { isMobile: true, hasTouch: true })
+  await page.addInitScript(() => {
+    const viewport = window.visualViewport
+    let height,
+      offset = 0
+    Object.defineProperties(viewport, {
+      height: { get: () => height ?? window.innerHeight },
+      offsetTop: { get: () => offset },
+    })
+    window.testKeyboard = (h, top) => {
+      height = h
+      offset = top
+      viewport.dispatchEvent(new Event('resize'))
+      viewport.dispatchEvent(new Event('scroll'))
+    }
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(origin + '/chat-lite/')
+  await page.waitForFunction(
+    () => document.querySelector('#model').value === 'gpt-5.4-mini',
+  )
+  const input = page.locator('#input')
+  const viewport = async (height, top = 0) => {
+    await page.evaluate(
+      ([height, top]) => {
+        window.testKeyboard(height, top)
+        return new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        )
+      },
+      [height, top],
+    )
+    for (const id of ['#input', '#send']) {
+      const box = await page.locator(id).boundingBox()
+      assert.ok(
+        box && box.y >= top - 1 && box.y + box.height <= top + height + 1,
+        id,
+      )
+    }
+  }
+  await input.focus()
+  await viewport(480)
+  await viewport(844)
+  await input.fill('第一条')
+  await page.click('#send')
+  await page.locator('#send:enabled').waitFor()
+  await input.fill('第二条草稿')
+  await viewport(480)
+  await viewport(480, 240)
+  await input.blur()
+  await viewport(844)
+  await input.click()
+  await viewport(426, 65)
+  await page.setViewportSize({ width: 844, height: 390 })
+  await viewport(178)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await input.blur()
+  await viewport(844)
+  assert.equal(await input.inputValue(), '第二条草稿')
+})
+
+async function mockLogin(page, account = user) {
+  await page.route('**/auth/v1/**', (route) => {
+    const req = route.request()
+    const headers = {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+      'Access-Control-Allow-Headers':
+        req.headers()['access-control-request-headers'] || '*',
+    }
+    if (req.method() === 'OPTIONS')
+      return route.fulfill({ status: 204, headers })
+    if (req.url().includes('/logout'))
+      return route.fulfill({ status: 204, headers })
+    if (req.url().includes('/otp')) return route.fulfill({ json: {}, headers })
+    if (!req.url().includes('/verify')) return route.abort()
+    return route.fulfill({
+      headers,
+      json: {
+        user: account,
+        access_token: 'fixture',
+        refresh_token: 'test',
+        expires_in: 3600,
+        token_type: 'bearer',
+      },
+    })
+  })
+}
+for (const interrupted of [true, false]) {
+  test(
+    'continuation survives reload after ' +
+      (interrupted ? 'disconnect' : 'output limit'),
+    async (t) => {
+      const { page, state, submit } = await startTools(t)
+      if (interrupted) {
+        await page.route('**/v2/chat/stream', (r) => {
+          if (r.request().method() !== 'POST') return r.fallback()
+          return r.fulfill({
+            headers: { 'Access-Control-Allow-Origin': origin },
+            body: '{"type":"delta","text":"只收到一部分"}\n',
+          })
+        })
+      } else state.long = true
+      await submit('测试续写')
+      await page.locator('#more').waitFor()
+      await page.waitForFunction(() => document.querySelector('#books span'))
+      await page.reload()
+      await page.click('#menu')
+      await page.locator('#books span').first().click()
+      await page.locator('#more').waitFor()
+      assert.match(
+        await page.innerText('#thread'),
+        interrupted ? /回复中断/ : /输出上限/,
+      )
+      state.long = false
+      await page.unroute('**/v2/chat/stream')
+      await page.click('#more')
+      await page.locator('#send:enabled').waitFor()
+      assert.equal(state.body.messages.length, 3)
+      assert.match(state.body.messages[2].content, /继续/)
+      assert.ok(await page.isHidden('#more'))
+    },
+  )
+}
+test('edit retry preserves the separate draft, attachment, prompt and conflict id', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  await page.setInputFiles('#choose-image', {
+    name: 'ref.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  })
+  let release
+  const pending = new Promise((r) => {
+    release = r
+  })
+  const conflict = crypto.randomUUID()
+  await page.route('**/v2/chat/image', async (r) => {
+    if (r.request().method() !== 'POST') return r.fallback()
+    await pending
+    return r.fulfill({
+      status: 409,
+      json: { code: 'image_busy', conflict },
+      headers: { 'Access-Control-Allow-Origin': origin },
+    })
+  })
+  await submit('original prompt')
+  await page.fill('#input', '另一条草稿')
+  release()
+  await page.locator('#retry-image').waitFor()
+  await page.unroute('**/v2/chat/image')
+  await page.click('#retry-image')
+  await page.locator('.artwork').waitFor()
+  assert.equal(await page.inputValue('#input'), '另一条草稿')
+  assert.ok(state.lastForm.includes(conflict))
+  assert.match(state.lastForm, /original prompt/)
+  assert.match(state.lastForm, /name="image"/)
+  assert.equal(await page.locator('#thread .user').count(), 1)
+})
+test('tool switch allows keeping the selected reference', async (t) => {
+  const { page } = await startTools(t)
+  await page.setInputFiles('#choose-image', {
+    name: 'ref.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  })
+  page.once('dialog', (d) => d.dismiss())
+  await page.click('[data-tool=search]')
+  assert.ok(await page.isVisible('#reference img'))
+  assert.equal(
+    await page.getAttribute('[data-tool=edit]', 'aria-pressed'),
+    'true',
+  )
+  page.once('dialog', (d) => d.accept())
+  await page.click('[data-tool=generate]')
+  assert.ok(await page.isHidden('#reference img'))
+})
+for (const same of [true, false]) {
+  test(
+    'expired login restores draft only to its original account, same=' + same,
+    async (t) => {
+      const { page, submit } = await startTools(t)
+      const next = same
+        ? user
+        : { ...user, id: crypto.randomUUID(), email: 'other@example.org' }
+      await mockLogin(page, next)
+      let attempts = 0
+      await page.route('**/v2/chat/stream', (r) => {
+        if (r.request().method() !== 'POST') return r.fallback()
+        attempts++
+        return r.fulfill({
+          status: 401,
+          json: { code: 'SESSION_EXPIRED' },
+          headers: { 'Access-Control-Allow-Origin': origin },
+        })
+      })
+      await page.click('#menu')
+      await page.click('#temp')
+      await page.click('[data-tool=search]')
+      await submit('保留我的草稿')
+      await page.click('#reauth')
+      await page.fill('#auth-email', next.email)
+      await page.click('#auth-submit')
+      await page.fill('#auth-code', '111111')
+      await page.click('#auth-submit')
+      await page.locator('#auth-dialog').waitFor({ state: 'hidden' })
+      assert.equal(attempts, 1)
+      assert.equal(await page.inputValue('#input'), same ? '保留我的草稿' : '')
+      assert.equal(await page.isHidden('#save'), same)
+      assert.equal(
+        await page.getAttribute('[data-tool=search]', 'aria-pressed'),
+        String(same),
+      )
+    },
+  )
+}
+
+test('a cached page from before the recovery controls can still send and save', async (t) => {
+  const { page } = await fixture(t)
+  const cached = fs
+    .readFileSync(path.join(__dirname, '../../chat-lite/index.html'), 'utf8')
+    .replace(/<div id="image-recovery"[^]*?<\/div>/, '')
+    .replace(/<button id="reauth".*?<\/button>/, '')
+  await page.route(origin + '/chat-lite/', (r) =>
+    r.fulfill({
+      contentType: 'text/html',
+      body: cached,
+    }),
+  )
+  await page.goto(origin + '/chat-lite/')
+  await page.waitForFunction(
+    () => document.querySelector('#model').value === 'gpt-5.4-mini',
+  )
+  await page.fill('#input', '缓存回归')
+  await page.click('#send')
+  await page.locator('#books span').filter({ hasText: '缓存回归' }).waitFor()
+  assert.equal(await page.locator('#reauth').count(), 1)
+  assert.equal(await page.locator('#retry-image').count(), 1)
+})
+
+test('deleted tab keeps the parallel image instead of reviving text', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await submit('原对话')
+  await page.locator('#books span').waitFor()
+  const other = await page.context().newPage()
+  other.setDefaultTimeout(5000)
+  other.on('dialog', (d) => d.accept())
+  await other.goto(page.url())
+  await other.locator('#books span').click()
+  let release
+  state.waitImage = new Promise((resolve) => {
+    release = resolve
+  })
+  await page.click('[data-tool=generate]')
+  await submit('新图片')
+  await page.locator('[data-job]').waitFor()
+  await submit('已删除的文字')
+  await other.getByText('已删除的文字').waitFor()
+  await other.click('.del')
+  await other.locator('#books span').waitFor({ state: 'detached' })
+  release()
+  await page.locator('#books span').filter({ hasText: '新图片' }).waitFor()
+  await page.locator('.artwork').waitFor()
+  await page.reload()
+  await page.locator('#books span').click()
+  await page.locator('.artwork').waitFor()
+  assert.deepEqual(await page.locator('article.user').allTextContents(), [
+    '新图片',
+  ])
+})
+
+test('expired continuation restores the original turn before manual resend', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  await mockLogin(page)
+  state.long = true
+  await submit('长文章')
+  await page.locator('#more').waitFor()
+  state.long = false
+  await page.route('**/v2/chat/stream', (r) =>
+    r.request().method() !== 'POST'
+      ? r.fallback()
+      : r.fulfill({
+          status: 401,
+          json: { code: 'SESSION_EXPIRED' },
+          headers: { 'Access-Control-Allow-Origin': origin },
+        }),
+  )
+  await page.click('#more')
+  await page.click('#reauth')
+  await page.fill('#auth-email', user.email)
+  await page.click('#auth-submit')
+  await page.fill('#auth-code', '111111')
+  await page.click('#auth-submit')
+  await page.locator('#auth-dialog').waitFor({ state: 'hidden' })
+  assert.match(await page.inputValue('#input'), /请紧接/)
+  assert.equal(await page.locator('article.user').innerText(), '长文章')
+  assert.equal(state.requests.filter((x) => x.endsWith('/stream')).length, 1)
+  await page.unroute('**/v2/chat/stream')
+  await page.click('#send')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(state.body.messages[0].content, '长文章')
+  assert.equal(state.body.messages[1].content.length, 8192)
+  assert.match(state.body.messages[2].content, /请紧接/)
+  assert.equal(await page.locator('#books span').count(), 1)
+})
+
+for (const manual of [true, false]) {
+  test(
+    'slow model configuration respects first selection, manual=' + manual,
+    async (t) => {
+      const { page, state } = await fixture(t)
+      let release
+      const pending = new Promise((resolve) => {
+        release = resolve
+      })
+      await page.route('**/v2/chat/config', async (r) => {
+        if (r.request().method() === 'GET') await pending
+        return r.fallback()
+      })
+      await page.goto(origin + '/chat-lite/')
+      await page.waitForFunction(
+        () => document.querySelector('#model').value === '',
+      )
+      if (manual) await page.selectOption('#model', 'gpt-6.2-sol')
+      await page.fill('#input', '第一条')
+      await page.click('#send')
+      if (manual) await page.locator('#send:enabled').waitFor()
+      else {
+        await page.getByText('正在加载默认模型…').waitFor()
+        assert.equal(state.body, undefined)
+      }
+      release()
+      await page.locator('#send:enabled').waitFor()
+      await page.waitForFunction(
+        () => document.querySelector('#model').options.length === 2,
+      )
+      const expected = manual ? 'gpt-6.2-sol' : 'gpt-5.4-mini'
+      assert.equal(state.body.model, expected)
+      assert.equal(await page.inputValue('#model'), expected)
+      assert.equal(
+        state.requests.filter((s) => s.endsWith('/stream')).length,
+        1,
+      )
+      assert.equal(
+        state.requests.filter((s) => s.endsWith('/config')).length,
+        1,
+      )
+    },
+  )
+}
+
+test('reading earlier text stays put while streaming and resumes at the bottom', async (t) => {
+  const { page, submit } = await startTools(t)
+  await page.evaluate(() => {
+    const fetch = window.fetch
+    window.fetch = (url, opts) => {
+      if (!String(url).endsWith('/stream')) return fetch(url, opts)
+      return Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start(out) {
+              const emit = (obj) =>
+                out.enqueue(
+                  new TextEncoder().encode(JSON.stringify(obj) + '\n'),
+                )
+              emit({ type: 'delta', text: '长段落\n'.repeat(80) })
+              window.nextChunk = (last) => {
+                emit({
+                  type: 'delta',
+                  text: last ? '结尾\n'.repeat(10) : '中间段落\n',
+                })
+                if (last) {
+                  emit({ type: 'error', code: 'output_limit' })
+                  out.close()
+                }
+              }
+            },
+          }),
+        ),
+      )
+    }
+  })
+  await submit('写文章')
+  await page.getByText('正在回复…').waitFor()
+  const thread = page.locator('#thread')
+  await thread.evaluate((el) => {
+    el.scrollTop = 100
+    window.nextChunk(false)
+  })
+  await page.getByText(/中间段落/).waitFor()
+  assert.equal(await thread.evaluate((el) => el.scrollTop), 100)
+  await thread.evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+    window.nextChunk(true)
+  })
+  await page.locator('#more').waitFor()
+  assert.ok(
+    await thread.evaluate(
+      (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 3,
+    ),
+  )
+})
+
+test('workspace sends images and text together, no search or video, no cloud files in temporary chat', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  const files = page.locator('input[type=file][multiple]').first()
+  const items = [
+    {
+      name: 'hello.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(png, 'base64'),
+    },
+    {
+      name: '文档.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('测试资料'),
+    },
+    { name: 'video.mp4', mimeType: 'video/mp4', buffer: Buffer.from('skip') },
+  ]
+  await page.click('#add-files')
+  assert.ok(await page.getByText('图片或文件', { exact: true }).isVisible())
+  await files.setInputFiles(items)
+  await page.locator('#entry .filebar button').first().waitFor()
+  assert.equal(await page.locator('#entry .filebar > *').count(), 2)
+  await page.getByRole('button', { name: '预览 hello.png' }).waitFor()
+  await submit('解释附件')
+  await page.locator('#send:enabled').waitFor()
+  await page.getByRole('button', { name: '文档.txt', exact: true }).waitFor()
+  assert.equal(state.files?.length, 2)
+  assert.equal(state.body.web, undefined)
+  assert.match(state.body.parts[0].image, /^data:image\/jpeg;base64,/)
+  assert.match(state.body.parts[1].text, /测试资料/)
+  await submit('后续')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(state.body.parts, undefined)
+  assert.equal(state.body.messages.length, 3)
+  await page.click('#menu')
+  await page.click('#temp')
+  await files.setInputFiles(items.slice(0, 2))
+  await submit('临时')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(state.files.length, 2)
+  assert.equal(state.body.parts.length, 2)
+})
+test('workspace renders safe markdown, exports, labels and restores a typed draft', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  state.answer =
+    '# 标题\n\n|日期|数值|\n|---|---|\n|今天|12|\n\n```js\nalert(1)\n```\n\n<img src="x">\n![a](https://example.org/x)'
+  await submit('表格')
+  await page.locator('.rich table').waitFor()
+  assert.equal(await page.locator('.rich img').count(), 0)
+  assert.equal(await page.locator('.rich code').innerText(), 'alert(1)\n')
+  await page.click('#details')
+  await page.getByPlaceholder('对话名称').fill('新名称')
+  await page.getByPlaceholder('标签，用逗号分隔').fill('日报')
+  await page.getByText('收藏', { exact: true }).last().click()
+  await page.getByText('保存对话信息').click()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.locator('#books span').filter({ hasText: '新名称' }).waitFor()
+  await page.fill('#history-query', '日报')
+  assert.equal(await page.locator('#books span').count(), 1)
+  await page.fill('#input', '尚未发送')
+  await page.reload()
+  await page.waitForFunction(
+    () => document.querySelector('#input').value === '尚未发送',
+  )
+  await page.locator('.rich table').waitFor()
+  await page.click('#details')
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByText('导出 JSON').click(),
+  ])
+  assert.equal(download.suggestedFilename(), 'Xwork.json')
+})
+test('workspace assistant, persistent search, automatic tools and text import', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  await page.click('#add-files')
+  await page.getByText('本对话持续联网').click()
+  await page.getByText('私人助手', { exact: true }).click()
+  await page.getByText('新建助手').click()
+  await page.getByPlaceholder('助手名称').fill('翻译官')
+  await page.getByPlaceholder('用途和指令').fill('只翻译')
+  await page.locator('dialog[open]').getByText('保存', { exact: true }).click()
+  await page.getByText('翻译官', { exact: true }).click()
+  for (const q of ['第一句', '第二句']) {
+    await submit(q)
+    await page.locator('#send:enabled').waitFor()
+    assert.equal(state.body.persona, '只翻译')
+    assert.equal(state.body.web, true)
+  }
+  await page.click('#menu')
+  await page.click('#new')
+  await submit('请画一只猫')
+  await page.locator('.artwork').waitFor()
+  await page.click('#menu')
+  await page.getByText('导入', { exact: true }).click()
+  await page.locator('dialog[open] textarea').fill(
+    JSON.stringify({
+      messages: [
+        ['我', '导入例子'],
+        ['ChatGPT', '已导入'],
+      ],
+    }),
+  )
+  await page.getByText('预览', { exact: true }).click()
+  await page.getByText('确认导入').click()
+  await page
+    .locator('#thread')
+    .getByText('已导入', { exact: false })
+    .first()
+    .waitFor()
+})
+
+test('HEIC photos are decoded under the chat page CSP before sending', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  // Tiny 32x32 HEIC fixture exercises the actual decoder worker.
+  const sample =
+    'AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABhm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAOZpcHJwAAAAxWlwY28AAAATY29scm5jbHgAAgACAAaAAAAADGNsbGkAywBAAAAAFGlzcGUAAAAAAAAAIAAAACAAAAAJaXJvdAAAAAAQcGl4aQAAAAADCAgIAAAAcWh2Y0MBA3AAAACwAAAAAAAe8AD8/fj4AAALA6AAAQAXQAEMAf//A3AAAAMAsAAAAwAAAwAecCShAAEAI0IBAQNwAAADALAAAAMAAAMAHqAUIEHAgwjiHuRZVNwICBgCogABAAlEAcBhcshAUyQAAAAZaXBtYQAAAAAAAAABAAEGgQIDBYaEAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAboAAAE4AAAAAW1kYXQAAAAAAAABSAAAATQoAa+hMXgNR8J2GF6BwEJNr12Gqaw6V7Evg1t0VULKfJeruQdnOuKg+YYlalggInMBP99wbDuWePdlAL+ZsEJBn6Qw8krDznqXm3i/NmyjDJ6QqEwiY4f+K6AC6n1O9fgt4lSOfGGTpNyzP7F5QZgBdrxH5t3mVypZeHIZiO784lYG6KJWyOkrEj/P9UbDnHlPKKMFVLMqJE4offtA3zMcbpgVZH3PKCwFjw9KQFNw1vSnrwCABOwk2cAg7X4ImGgZjOWCUTdEkTijMhmPrG/MbSURVH4aiVrQbLE7D+JOO8a7WjLsUC+zhxHDWMqmFvNZ4LO8zvPATG52YEcHj8zp1rCLjhUoCQ4VkRWxHv///Gxm//7nJj/8cywrqoRAMmg1f//cydP/Gp2/3+vH6F2f7m/xgA=='
+  await page.click('#add-files')
+  await page
+    .locator('input[type=file][multiple]')
+    .first()
+    .setInputFiles({
+      name: 'sample.heic',
+      mimeType: 'image/heic',
+      buffer: Buffer.from(sample, 'base64'),
+    })
+  await page.locator('#entry .filebar button').first().waitFor()
+  await submit('解释照片')
+  await page.locator('#send:enabled').waitFor()
+  assert.ok(state.body?.parts?.[0]?.image.startsWith('data:image/jpeg;base64,'))
+})
+
+const sampleDocs = (n) =>
+  Array.from({ length: n }, (_, i) => ({
+    name: '样本' + i + '.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('正文' + i),
+  }))
+const addSelection = async (page, files) => {
+  await page.click('#add-files')
+  await page.locator('input[type=file][multiple]').first().setInputFiles(files)
+  await page.locator('#entry .filebar button').first().waitFor()
+}
+const complete = (page) => page.locator('#send:enabled').waitFor()
+test('image questions and chart code use text while explicit edits still use images', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  const photo = {
+    name: '照片.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  }
+  await addSelection(page, [photo])
+  await page.getByRole('button', { name: '预览 照片.png' }).click()
+  await page.getByText('放大', { exact: true }).click()
+  await page.locator('.photo-scroll.zoomed img').waitFor()
+  await page.locator('.sheet-head button').click()
+  await submit('把这张图里的文字提取出来')
+  await complete(page)
+  assert.ok(state.body?.parts?.[0]?.image)
+  await submit('画一个饼图的 Python 代码怎么写？')
+  await complete(page)
+  assert.equal(state.requests.includes('/v2/chat/image'), false)
+  await addSelection(page, [photo])
+  await submit('把这张图改成水彩风格')
+  await page.locator('img.artwork').waitFor()
+  assert.ok(state.lastForm.includes('edit'))
+})
+test('file analysis outruns uploads, pinned follow-up reuses context, new conversation clears it', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  let resume
+  state.uploadHold = new Promise((r) => (resume = r))
+  await addSelection(page, sampleDocs(5))
+  await submit('帮我对比五份资料')
+  await complete(page)
+  assert.equal(state.body.parts.length, 5)
+  assert.equal(state.files, undefined)
+  assert.equal(
+    await page.locator('#thread .filebar button[aria-label*=上传中]').count(),
+    5,
+  )
+  await page.getByText('固定附件', { exact: true }).click()
+  await submit('第二份的要点是什么？')
+  await complete(page)
+  assert.match(state.body.parts[1].text, /正文1/)
+  assert.equal(state.requests.filter((n) => n.endsWith('/upload')).length, 1)
+  await page.click('#menu')
+  await page.click('#new')
+  resume()
+  await submit('你好')
+  await complete(page)
+  assert.equal(state.body.parts, undefined)
+  await page.waitForTimeout(500)
+  assert.equal(state.files.length, 5)
+  await page.click('#menu')
+  await page.locator('#books').getByText('帮我对比五份资料').click()
+  assert.equal(
+    await page
+      .locator('#thread .filebar button')
+      .filter({ hasText: '样本' })
+      .count(),
+    10,
+  )
+  assert.doesNotMatch(await page.innerText('#thread'), /请重新选择|上传中/)
+  await page.reload()
+  await page.click('#menu')
+  await page.locator('#books').getByText('帮我对比五份资料').click()
+  assert.doesNotMatch(await page.innerText('#thread'), /请重新选择|上传中/)
+})
+test('failed upload retries only the file and silent long-input truncation is prevented', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  state.uploadFail = true
+  await addSelection(page, sampleDocs(1))
+  await submit('内容')
+  await complete(page)
+  state.uploadFail = false
+  await page.getByText(/重试上传/).click()
+  await page.getByText('样本0.txt', { exact: true }).waitFor()
+  assert.equal(state.requests.filter((p) => p.endsWith('/stream')).length, 1)
+  for (const length of [5000, 33000]) {
+    const q = '字'.repeat(length - 1) + '尾'
+    await submit(q)
+    await complete(page)
+    if (length === 5000) assert.equal(state.body.messages.at(-1).content, q)
+    else assert.ok(state.body.parts[0].text.endsWith(q))
+  }
+})
+test('storage-only archives do not spend a chat request or discard drafted text', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  await addSelection(page, [
+    {
+      name: '归档.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from('abc'),
+    },
+  ])
+  await submit('未发送的文字')
+  await complete(page)
+  assert.equal(state.files.length, 1)
+  assert.equal(state.body, undefined)
+  assert.equal(await page.inputValue('#input'), '未发送的文字')
+})
+test('network retry before stream headers uses the same attempt id and original draft', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  let sent
+  await page.route('**/v2/chat/stream', (r) => {
+    if (r.request().method() === 'OPTIONS') return r.fallback()
+    sent = r.request().postDataJSON().id
+    return r.abort()
+  })
+  await submit('保留这个问题')
+  await complete(page)
+  assert.equal(await page.inputValue('#input'), '保留这个问题')
+  await page.unroute('**/v2/chat/stream')
+  await page.getByText('重试发送', { exact: true }).click()
+  await complete(page)
+  assert.equal(state.body.id, sent)
+  assert.equal(state.cancel, undefined)
+  assert.equal(await page.locator('#thread .user').count(), 1)
+})
+test('pagination, long press, scroll to bottom and expanding mobile editor', async (t) => {
+  const { page } = await startTools(t)
+  await page.click('#menu')
+  await page.getByText('导入', { exact: true }).click()
+  const messages = Array.from({ length: 100 }, (_, i) => [
+    i % 2 ? 'ChatGPT' : '我',
+    '消息-' + i,
+  ])
+  await page.locator('dialog[open] textarea').fill(JSON.stringify({ messages }))
+  await page.getByText('预览', { exact: true }).click()
+  await page.getByText('确认导入').click()
+  assert.equal(await page.locator('#thread article').count(), 60)
+  await page.locator('#older').click()
+  assert.equal(await page.locator('#thread article').count(), 100)
+  const t1 = page.locator('#thread')
+  await t1.evaluate((el) => (el.scrollTop = 0))
+  await page.locator('#jump-end').click()
+  await page.waitForFunction(() => document.querySelector('#jump-end').hidden)
+  await page
+    .locator('#thread .user')
+    .last()
+    .dispatchEvent('pointerdown', { pointerType: 'touch' })
+  await page.getByText('消息操作', { exact: true }).waitFor()
+  await page.locator('.sheet-head button').click()
+  const box = page.locator('#input')
+  const h = (await box.boundingBox()).height
+  await box.fill('多行文字\n'.repeat(10))
+  await page.waitForFunction(
+    (h) => document.querySelector('#input').clientHeight > h,
+    h,
+  )
+  await box.fill('少量文字')
+  await page.waitForFunction(
+    (h) => document.querySelector('#input').clientHeight <= h,
+    h,
+  )
+})
+for (const width of [390, 1366])
+  test(
+    'backup alerts, recovery confirmation and independent status refresh ' +
+      width,
+    async (t) => {
+      const { page, state } = await fixture(t, true, {
+        viewport: { width, height: 844 },
+      })
+      state.alerts = ['disk', 'backup']
+      await page.goto(origin + '/admin/#overview')
+      await page
+        .locator('#ops-banner')
+        .getByText(/空间低于/)
+        .waitFor()
+      assert.match(await page.locator('#ops-banner').innerText(), /备份失败/)
+      await page.locator('#ops-summary a').click()
+      await page.getByLabel('全站每日上限').fill('8')
+      await page.getByText('恢复缺失附件', { exact: true }).click()
+      await page.locator('#confirm-dialog[open]').waitFor()
+      assert.match(
+        await page.locator('#confirm-message').innerText(),
+        /曾主动删除/,
+      )
+      await page.locator('#confirm-dialog [value=cancel]').click()
+      assert.equal(state.job, undefined)
+      state.alerts = []
+      await page.getByText('刷新状态', { exact: true }).click()
+      await page.locator('#ops-banner').waitFor({ state: 'hidden' })
+      assert.equal(await page.getByLabel('全站每日上限').inputValue(), '8')
+      assert.equal(
+        await page
+          .locator('#ops-panel')
+          .evaluate(
+            (e) =>
+              e.scrollWidth <= e.clientWidth &&
+              e.getBoundingClientRect().right <= window.innerWidth,
+          ),
+        true,
+      )
+      await page.getByText('立即备份', { exact: true }).click()
+      await page.locator('#confirm-dialog [value=confirm]').click()
+      await page.getByText(/已排队/).waitFor()
+      assert.deepEqual(state.job, { action: 'backup', confirm: true })
+      assert.ok(
+        await page
+          .locator('#ops-panel')
+          .getByText('恢复缺失附件', { exact: true })
+          .isDisabled(),
+      )
+      assert.equal(state.saved, undefined)
+    },
+  )
+test('preparation reads only local bytes before send and reuses them exactly once', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  await page.evaluate(() => {
+    window.reads = 0
+    const read = Blob.prototype.text
+    Blob.prototype.text = function () {
+      window.reads++
+      return read.call(this)
+    }
+  })
+  await addSelection(page, sampleDocs(2))
+  await page.waitForFunction(() => window.reads === 2)
+  assert.ok(!state.requests.includes('/v2/chat/upload'))
+  assert.ok(!state.requests.includes('/v2/chat/stream'))
+  await submit('阅读')
+  await complete(page)
+  assert.equal(await page.evaluate(() => window.reads), 2)
+  assert.equal(state.body.parts.length, 2)
+})
+test('stream updates are batched and anonymous timings follow a completed reply', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  state.measure = true
+  await page.evaluate(() => {
+    window.appendCount = 0
+    const write = CharacterData.prototype.appendData
+    CharacterData.prototype.appendData = function (s) {
+      window.appendCount++
+      return write.call(this, s)
+    }
+  })
+  await submit('私有输入')
+  await complete(page)
+  const text = await page.locator('#thread article').last().innerText()
+  assert.match(text, /OKx{300}/)
+  assert.ok((await page.evaluate(() => window.appendCount)) < 30)
+  await page.waitForTimeout(650)
+  assert.deepEqual(Object.keys(state.timing).sort(), [
+    'arrival',
+    'id',
+    'paint',
+    'prepare',
+  ])
+  assert.ok(state.timing.paint >= state.timing.arrival)
+  assert.equal(state.timing.id, state.body.id)
+})

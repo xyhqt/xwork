@@ -87,6 +87,16 @@ if (process.argv.includes('xwork-features-provision')) {
       const constants = require('librechat-data-provider');
       const aiSettings = mongoose.connection?.db
         ? await mongoose.connection.db.collection('xwork_ai_settings').findOne({ _id: 'settings' }) : null;
+      // The AI runtime owns names, instructions and the dynamic model catalog.
+      // Its startup validates/reconciles reserved agents without resetting saved settings.
+      if (aiSettings?.version > 0) {
+        const current = await Promise.all(agents.map(a => db.getAgent({ id: a.id })));
+        if (current.some((a,i) => !a || a.provider !== agents[i].provider || a.model !== agents[i].model)) {
+          throw new Error('Reserved assistant identity needs review.');
+        }
+        console.log(JSON.stringify({ managedByAI: true, retained: current.map(a => a.id) }));
+        return;
+      }
       const managedInstructions = aiSettings?.value?.agent?.instructions;
       const definitions = typeof managedInstructions === 'string' && managedInstructions.length <= 8000 && managedInstructions
         ? agents.map(agent => ({ ...agent, instructions: managedInstructions })) : agents;
