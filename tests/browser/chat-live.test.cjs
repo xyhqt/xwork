@@ -2007,3 +2007,62 @@ test('standalone and Apple home screen hide install, keep navigation and respect
     await page.setViewportSize({ width: 390, height: 844 })
   }
 })
+
+test('a backdrop tap closes only the mobile sheet and preserves the draft', async (t) => {
+  const { page } = await fixture(t, true, {
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+  })
+  await page.goto(origin + '/chat-lite/')
+  await page.fill('#input', '保留这段草稿')
+  await page.tap('#menu')
+  const install = page.locator('#install-chat')
+  const sheet = page.locator('dialog.sheet')
+  await install.tap()
+  await sheet.tap({ position: { x: 6, y: 20 } })
+  assert.ok(await sheet.isVisible())
+  await page.touchscreen.tap(10, 10)
+  await sheet.waitFor({ state: 'hidden' })
+  assert.ok(await install.isVisible())
+  await install.tap()
+  await page.keyboard.press('Escape')
+  await sheet.waitFor({ state: 'hidden' })
+  assert.ok(await install.isVisible())
+  assert.equal(await page.inputValue('#input'), '保留这段草稿')
+})
+
+test('login backdrop dismisses on click but not dragging out of the dialog', async (t) => {
+  const { page, state } = await fixture(t, false)
+  await page.goto(origin + '/chat-lite/')
+  await page.fill('#input', 'draft')
+  await page.click('#send')
+  const login = page.locator('#auth-dialog')
+  await login.waitFor()
+  const box = await login.boundingBox()
+  await page.mouse.move(box.x + 15, box.y + 15)
+  await page.mouse.down()
+  await page.mouse.move(5, 5)
+  await page.mouse.up()
+  assert.ok(await login.isVisible())
+  await page.mouse.click(5, 5)
+  await login.waitFor({ state: 'hidden' })
+  assert.equal(await page.inputValue('#input'), 'draft')
+  assert.deepEqual(state.requests, [])
+})
+
+test('photo backdrop closes the preview without removing the attachment', async (t) => {
+  const { page } = await startTools(t)
+  await addSelection(page, [{
+    name: '照片.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  }])
+  const preview = page.getByRole('button', { name: '预览 照片.png' })
+  await preview.click()
+  await page.locator('.photo-scroll img').click()
+  await page.locator('.photo-scroll.zoomed').waitFor()
+  await page.getByText('适应屏幕', { exact: true }).click()
+  await page.locator('.photo-scroll').click({ position: { x: 5, y: 5 } })
+  await page.locator('dialog.sheet').waitFor({ state: 'hidden' })
+  assert.ok(await preview.isVisible())
+})

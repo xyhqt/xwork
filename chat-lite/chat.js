@@ -48,6 +48,94 @@ let run = 0,
   controller
 const live = location.origin === 'https://tools.xyh.com.de'
 const gateway = live ? 'https://chat.xyh.com.de' : ''
+// Keep the current account, history store and composer mounted across outages.
+let offline = live && (!navigator.onLine || document.documentElement.hasAttribute('data-offline-start'))
+function offlineNotice() {
+  if (!offline) return false
+  toast('当前离线，联网后再操作')
+  return true
+}
+function setupConnectivity() {
+  const banner = document.createElement('div')
+  banner.id = 'offline-status'
+  banner.setAttribute('role', 'status')
+  $('header').append(banner)
+  let retry
+  function display() {
+    document.documentElement.toggleAttribute('data-offline', offline)
+    banner.hidden = !offline
+    updatePlaceholder()
+    if (!offline) return
+    banner.textContent = owner && owner !== 'guest'
+      ? '离线 · 仅可查看本机记录，联网后自动同步'
+      : '离线 · 需有效登录才能查看本机记录'
+  }
+  function disconnect() {
+    clearTimeout(retry)
+    offline = true
+    display()
+  }
+  function reconnect() {
+    clearTimeout(retry)
+    if (!navigator.onLine) return
+    if (!offline) return historyStore?.refresh()
+    offline = false
+    display()
+    // The SDK may have been unable to refresh an expired session at startup.
+    if (owner === 'guest') window.XworkAuth?.getToken().catch(() => {})
+    else {
+      warm()
+      historyStore?.refresh()
+    }
+  }
+  // A failed navigation can fall back to the shell even when the OS still
+  // reports a network. A HEAD request bypasses the worker's GET-only cache.
+  async function probeConnection() {
+    if (!offline || !navigator.onLine || document.hidden) return
+    try {
+      const res = await fetch('/chat-lite/manifest.webmanifest', {
+        method: 'HEAD', cache: 'no-store', credentials: 'omit',
+        signal: timeoutSignal(8000),
+      })
+      if (res.ok && res.headers.get('content-type')?.includes('json'))
+        return reconnect()
+    } catch {}
+    if (offline && navigator.onLine) retry = setTimeout(probeConnection, 15000)
+  }
+  window.addEventListener('offline', disconnect)
+  window.addEventListener('online', reconnect)
+  window.addEventListener('xwork-auth-change', display)
+  const resume = () => {
+    if (!navigator.onLine) disconnect()
+    else if (offline) {
+      clearTimeout(retry)
+      probeConnection()
+    }
+  }
+  window.addEventListener('pageshow', resume)
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) resume()
+  })
+  display()
+  if (document.documentElement.hasAttribute('data-chat-worker') &&
+      'serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/chat-lite/sw.js', {
+        scope: '/chat-lite/', updateViaCache: 'none',
+      }).catch(() => {
+        if (!offline) toast('离线启动暂不可用，仍可在线使用')
+      })
+    }, { once: true })
+  }
+}
+function updatePlaceholder() {
+  $('#input').placeholder = offline ? '写下草稿，联网后手动发送…' :
+    {
+      generate: '描述想生成的图片…',
+      edit: '描述要修改的地方…',
+      search: '输入要联网查询的问题…',
+    }[mode] || '输入问题…'
+}
 function timeoutSignal(ms) {
   if (AbortSignal.timeout) return AbortSignal.timeout(ms)
   const ctrl = new AbortController()
@@ -73,7 +161,7 @@ if (live) {
   document.addEventListener('visibilitychange', refreshIfStale)
 }
 function warm() {
-  if (!live || owner === 'guest') return
+  if (!live || offline || owner === 'guest') return
   return (checking ??= loadModels(sessionEpoch))
 }
 async function loadModels(epoch) {
@@ -164,7 +252,7 @@ all('[data-page]').forEach((b) => (b.onclick = () => page(b.dataset.page)))
 $('#menu').onclick = () => document.body.classList.add('open')
 $('#shade').onclick = () => document.body.classList.remove('open')
 document.onkeydown = (e) => {
-  if (e.key === 'Escape') $('#shade').click()
+  if (e.key === 'Escape' && !$('dialog[open]')) $('#shade').click()
 }
 // Images never enter the text prompt, the sync outbox or the URL.
 let mode = '',
@@ -188,12 +276,7 @@ function selectMode(next = '', blob) {
   } else preview.removeAttribute('src')
   for (const btn of all('[data-tool]'))
     btn.setAttribute('aria-pressed', String(btn.dataset.tool === mode))
-  $('#input').placeholder =
-    {
-      generate: '描述想生成的图片…',
-      edit: '描述要修改的地方…',
-      search: '输入要联网查询的问题…',
-    }[mode] || '输入问题…'
+  updatePlaceholder()
   if (!probe && live)
     $('#hint').textContent =
       mode === 'search'
@@ -303,7 +386,7 @@ async function showArt(a, id) {
   const blob =
     artCache.get(id) ||
     (await asset(uid, id, 'get').catch(() => null)) ||
-    (!temporary && (await extra?.original(id).catch(() => null)))
+    (!offline && !temporary && (await extra?.original(id).catch(() => null)))
   if (!a.isConnected || owner !== uid) return
   if (!blob) {
     a.textContent = '原图已删除、尚未同步或暂时无法读取'
@@ -921,6 +1004,7 @@ function drawBooks(rows, oversized) {
     x.innerHTML = icon('del')
     x.setAttribute('aria-label', '删除对话 ' + s.textContent)
     x.onclick = () => {
+      if (offlineNotice()) return
       if (busy || imageJob) return toast('请先停止或等待回复')
       const message =
         owner === 'guest'
@@ -1074,6 +1158,7 @@ function account() {
     pinLabel()
   }
   historyStore = window.createHistory?.(id, {
+    offline: live ? () => offline : undefined,
     busy: () => busy || !!imageJob,
     current: () => !temporary && current,
     summary: extra?.summaryRow,
@@ -1167,6 +1252,7 @@ if (!probe) {
   $('#sync').onclick = () =>
     owner === 'guest' ? window.XworkAuth?.open() : historyStore?.refresh()
   $('#save').onclick = () => {
+    if (offlineNotice()) return
     if (!msgs.length) return toast('先发一条消息，再置顶')
     pinned = !pinned
     pinLabel()
@@ -1189,6 +1275,7 @@ if (!probe) {
   })
   if (live && window.createExtras) extra = createExtras()
   account()
+  if (live) setupConnectivity()
 } else reset()
 const errors = {
   invalid_file: '附件格式不支持',
@@ -1243,6 +1330,7 @@ function trimContext(input, limit) {
   return false
 }
 async function send(replaces, retryId) {
+  if (offlineNotice()) return
   const start = performance.now()
   if (busy) return
   if (!$('#reauth').hidden) return $('#reauth').click()
@@ -1622,6 +1710,7 @@ async function send(replaces, retryId) {
   }
 }
 $('#more').onclick = () => {
+  if (offlineNotice()) return
   if (busy) return
   if ($('#input').value || mode) return toast('请先清空草稿并取消工具选择')
   $('#input').value = '请紧接上次中断的位置继续，避免重复已经输出的内容。'

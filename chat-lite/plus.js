@@ -68,6 +68,33 @@ function createExtras() {
   )
   dialog.append(head, body)
   document.body.append(dialog)
+  // Backdrop clicks target the dialog itself, just like clicks on its padding.
+  function dismissOnBackdrop(panel) {
+    let startedOutside = false
+    function outside(event) {
+      if (panel.classList.contains('photo-view'))
+        return event.target.matches('.photo-scroll, .sheet-body, .photo-view')
+      if (event.target !== panel) return false
+      const rect = panel.getBoundingClientRect()
+      return (
+        event.clientX < rect.left ||
+        event.clientX >= rect.right ||
+        event.clientY < rect.top ||
+        event.clientY >= rect.bottom
+      )
+    }
+    panel.addEventListener('pointerdown', (event) => {
+      startedOutside = event.isPrimary && event.button === 0 && outside(event)
+    })
+    panel.addEventListener('pointercancel', () => (startedOutside = false))
+    panel.addEventListener('click', (event) => {
+      const dismiss = startedOutside && outside(event)
+      startedOutside = false
+      if (dismiss) panel.close()
+    })
+  }
+  dismissOnBackdrop(dialog)
+  dismissOnBackdrop($('#auth-dialog'))
   const show = (name, ...content) => {
     caption.textContent = name
     body.replaceChildren(...content)
@@ -84,6 +111,7 @@ function createExtras() {
     return true
   }
   const locked = () => {
+    if (offlineNotice()) return true
     if (busy || imageJob) {
       toast('请先等待回复完成')
       return true
@@ -150,7 +178,7 @@ function createExtras() {
       note('用 Safari 打开此页，点“分享” → “添加到主屏幕”。如果有“作为网页 App 打开”，请开启后点“添加”。'),
       el('strong', 'Android 或电脑'),
       note('打开浏览器菜单，选择“安装应用”或“添加到主屏幕”。电脑也可以使用地址栏的安装图标。'),
-      note('安装后仍需联网。首次打开时如需登录，请使用原账号查看已同步的对话。'),
+      note('请先联网打开并登录。离线时可查看本机已有的对话，发送和同步需要联网。'),
     )
   })
   install.id = 'install-chat'
@@ -178,6 +206,7 @@ function createExtras() {
     invalid_share: '分享链接无效',
   }
   async function api(payload, signal, blob, name, art) {
+    if (offline) throw Error('当前离线，联网后再操作')
     const epoch = sessionEpoch
     const token = await tokenFor(signal || timeoutSignal(15000))
     if (epoch !== sessionEpoch || owner !== window.XworkAuth.getUser()?.id)
@@ -419,6 +448,7 @@ function createExtras() {
     page()
   }
   function accept(list) {
+    if (offlineNotice()) return
     if (!signed()) return
     const all = Array.from(list)
     const valid = all.filter((f) => f.size && supported.test(f.name))
@@ -800,6 +830,7 @@ function createExtras() {
     },
     'asset-action',
   )
+  reviewButton.id = 'review-turns'
   reviewButton.hidden = true
   $('#input').before(reviewButton)
   function interrupted(records) {
@@ -810,13 +841,14 @@ function createExtras() {
   const retryButton = action(
     '重试发送',
     () => {
-      if (busy || retryButton.hidden) return
+      if (busy || retryButton.hidden || offlineNotice()) return
       const id = retryId
       hideRetry()
       return send(undefined, id)
     },
     'asset-action',
   )
+  retryButton.id = 'retry-text'
   retryButton.hidden = true
   $('#actions').before(retryButton)
   const hideRetry = () => {
@@ -930,7 +962,7 @@ function createExtras() {
       y = e.clientY
       timer = setTimeout(() => {
         if (!a.isConnected || dialog.open) return
-        const actions = [...buttons.children].map((btn) =>
+        const actions = [...buttons.children].filter((btn) => !offline || btn === buttons.firstElementChild).map((btn) =>
           action(btn.getAttribute('aria-label'), () => {
             close()
             btn.click()
@@ -1162,6 +1194,7 @@ function createExtras() {
     })
   }
   function setMeta(m) {
+    if (offlineNotice()) return
     if (firstVisible && !msgs.some((p) => p[0] === '设置')) firstVisible++
     msgs = msgs.filter((p) => p[0] !== '设置')
     msgs.unshift(['设置', JSON.stringify(m)])
@@ -1489,6 +1522,7 @@ function createExtras() {
     if (follow) thread.scrollTop = thread.scrollHeight
   }
   async function titleJob() {
+    if (offline) return
     if (
       temporary ||
       !settings.titles ||

@@ -34,10 +34,35 @@ export async function buildSite(output = path.join(root, '_site')) {
         });
         await writeFile(path.join(destination, file), versioned);
     }
+    await buildChatWorker(destination, manifest);
     await writeFile(path.join(destination, 'asset-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
     return destination;
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
     console.log(`Built site in ${await buildSite()}`);
+}
+
+// The offline fallback is generated from this build, never from a user's page.
+async function buildChatWorker(destination, manifest) {
+    const worker = 'chat-lite/sw.js';
+    const entry = path.join(destination, 'chat-lite/index.html');
+    const html = (await readFile(entry, 'utf8')).replace('<html ', '<html data-chat-worker ');
+    await writeFile(entry, html);
+    const paths = [
+        'image-config.js', 'image-auth.js', 'vendor/supabase-2.120.0.js', 'vendor/chat/markdown-it.min.js',
+        ...['chat.js', 'history.js', 'plus.js', 'chat.css', 'manifest.webmanifest', 'apple-touch-icon.png',
+            'icon-192.png', 'icon-512.png', 'maskable-512.png'].map(name => 'chat-lite/' + name),
+    ];
+    const files = await Promise.all(paths.map(async file => {
+        const hash = createHash('sha256').update(await readFile(path.join(destination, file))).digest('base64');
+        const version = manifest[file] && !file.startsWith('vendor/') ? '?v=' + manifest[file] : '';
+        return ['/' + file + version, 'sha256-' + hash];
+    }));
+    const template = await readFile(path.join(destination, worker), 'utf8');
+    const version = createHash('sha256').update(template + html + JSON.stringify(files)).digest('hex').slice(0, 16);
+    const fallback = html.replace('<html ', '<html data-offline-start ');
+    const source = template.replace('null /* CHAT_BUILD */', () => JSON.stringify({ version, files, html: fallback }));
+    await writeFile(path.join(destination, worker), source);
+    manifest[worker] = createHash('sha256').update(source).digest('hex').slice(0, 16);
 }
