@@ -126,6 +126,21 @@ async function fixture(t, signed = true, options = {}) {
     }
     if (p === '/v2/chat/config')
       return reply({ models, defaultModel: models[1] })
+    if (p === '/v2/chat/admin/ops') {
+      const action = req.method() === 'POST' ? req.postDataJSON() : null
+      if (action) state.job = action
+      return reply({
+        alerts: state.alerts || [],
+        total: 30475000000,
+        free: state.alerts?.includes('disk') ? 1500000000 : 24630000000,
+        pulse: Date.now(),
+        failures: 0,
+        snapshots: [{ name: 'snapshot-a', at: Date.now(), files: 2 }],
+        success: { at: Date.now(), files: 2, uploaded: 1, expired: 0 },
+        verified: { at: Date.now(), files: 2 },
+        busy: action?.action,
+      })
+    }
     if (p === '/v2/chat/admin') {
       if (req.method() === 'POST') {
         state.saved = req.postDataJSON()
@@ -1353,3 +1368,55 @@ test('pagination, long press, scroll to bottom and expanding mobile editor', asy
     h,
   )
 })
+for (const width of [390, 1366])
+  test(
+    'backup alerts, recovery confirmation and independent status refresh ' +
+      width,
+    async (t) => {
+      const { page, state } = await fixture(t, true, {
+        viewport: { width, height: 844 },
+      })
+      state.alerts = ['disk', 'backup']
+      await page.goto(origin + '/admin/#overview')
+      await page
+        .locator('#ops-banner')
+        .getByText(/空间低于/)
+        .waitFor()
+      assert.match(await page.locator('#ops-banner').innerText(), /备份失败/)
+      await page.locator('#ops-summary a').click()
+      await page.getByLabel('全站每日上限').fill('8')
+      await page.getByText('恢复缺失附件', { exact: true }).click()
+      await page.locator('#confirm-dialog[open]').waitFor()
+      assert.match(
+        await page.locator('#confirm-message').innerText(),
+        /曾主动删除/,
+      )
+      await page.locator('#confirm-dialog [value=cancel]').click()
+      assert.equal(state.job, undefined)
+      state.alerts = []
+      await page.getByText('刷新状态', { exact: true }).click()
+      await page.locator('#ops-banner').waitFor({ state: 'hidden' })
+      assert.equal(await page.getByLabel('全站每日上限').inputValue(), '8')
+      assert.equal(
+        await page
+          .locator('#ops-panel')
+          .evaluate(
+            (e) =>
+              e.scrollWidth <= e.clientWidth &&
+              e.getBoundingClientRect().right <= window.innerWidth,
+          ),
+        true,
+      )
+      await page.getByText('立即备份', { exact: true }).click()
+      await page.locator('#confirm-dialog [value=confirm]').click()
+      await page.getByText(/已排队/).waitFor()
+      assert.deepEqual(state.job, { action: 'backup', confirm: true })
+      assert.ok(
+        await page
+          .locator('#ops-panel')
+          .getByText('恢复缺失附件', { exact: true })
+          .isDisabled(),
+      )
+      assert.equal(state.saved, undefined)
+    },
+  )
