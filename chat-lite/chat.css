@@ -1276,3 +1276,24 @@ html[data-chat-tight] .thumb-wrap button:first-child {
   max-height: min(84dvh, calc(100dvh - var(--safe-top) - var(--safe-bottom) - 16px));
   inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
 }
+
+#offline-status {
+  flex: 1;
+  padding: 8px;
+  border-radius: 10px;
+  text-align: center;
+  font-size: 13px;
+  color: #704208;
+  background: #fff2d6;
+}
+.night #offline-status {
+  color: #ffdda0;
+  background: #43351f;
+}
+html[data-offline] :is(
+  #save, #details, #model, #tools, #send, #more, #replace, #retry-image,
+  #review-turns, #retry-text, #books .del, #prompts, .side-more button:not(:last-child),
+  .msg-buttons button:not(:first-child), #thread .filebar button.pin-files
+) {
+  display: none !important;
+}

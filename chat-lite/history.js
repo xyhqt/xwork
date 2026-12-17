@@ -866,6 +866,11 @@ window.createHistory = function createHistory(owner, ui) {
   }
   async function sync() {
     if (aborted() || local) return
+    if (ui.offline?.()) {
+      if (writeFailed) await flush()
+      notify('离线 · 联网后同步')
+      return
+    }
     if (ui.busy()) {
       schedule(1200)
       return
@@ -887,7 +892,7 @@ window.createHistory = function createHistory(owner, ui) {
       }
       await refreshLocal()
       check()
-      if (!navigator.onLine) throw Error('offline')
+      if (!navigator.onLine || ui.offline?.()) throw Error('offline')
       notify('正在同步…')
       // Upload first. On collision fetch the remote version before deciding how to merge.
       for (const row of [...items.values()]) {
@@ -967,7 +972,7 @@ window.createHistory = function createHistory(owner, ui) {
       changed = error.message === 'paused'
       if (changed) notify('已存本机 · 待同步')
       else {
-        notify('同步暂停 · 自动重试')
+        notify(ui.offline?.() ? '离线 · 联网后同步' : '同步暂停 · 自动重试')
         delay = retry
         retry = Math.min(120000, retry * 2)
       }
@@ -987,7 +992,11 @@ window.createHistory = function createHistory(owner, ui) {
     refreshLocal()
     schedule(300)
   }
-  window.addEventListener('online', refresh, { signal: stop.signal })
+  // The live app also handles network recovery after a failed navigation.
+  if (!ui.offline) window.addEventListener('online', refresh, { signal: stop.signal })
+  window.addEventListener('offline', () => {
+    if (!local) notify('离线 · 联网后同步')
+  }, { signal: stop.signal })
   window.addEventListener('focus', refresh, { signal: stop.signal })
   return {
     checkpoint,
