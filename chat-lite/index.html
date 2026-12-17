@@ -9,6 +9,7 @@
     http-equiv="Content-Security-Policy"
     content="default-src 'none'; img-src blob:; style-src 'self'; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/; connect-src 'self' https://chat.xyh.com.de https://wkwnfzspbwvjieqojhhg.supabase.co; form-action 'none'"
   />
+  <link rel="preconnect" href="https://chat.xyh.com.de" crossorigin />
   <title>Xwork · 轻量聊天</title>
   <link rel="stylesheet" href="chat.css?v=20261217-flow" />
   <body>
@@ -24,10 +25,7 @@
       <button id="temp" data-i="clock">临时对话</button><small>历史对话</small>
       <div id="books"></div>
       <nav hidden id="site-links">
-        <a href="/">返回工具站</a
-        ><a href="https://chat.xyh.com.de/oauth/openid" rel="noreferrer"
-          >旧版聊天</a
-        >
+        <a href="/">返回工具站</a>
       </nav>
       <div id="account-bar">
         <button id="sync">仅本机</button><button id="auth-open">登录</button>
@@ -159,10 +157,10 @@
       </form>
       <p id="auth-message" role="status" aria-live="polite"></p>
     </dialog>
-    <script src="/image-config.js"></script>
-    <script src="/image-auth.js"></script>
-    <script src="history.js?v=20261217-flow"></script>
-    <script src="plus.js?v=20261217-archive"></script>
-    <script src="chat.js?v=20261217-flow"></script>
+    <script defer src="/image-config.js"></script>
+    <script defer src="/image-auth.js"></script>
+    <script defer src="history.js?v=20261217-flow"></script>
+    <script defer src="plus.js?v=20261217-archive"></script>
+    <script defer src="chat.js?v=20261217-flow"></script>
   </body>
 </html>
