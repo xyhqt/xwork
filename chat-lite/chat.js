@@ -560,6 +560,7 @@ async function drawImage(q, replaces, retry) {
     )
     // Publish the history reference only after its separate blob transaction
     // finishes. A text reply can still stream and save during the write.
+    let keepImage = temporary
     if (!temporary) {
       try {
         await asset(uid, id, 'put', picture)
@@ -572,13 +573,14 @@ async function drawImage(q, replaces, retry) {
             bytes: await picture.arrayBuffer(),
           })
         } catch {
+          keepImage = true
           if (imageJob === job) toast('图片未保存到本机，请立即下载')
         }
       }
       if (imageJob !== job) return
     }
     if (!temporary) extra?.mirror(id, picture)
-    artCache.set(id, picture)
+    if (keepImage) artCache.set(id, picture)
     marker[0] = '图片'
   } catch (e) {
     if (imageJob !== job) return
@@ -644,22 +646,26 @@ function earlier() {
   const thread = $('#thread'),
     h = thread.scrollHeight,
     top = thread.scrollTop
+  const end = firstVisible
   firstVisible = Math.max(0, firstVisible - 60)
-  render()
+  render(false, true, end)
   thread.scrollTop = top + thread.scrollHeight - h
 }
 const continuation = () => msgs.at(-1)?.[0] === '续写'
 function nearEnd(thread) {
   return thread.scrollHeight - thread.clientHeight - thread.scrollTop < 24
 }
-function render(append = false, keepPosition = false) {
+function render(append = false, keepPosition = false, end) {
+  const fragment = document.createDocumentFragment()
+  const pictures = []
   const thread = $('#thread')
   const follow = !keepPosition || nearEnd(thread)
   const top = thread.scrollTop
   $('#thread').hidden = !msgs.length
   $('h1').hidden = !!msgs.length
   if (!probe) $('#prompts').hidden = !!msgs.length
-  if (!append) {
+  if (end !== undefined) $('#older')?.remove()
+  else if (!append) {
     revokeImages()
     $('#thread').replaceChildren()
   }
@@ -668,28 +674,28 @@ function render(append = false, keepPosition = false) {
     if (firstVisible) {
       const older = toolButton('加载更早消息', earlier)
       older.id = 'older'
-      thread.append(older)
+      fragment.append(older)
     }
   }
   for (const [who, text] of append
     ? msgs.slice(-1)
-    : msgs.slice(firstVisible)) {
+    : msgs.slice(firstVisible, end)) {
     const a = document.createElement('article')
     if (who === '设置') continue
     if (who === '附件') {
-      $('#thread').append(a)
+      fragment.append(a)
       extra?.attachments(a, text)
       continue
     }
     if (who === '续写') {
       a.className = 'note'
       a.textContent = text === 'output_limit' ? '已达到输出上限' : '回复中断'
-      $('#thread').append(a)
+      fragment.append(a)
       continue
     }
     if (who === '图片' || who === '图片任务' || who === '来源') {
-      $('#thread').append(a)
-      if (who === '图片') showArt(a, text)
+      fragment.append(a)
+      if (who === '图片') pictures.push([a, text])
       if (who === '来源') showSources(a, text)
       if (who === '图片任务') {
         a.textContent = '图片任务已中断'
@@ -711,9 +717,12 @@ function render(append = false, keepPosition = false) {
       a.append(s)
     }
     a.append(document.createTextNode(text))
-    $('#thread').append(a)
+    fragment.append(a)
   }
-  if (!busy) extra?.decorate()
+  if (end !== undefined) thread.prepend(fragment)
+  else thread.append(fragment)
+  for (const [article, id] of pictures) showArt(article, id)
+  if (!busy) extra?.decorate(end)
   extra?.resize()
   thread.scrollTop = follow ? thread.scrollHeight : top
 }
@@ -780,7 +789,10 @@ function pinLabel() {
   $('#save').innerHTML = icon('book') + (pinned ? '取消置顶' : '置顶')
   $('#save').setAttribute('aria-pressed', String(pinned))
 }
+let openTicket = 0,
+  listTicket = 0
 function reset(row, temp = false, force = false) {
+  openTicket++
   if (!force && imageJob)
     return toast('请等待图片完成或停止生图，可继续在这里聊天')
   if (!force && busy) return toast('请先停止或等待回复')
@@ -858,19 +870,49 @@ function snapshot(interrupted = false) {
 }
 let historyLimit = 40
 function books(rows, oversized) {
-  if (extra) rows = extra.filterRows(rows, oversized)
+  const ticket = ++listTicket
+  const store = historyStore
+  const cancelled = () => ticket !== listTicket || store !== historyStore
+  const visible = extra ? extra.filterRows(rows, oversized) : rows
+  if (!extra?.query) return drawBooks(visible, oversized)
+  store
+    .search(visible, extra.query, cancelled)
+    .then((matches) => {
+      if (!cancelled()) drawBooks(matches, oversized)
+    })
+    .catch(() => {
+      if (!cancelled()) toast('搜索失败，请重试')
+    })
+}
+function drawBooks(rows, oversized) {
   const frag = document.createDocumentFragment()
   for (const row of rows.slice(0, historyLimit)) {
     const d = document.createElement('div'),
       b = document.createElement('button'),
       s = document.createElement('span')
     b.innerHTML = icon(row.pinned ? 'book' : 'chat')
-    s.textContent = extra
-      ? (extra.meta(row.messages).star ? '★ ' : '') + extra.title(row.messages)
-      : row.messages[0][1].slice(0, 50)
+    s.textContent = row.summary
+      ? (row.summary.star ? '★ ' : '') + row.summary.title
+      : extra
+        ? (extra.meta(row.messages).star ? '★ ' : '') +
+          extra.title(row.messages)
+        : row.messages[0][1].slice(0, 50)
     if (oversized?.has(row)) s.textContent = '仅本机 · ' + s.textContent
     b.append(s)
-    b.onclick = () => reset(row)
+    b.onclick = async () => {
+      if (row.messages) return reset(row)
+      const ticket = ++openTicket,
+        store = historyStore,
+        turn = run
+      try {
+        const full = await store.load(row)
+        if (ticket === openTicket && store === historyStore && turn === run)
+          reset(full)
+      } catch {
+        if (ticket === openTicket && store === historyStore)
+          toast('对话已更新或读取失败，请重试')
+      }
+    }
     d.append(b)
     const x = document.createElement('button')
     x.className = 'del'
@@ -915,7 +957,7 @@ function books(rows, oversized) {
     next.textContent = '显示更多'
     next.onclick = () => {
       historyLimit += 40
-      books(rows, oversized)
+      drawBooks(rows, oversized)
     }
     frag.append(next)
   }
@@ -1032,6 +1074,8 @@ function account() {
   historyStore = window.createHistory?.(id, {
     busy: () => busy || !!imageJob,
     current: () => !temporary && current,
+    summary: extra?.summaryRow,
+    draftID: extra?.draftID,
     staleDelete: () => toast('对话已更新，未删除，请核对后再操作'),
     discard: (key) => {
       asset(id, key, 'delete').catch(() => {})
@@ -1514,7 +1558,10 @@ async function send(replaces, retryId) {
       extra?.decorate()
       extra?.saveDraft()
       extra?.resize()
-      if (assistant && ended) extra?.titleJob()
+      if (assistant && ended) {
+        extra?.releaseParts()
+        extra?.titleJob()
+      }
       artDirty = false
       historyStore?.idle?.()
     }
