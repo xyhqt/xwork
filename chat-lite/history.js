@@ -25,8 +25,11 @@ window.createHistory = function createHistory(owner, ui) {
     retry = 3000,
     changed = false,
     writes = Promise.resolve()
+  // Keep failed writes in order. A cloud poll cannot clear a local write error.
+  const outbox = []
+  let writeFailed = false
   const notify = (text) => {
-    if (!aborted()) ui.status(text)
+    if (!aborted()) ui.status(writeFailed ? '本机写入失败 · 请勿关闭页面，点击重试' : text)
   }
   const show = () => {
     if (aborted()) return
@@ -107,6 +110,7 @@ window.createHistory = function createHistory(owner, ui) {
         for (const r of e.target.result) if (valid(r)) items.set(r.id, r)
       }
     })
+    if (!aborted()) ui.resume?.(items.get(ui.current?.()))
     show()
     notify(local ? '仅本机 · 登录后同步新对话' : '本机已就绪 · 待同步')
     schedule(250)
@@ -141,7 +145,7 @@ window.createHistory = function createHistory(owner, ui) {
     }
   }
   // Compare inside a read/write transaction so late responses cannot clobber a newer edit.
-  async function commit(row, expected, editing = false) {
+  async function commit(row, expected, additions, fork) {
     let ok = false,
       actual
     await transaction('readwrite', (store) => {
@@ -149,16 +153,28 @@ window.createHistory = function createHistory(owner, ui) {
         actual = e.target.result
         if (actual?.version !== expected) return
         // A sibling tab may have acknowledged this same version since render.
-        if (editing && actual) {
+        if (additions && actual) {
           row.base = actual.base
           row.parents = actual.dirty
             ? [...(actual.parents || []), actual.version].slice(-32)
             : []
         }
+        // Local-only version tags track unsynced inserts, including images which
+        // finish before or after a later text turn. Never send tags to Supabase.
+        if (additions && !local && !row.removed) {
+          let i = 0
+          row.added = row.messages.map(m =>
+            additions.has(m) ? row.version : actual?.added?.[i++] ?? null)
+        }
+        if (fork) store.add(fork)
         store.put(row)
         ok = true
       }
     })
+    if (ok && fork) {
+      items.set(fork.id, fork)
+      if (!aborted()) channel?.postMessage(fork.id)
+    }
     if (ok && row.removed && actual?.messages) {
       for (const [who, key] of actual.messages) {
         if (
@@ -186,10 +202,16 @@ window.createHistory = function createHistory(owner, ui) {
   }
   function save(snapshot, expected, appended = []) {
     const legacy = arguments.length === 1
+    outbox.push({ snapshot, expected, appended, legacy })
     notify('正在保存到本机…')
-    writes = writes
-      .then(async () => {
-        await ready
+    flush()
+  }
+  function flush() {
+    writes = writes.then(async () => {
+      if (!outbox.length) return
+      await ready
+      while (outbox.length) {
+        let { snapshot, expected, appended, legacy } = outbox[0]
         const prior = items.get(snapshot.id)
         // Older callers did not pass the version displayed by the editor.
         if (legacy && !prior?.removed) expected = prior?.version
@@ -202,7 +224,7 @@ window.createHistory = function createHistory(owner, ui) {
         }
         if (!valid(row)) throw Error('format')
         // Use the version the editor actually displayed, not a newer cache entry.
-        if (!(await commit(row, expected, true))) {
+        if (!(await commit(row, expected, new Set(appended)))) {
           const latest = items.get(row.id)
           if (row.removed) {
             if (latest && !latest.removed && !aborted()) ui.staleDelete?.()
@@ -217,10 +239,17 @@ window.createHistory = function createHistory(owner, ui) {
             if (!aborted()) ui.fork(row, fork, latest?.removed)
           }
         }
-        notify(local ? '已存本机 · 登录后同步新对话' : '已存本机 · 待同步')
-        schedule(700)
-      })
-      .catch(() => notify('本机写入失败 · 请勿关闭页面'))
+        outbox.shift()
+      }
+      writeFailed = false
+      notify(local ? '已存本机 · 登录后同步新对话' : '已存本机 · 待同步')
+      schedule(700)
+    }).catch(() => {
+      writeFailed = true
+      notify()
+      schedule(5000)
+    })
+    return writes
   }
   function schedule(ms) {
     if (local || aborted()) return
@@ -289,6 +318,8 @@ window.createHistory = function createHistory(owner, ui) {
         {
           ...current, base: row.version, dirty: current.version !== row.version,
           parents: index < 0 ? [] : parents.slice(index + 1),
+          added: index < 0 ? undefined : current.added?.map(tag =>
+            tag === current.version || parents.indexOf(tag) > index ? tag : null),
         },
         current.version,
       )
@@ -349,18 +380,27 @@ window.createHistory = function createHistory(owner, ui) {
       await ack(prior)
       return
     }
-    if (prior?.dirty && !row.removed) {
-      if (prior.removed) {
-        await commit({ ...prior, base: row.version }, prior.version)
-        return
+    let fork
+    if (prior?.dirty && !prior.removed) {
+      // A remote deletion wins over the shared prefix and pin changes. Rescue
+      // only messages added locally since the last acknowledged version.
+      const messages = row.removed
+        ? prior.messages.filter((_, i) => prior.added?.[i])
+        : prior.messages
+      if (messages.length) {
+        fork = {
+          ...prior, id: newID(), version: newID(), base: null, parents: [],
+          added: undefined, messages, pinned: row.removed ? false : prior.pinned,
+        }
       }
-      // Preserve concurrent edits as a new conversation. Never revive remote deletions.
-      const fork = { ...prior, id: newID(), version: newID(), base: null, parents: [] }
-      await commit(fork, undefined)
-      if (!aborted()) ui.fork(prior, fork)
+    } else if (prior?.dirty && !row.removed) {
+      await commit({ ...prior, base: row.version }, prior.version)
+      return
     }
     const clean = { ...row, dirty: false, base: row.version }
-    if (await commit(clean, prior?.version)) {
+    // Commit the fork and the remote version together, even across tabs.
+    if (await commit(clean, prior?.version, undefined, fork)) {
+      if (fork && !aborted()) ui.fork(prior, fork, row.removed)
       if (!aborted()) ui.received(clean, prior?.version)
     } else await refreshLocal()
   }
@@ -379,6 +419,12 @@ window.createHistory = function createHistory(owner, ui) {
     let delay = 60000
     try {
       await ready
+      if (outbox.length) await flush()
+      if (writeFailed) {
+        changed = false
+        delay = 5000
+        return
+      }
       await refreshLocal()
       check()
       if (!navigator.onLine) throw Error('offline')
@@ -432,6 +478,7 @@ window.createHistory = function createHistory(owner, ui) {
     }
   }
   function refresh() {
+    if (writeFailed) flush()
     const id = ui.current?.()
     if (id) pending.add(id)
     refreshLocal()

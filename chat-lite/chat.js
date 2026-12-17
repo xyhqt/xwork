@@ -53,7 +53,8 @@ function timeoutSignal(ms) {
 let sessionEpoch = 0,
   modelPicked = false,
   lastCheck = 0,
-  checking = false
+  configured = false,
+  checking
 if (live) {
   $('#site-links').hidden = false
   $('#model').onchange = () => {
@@ -66,13 +67,14 @@ if (live) {
     if (Date.now() - lastCheck > 45000) warm()
   })
 }
-async function warm() {
-  if (!live || owner === 'guest' || checking) return
-  const epoch = sessionEpoch
-  checking = true
+function warm() {
+  if (!live || owner === 'guest') return
+  return checking ??= loadModels(sessionEpoch)
+}
+async function loadModels(epoch) {
   lastCheck = Date.now()
   try {
-    const token = await window.XworkAuth.getToken()
+    const token = await tokenFor(timeoutSignal(13000))
     if (epoch !== sessionEpoch || owner !== window.XworkAuth.getUser()?.id)
       return
     const res = await fetch(gateway + '/v2/chat/config', {
@@ -94,18 +96,20 @@ async function warm() {
               : '暂时无法加载模型，可重试发送'
       return
     }
+    if (!data.models?.includes(data.defaultModel)) return
     const select = $('#model'),
       old = select.value
     $('#reauth').hidden = true
     select.replaceChildren(...data.models.map((m) => new Option(m, m)))
     select.value =
-      (modelPicked || busy) && data.models.includes(old)
+      (modelPicked || (configured && busy)) && data.models.includes(old)
         ? old
         : data.defaultModel
+    configured = true
   } catch {
     if (epoch === sessionEpoch) lastCheck = Date.now() - 35000
   } finally {
-    if (epoch === sessionEpoch) checking = false
+    if (epoch === sessionEpoch) checking = undefined
   }
 }
 const probe = document.documentElement.dataset.mode === 'probe'
@@ -230,7 +234,10 @@ function asset(uid, id, action, value) {
       const op = action === 'put' ? store.put(value, id) : store[action](id)
       tx.oncomplete = () => {
         conn.close()
-        resolve(op.result)
+        const result = op.result
+        resolve(action === 'get' && result?.bytes instanceof ArrayBuffer
+          ? new Blob([result.bytes], { type: result.type })
+          : result)
       }
       tx.onabort = () => {
         conn.close()
@@ -329,7 +336,7 @@ function showSources(a, text) {
   }
 }
 // Stop waiting immediately without cancelling Supabase's shared refresh.
-async function tokenFor(signal) {
+async function tokenFor(signal, withModels = false) {
   if (signal.aborted) throw Error('stopped')
   let cancel, timer
   const interrupted = new Promise((_, reject) => {
@@ -340,7 +347,13 @@ async function tokenFor(signal) {
     }, 15000)
   })
   try {
-    return await Promise.race([window.XworkAuth.getToken(), interrupted])
+    const auth = window.XworkAuth.getToken()
+    if (!withModels) return await Promise.race([auth, interrupted])
+    const [token] = await Promise.race([Promise.all([auth, warm()]), interrupted])
+    if (!configured) throw Object.assign(Error('models'), {
+      code: $('#reauth').hidden ? 'config_unavailable' : 'SESSION_EXPIRED',
+    })
+    return token
   } finally {
     clearTimeout(timer)
     signal.removeEventListener('abort', cancel)
@@ -497,12 +510,24 @@ async function drawImage(q, replaces, retry) {
       ],
       { type: result.mime },
     )
+    // Publish the history reference only after its separate blob transaction
+    // finishes. A text reply can still stream and save during the write.
+    if (!temporary) {
+      try {
+        await asset(uid, id, 'put', picture)
+      } catch (error) {
+        // Some WebKit storage modes reject Blob values but support binary data.
+        try {
+          if (error?.name === 'QuotaExceededError') throw error
+          await asset(uid, id, 'put', { type: picture.type, bytes: await picture.arrayBuffer() })
+        } catch {
+          if (imageJob === job) toast('图片未保存到本机，请立即下载')
+        }
+      }
+      if (imageJob !== job) return
+    }
     artCache.set(id, picture)
     marker[0] = '图片'
-    if (!temporary)
-      asset(uid, id, 'put', picture).catch(() => {
-        if (uid === owner) toast('图片未保存到本机，请立即下载')
-      })
   } catch (e) {
     if (imageJob !== job) return
     if (loginError(code || e?.code)) requireLogin()
@@ -517,7 +542,7 @@ async function drawImage(q, replaces, retry) {
     // Roll back only this pair. Keep a newer draft separate from the retry.
     const index = msgs.indexOf(marker)
     if (index > 0) msgs.splice(index - 1, 2)
-    render()
+    render(false, true)
     if (canRestore) {
       $('#input').value = q
       selectMode(kind, blob)
@@ -547,7 +572,13 @@ async function drawImage(q, replaces, retry) {
 }
 
 const continuation = () => msgs.at(-1)?.[0] === '续写'
-function render(append = false) {
+function nearEnd(thread) {
+  return thread.scrollHeight - thread.clientHeight - thread.scrollTop < 24
+}
+function render(append = false, keepPosition = false) {
+  const thread = $('#thread')
+  const follow = !keepPosition || nearEnd(thread)
+  const top = thread.scrollTop
   $('#thread').hidden = !msgs.length
   $('h1').hidden = !!msgs.length
   if (!probe) $('#prompts').hidden = !!msgs.length
@@ -589,7 +620,7 @@ function render(append = false) {
     a.append(document.createTextNode(text))
     $('#thread').append(a)
   }
-  $('#thread').scrollTop = $('#thread').scrollHeight
+  thread.scrollTop = follow ? thread.scrollHeight : top
 }
 function state(running, label = '') {
   busy = running
@@ -637,7 +668,7 @@ let historyStore,
   current,
   pinned = false,
   temporary = false,
-  savedMessages = [],
+  savedMessages = new Set(),
   version
 function pinLabel() {
   if (probe) return
@@ -668,9 +699,9 @@ function reset(row, temp = false, force = false) {
   current = row?.id || crypto.randomUUID()
   pinned = row?.pinned || false
   version = row?.version
-  savedMessages = row?.messages || []
   temporary = temp
   msgs = structuredClone(row?.messages ?? [])
+  savedMessages = new Set(msgs)
   $('#stats').hidden = true
   $('#input').value = probe ? '请只回复 OK' : ''
   $('#input').readOnly = probe
@@ -696,8 +727,10 @@ function snapshot(interrupted = false) {
   const snapshot = structuredClone(messages)
   if (interrupted && snapshot.at(-1)?.[0].startsWith('gpt-'))
     snapshot.push(['续写', 'interrupted'])
-  const appended = snapshot.slice(savedMessages.length)
-  savedMessages = snapshot
+  // A completed image can be inserted before text that was already saved.
+  // Pair identity, unlike array length or content, also handles repeated prompts.
+  const appended = snapshot.filter((_, i) => !savedMessages.has(messages[i]))
+  savedMessages = new Set(messages)
   historyStore.save({
     id: current,
     version,
@@ -766,6 +799,11 @@ function rememberDraft() {
   const fallback = !text && !mode && (submitting || imageJob)
   recovery = {
     owner, temporary,
+    thread: {
+      id: current, version, pinned,
+      messages: busy || imageJob ? [...savedMessages] : msgs,
+    },
+    model: modelPicked ? $('#model').value : '',
     text: text || fallback?.q || '',
     tool: mode || fallback?.kind || '',
     file: refBlob || fallback?.blob,
@@ -808,14 +846,18 @@ function account() {
     pendingFile = pendingMode ? refBlob : null
   owner = id
   sessionEpoch++
-  checking = false
+  checking = undefined
+  configured = false
   modelPicked = false
   if (live) {
     $('#model').replaceChildren(
+      new Option('默认模型', ''),
       new Option('gpt-6.2-sol'),
       new Option('gpt-5.4-mini'),
     )
-    if (owner !== 'guest') setTimeout(warm, 0)
+    $('#model').options[0].disabled = true
+    $('#model').value = ''
+    if (owner !== 'guest') warm()
   }
   $('#books').replaceChildren()
   $('#sync').textContent =
@@ -830,7 +872,11 @@ function account() {
   if (pending) $('#input').value = pending
   if (pendingMode) selectMode(pendingMode, pendingFile)
   if (restore && !pending && !pendingMode && !temporary) {
-    temporary = restore.temporary
+    reset(restore.thread, restore.temporary, true)
+    if (restore.model && [...$('#model').options].some(o => o.value === restore.model)) {
+      $('#model').value = restore.model
+      modelPicked = true
+    }
     $('#input').value = restore.text
     if (restore.tool) selectMode(restore.tool, restore.file)
     if (restore.retry) setImageRetry(restore.retry)
@@ -846,6 +892,9 @@ function account() {
     },
     status: (text) => ($('#sync').textContent = text),
     list: books,
+    resume(row) {
+      if (restore && row && row.id === restore.thread.id) this.received(row)
+    },
     received(row, expected) {
       if (current !== row.id || busy || imageJob || row.version === version) return
       if (expected !== undefined && expected !== version) return
@@ -859,9 +908,9 @@ function account() {
         toast('这段对话已在其他设备删除')
       } else {
         version = row.version
-        savedMessages = row.messages
         pinned = row.pinned
         msgs = structuredClone(row.messages)
+        savedMessages = new Set(msgs)
         render()
         $('#more').hidden = !continuation()
         pinLabel()
@@ -871,10 +920,17 @@ function account() {
       if (current === original.id && version === original.version) {
         current = fork.id
         version = fork.version
-        savedMessages = fork.messages
-        if (deleted && !busy && !imageJob) {
-          msgs = structuredClone(fork.messages)
+        if (deleted) {
+          // Preserve an in-flight task's actual marker, including its position.
+          const kept = new Set(fork.messages)
+          const saved = [...savedMessages].filter((_, i) => kept.has(original.messages[i]))
+          const remaining = new Set(saved)
+          msgs = msgs.filter(m => !savedMessages.has(m) || remaining.has(m))
+          savedMessages = remaining
+          pinned = fork.pinned
+          pinLabel()
           render()
+          $('#more').hidden = busy || !continuation()
         }
       }
       toast(deleted ? '原对话已删除，新消息已另存' : '多处同时修改，已保留两份对话')
@@ -912,6 +968,7 @@ const errors = {
   timeout: '等待模型超时',
   unauthorized: live ? '请重新登录' : '试用连接已失效',
   SESSION_EXPIRED: '登录已过期，请重新登录',
+  config_unavailable: '模型列表加载失败，请重试或手动选模型',
   AUTH_UNAVAILABLE: '登录服务暂时不可用，请重试',
   disabled: '聊天权限未开通或已暂停',
   EMAIL_NOT_VERIFIED: '请先验证登录邮箱',
@@ -952,7 +1009,7 @@ async function send(replaces) {
   if (web) selectMode()
   $('#more').hidden = true
   const turn = ++run
-  const model = $('#model').value
+  let model = $('#model').value
   const messages = []
   if (!probe) {
     for (let i = msgs.length - 1; i > 0 && messages.length < 12; i--) {
@@ -1006,8 +1063,11 @@ async function send(replaces) {
   try {
     const headers = { 'Content-Type': 'application/json' }
     if (live) {
-      const token = await tokenFor(ctrl.signal)
+      const awaitingDefault = !configured && !modelPicked
+      if (awaitingDefault) state(true, '正在加载默认模型…')
+      const token = await tokenFor(ctrl.signal, awaitingDefault)
       if (turn !== run || owner !== window.XworkAuth.getUser()?.id) return
+      if (awaitingDefault) input.model = model = $('#model').value
       untrack = trackStop(ctrl, input.id, token, 'text')
       headers.Authorization = 'Bearer ' + token
     } else headers['X-Xwork-Chat'] = '1'
@@ -1063,7 +1123,7 @@ async function send(replaces) {
             first = Math.round(performance.now() - start)
             assistant = [model, ev.text]
             msgs.push(assistant)
-            render(true)
+            render(true, true)
             state(true, '正在回复…')
             if (live && !probe) continue
             const stats = $('#stats')
@@ -1095,8 +1155,10 @@ async function send(replaces) {
             })
           } else {
             assistant[1] += ev.text
-            $('#thread').lastChild.lastChild.appendData(ev.text)
-            $('#thread').scrollTop = $('#thread').scrollHeight
+            const thread = $('#thread')
+            const follow = nearEnd(thread)
+            thread.lastChild.lastChild.appendData(ev.text)
+            if (follow) thread.scrollTop = thread.scrollHeight
           }
         }
         if (ev.type === 'done') ended = true
@@ -1141,11 +1203,11 @@ async function send(replaces) {
       state(false, resumable ? '' : label)
       if (assistant && sources) {
         msgs.push(['来源', JSON.stringify(sources)])
-        render(true)
+        render(true, true)
       }
       if (resumable) {
         msgs.push(['续写', code === 'output_limit' ? code : 'interrupted'])
-        render(true)
+        render(true, true)
       }
       $('#more').hidden = !continuation()
       if (assistant || artDirty) snapshot()

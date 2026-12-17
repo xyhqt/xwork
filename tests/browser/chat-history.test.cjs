@@ -342,3 +342,60 @@ test('late write acknowledgement during the next reply does not fork the convers
   assert.equal([...mock.rows.values()][0].messages.length, 4)
   assert.equal(await p.locator('#books span').count(), 1)
 })
+
+test('remote deletion keeps only offline additions across reload and pinning', async t => {
+  const { p, send, mock, synced } = await fixture(t, 'A')
+  await synced()
+  await send('同步过的文字')
+  await synced()
+  const [key, old] = [...mock.rows][0]
+  mock.fail = true
+  await send('新消息')
+  await send('新消息')
+  await p.click('#save')
+  await p.getByText(/同步暂停/).waitFor()
+  await p.reload()
+  await p.locator('#books span').click()
+  mock.rows.set(key, { ...old, messages: [], removed: true, version: crypto.randomUUID() })
+  mock.fail = false
+  await p.click('#sync')
+  await synced()
+  const expected = ['新消息', 'OK', '新消息', 'OK']
+  assert.deepEqual(mock.rows.get(key).messages, [])
+  const active = [...mock.rows.values()].filter(r => !r.removed)
+  assert.deepEqual(active.map(r => r.messages.map(m => m[1])), [expected])
+  assert.equal(await p.locator('article').count(), 4)
+  assert.doesNotMatch(await p.innerText('#thread'), /同步过/)
+  await p.reload()
+  await synced()
+  assert.deepEqual(await p.locator('#books span').allTextContents(), ['新消息'])
+})
+
+test('failed local writes stay visible and retry in order before showing synced', async t => {
+  const { p, send, mock, synced } = await fixture(t, 'A')
+  await synced()
+  await p.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name !== 'threads') return put.apply(this, args)
+      this.transaction.abort()
+    }
+    window.restorePut = () => { IDBObjectStore.prototype.put = put }
+  })
+  await send('没有写入')
+  await p.getByText(/本机写入失败/).waitFor()
+  await p.click('#sync')
+  await p.waitForTimeout(550)
+  assert.match(await p.innerText('#sync'), /本机写入失败/)
+  assert.equal(mock.posts, 0)
+  await send('第二条')
+  await p.getByText(/本机写入失败/).waitFor()
+  await p.evaluate(() => window.restorePut())
+  await p.click('#sync')
+  await synced()
+  assert.deepEqual([...mock.rows.values()].map(r => r.messages.map(m => m[1])),
+    [['没有写入', 'OK', '第二条', 'OK']])
+  await p.reload()
+  await p.locator('#books span').click()
+  assert.equal(await p.locator('article').count(), 4)
+})

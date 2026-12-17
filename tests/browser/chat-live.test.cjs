@@ -17,16 +17,17 @@ before(
 )
 after(async () => browser.close())
 async function fixture(t, signed = true, options = {}) {
-  const page = await browser.newPage(options)
+  const context = await browser.newContext(options)
+  const page = await context.newPage()
   const state = { requests: [], errors: [], history: 0 }
   page.on('pageerror', (e) => state.errors.push(e.message))
   page.setDefaultTimeout(7000)
   t.after(async () => {
-    await page.close()
+    await context.close()
     assert.deepEqual(state.errors, [])
   })
   if (signed)
-    await page.addInitScript((user) => {
+    await context.addInitScript((user) => {
       localStorage.setItem(
         'xwork-auth-wkwnfzspbwvjieqojhhg.supabase.co',
         JSON.stringify({
@@ -51,10 +52,11 @@ async function fixture(t, signed = true, options = {}) {
     changes: [],
     used: 1,
   }
-  await page.route('**/*', async (route) => {
+  await context.route('**/*', async (route) => {
     const req = route.request(),
       url = new URL(req.url()),
       p = url.pathname
+    if (url.protocol === 'blob:') return route.continue()
     if (url.origin === origin) {
       const file = path.join(
         __dirname,
@@ -217,7 +219,7 @@ test('management reads settings and saves scopes only after confirmation', async
   assert.equal(state.saved.defaultModel, 'gpt-6.2-sol')
 })
 const png =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
 async function startTools(t) {
   const ctx = await fixture(t)
   const { page } = ctx
@@ -789,4 +791,124 @@ test('a cached page from before the recovery controls can still send and save', 
   await page.locator('#books span').filter({ hasText: '缓存回归' }).waitFor()
   assert.equal(await page.locator('#reauth').count(), 1)
   assert.equal(await page.locator('#retry-image').count(), 1)
+})
+
+test('deleted tab keeps the parallel image instead of reviving text', async t => {
+  const { page, state, submit } = await startTools(t)
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await submit('原对话')
+  await page.locator('#books span').waitFor()
+  const other = await page.context().newPage()
+  other.setDefaultTimeout(5000)
+  other.on('dialog', d => d.accept())
+  await other.goto(page.url())
+  await other.locator('#books span').click()
+  let release
+  state.waitImage = new Promise(resolve => { release = resolve })
+  await page.click('[data-tool=generate]')
+  await submit('新图片')
+  await page.locator('[data-job]').waitFor()
+  await submit('已删除的文字')
+  await other.getByText('已删除的文字').waitFor()
+  await other.click('.del')
+  await other.locator('#books span').waitFor({ state: 'detached' })
+  release()
+  await page.locator('#books span').filter({ hasText: '新图片' }).waitFor()
+  await page.locator('.artwork').waitFor()
+  await page.reload()
+  await page.locator('#books span').click()
+  await page.locator('.artwork').waitFor()
+  assert.deepEqual(await page.locator('article.user').allTextContents(), ['新图片'])
+})
+
+test('expired continuation restores the original turn before manual resend', async t => {
+  const { page, state, submit } = await startTools(t)
+  await mockLogin(page)
+  state.long = true
+  await submit('长文章')
+  await page.locator('#more').waitFor()
+  state.long = false
+  await page.route('**/v2/chat/stream', r => r.request().method() !== 'POST'
+    ? r.fallback()
+    : r.fulfill({ status: 401, json: { code: 'SESSION_EXPIRED' },
+      headers: { 'Access-Control-Allow-Origin': origin } }))
+  await page.click('#more')
+  await page.click('#reauth')
+  await page.fill('#auth-email', user.email)
+  await page.click('#auth-submit')
+  await page.fill('#auth-code', '111111')
+  await page.click('#auth-submit')
+  await page.locator('#auth-dialog').waitFor({ state: 'hidden' })
+  assert.match(await page.inputValue('#input'), /请紧接/)
+  assert.equal(await page.locator('article.user').innerText(), '长文章')
+  assert.equal(state.requests.filter(x => x.endsWith('/stream')).length, 1)
+  await page.unroute('**/v2/chat/stream')
+  await page.click('#send')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(state.body.messages[0].content, '长文章')
+  assert.equal(state.body.messages[1].content.length, 8192)
+  assert.match(state.body.messages[2].content, /请紧接/)
+  assert.equal(await page.locator('#books span').count(), 1)
+})
+
+for (const manual of [true, false]) {
+  test('slow model configuration respects first selection, manual=' + manual, async t => {
+    const { page, state } = await fixture(t)
+    let release
+    const pending = new Promise(resolve => { release = resolve })
+    await page.route('**/v2/chat/config', async r => {
+      if (r.request().method() === 'GET') await pending
+      return r.fallback()
+    })
+    await page.goto(origin + '/chat-lite/')
+    await page.waitForFunction(() => document.querySelector('#model').value === '')
+    if (manual) await page.selectOption('#model', 'gpt-6.2-sol')
+    await page.fill('#input', '第一条')
+    await page.click('#send')
+    if (manual) await page.locator('#send:enabled').waitFor()
+    else {
+      await page.getByText('正在加载默认模型…').waitFor()
+      assert.equal(state.body, undefined)
+    }
+    release()
+    await page.locator('#send:enabled').waitFor()
+    await page.waitForFunction(() => document.querySelector('#model').options.length === 2)
+    const expected = manual ? 'gpt-6.2-sol' : 'gpt-5.4-mini'
+    assert.equal(state.body.model, expected)
+    assert.equal(await page.inputValue('#model'), expected)
+    assert.equal(state.requests.filter(s => s.endsWith('/stream')).length, 1)
+    assert.equal(state.requests.filter(s => s.endsWith('/config')).length, 1)
+  })
+}
+
+test('reading earlier text stays put while streaming and resumes at the bottom', async t => {
+  const { page, submit } = await startTools(t)
+  await page.evaluate(() => {
+    const fetch = window.fetch
+    window.fetch = (url, opts) => {
+      if (!String(url).endsWith('/stream')) return fetch(url, opts)
+      return Promise.resolve(new Response(new ReadableStream({
+        start(out) {
+          const emit = obj => out.enqueue(new TextEncoder().encode(JSON.stringify(obj) + '\n'))
+          emit({ type: 'delta', text: '长段落\n'.repeat(80) })
+          window.nextChunk = last => {
+            emit({ type: 'delta', text: last ? '结尾\n'.repeat(10) : '中间段落\n' })
+            if (last) {
+              emit({ type: 'error', code: 'output_limit' })
+              out.close()
+            }
+          }
+        },
+      })))
+    }
+  })
+  await submit('写文章')
+  await page.getByText('正在回复…').waitFor()
+  const thread = page.locator('#thread')
+  await thread.evaluate(el => { el.scrollTop = 100; window.nextChunk(false) })
+  await page.getByText(/中间段落/).waitFor()
+  assert.equal(await thread.evaluate(el => el.scrollTop), 100)
+  await thread.evaluate(el => { el.scrollTop = el.scrollHeight; window.nextChunk(true) })
+  await page.locator('#more').waitFor()
+  assert.ok(await thread.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 3))
 })
