@@ -48,8 +48,10 @@ let run = 0,
   controller
 const live = location.origin === 'https://tools.xyh.com.de'
 const gateway = live ? 'https://chat.xyh.com.de' : ''
-// Keep the current account, history store and composer mounted across outages.
-let offline = live && (!navigator.onLine || document.documentElement.hasAttribute('data-offline-start'))
+// Keep local reading and cloud history independent of model availability.
+let offline = live && !navigator.onLine
+let reportGateway = () => {}
+let checkConnection = () => {}
 function offlineNotice() {
   if (!offline) return false
   toast('当前离线，联网后再操作')
@@ -59,82 +61,226 @@ function setupConnectivity() {
   const banner = document.createElement('div')
   banner.id = 'offline-status'
   banner.setAttribute('role', 'status')
-  $('header').append(banner)
-  let retry
+  const text = document.createElement('span')
+  const retry = document.createElement('button')
+  retry.textContent = '重新连接'
+  banner.append(text, retry)
+  $('header').after(banner)
+  let timer,
+    issue = '',
+    backoff = 5000,
+    revision = 0
   function display() {
     document.documentElement.toggleAttribute('data-offline', offline)
-    banner.hidden = !offline
+    banner.hidden = !offline && !issue
+    retry.hidden = !issue || !navigator.onLine || issue === '正在连接…'
+    text.textContent = offline
+      ? owner && owner !== 'guest'
+        ? '离线 · 仅可查看本机记录，联网后自动同步'
+        : '离线 · 需有效登录才能查看本机记录'
+      : issue
     updatePlaceholder()
-    if (!offline) return
-    banner.textContent = owner && owner !== 'guest'
-      ? '离线 · 仅可查看本机记录，联网后自动同步'
-      : '离线 · 需有效登录才能查看本机记录'
   }
-  function disconnect() {
-    clearTimeout(retry)
-    offline = true
-    display()
+  function retryGateway() {
+    if (document.hidden || owner === 'guest' || checking) return
+    if (offline) return resume()
+    reportGateway('正在连接…')
+    warm()
   }
-  function reconnect() {
-    clearTimeout(retry)
-    if (!navigator.onLine) return
-    if (!offline) return historyStore?.refresh()
-    offline = false
+  reportGateway = (message = '') => {
+    revision++
+    clearTimeout(timer)
+    if (offline && !navigator.onLine) message = ''
+    issue = message
     display()
-    // The SDK may have been unable to refresh an expired session at startup.
-    if (owner === 'guest') window.XworkAuth?.getToken().catch(() => {})
-    else {
-      warm()
-      historyStore?.refresh()
+    if (!message) backoff = 5000
+    else if (!offline && message !== '正在连接…') {
+      timer = setTimeout(retryGateway, backoff)
+      backoff = Math.min(60000, backoff * 2)
     }
   }
-  // A failed navigation can fall back to the shell even when the OS still
-  // reports a network. A HEAD request bypasses the worker's GET-only cache.
-  async function probeConnection() {
-    if (!offline || !navigator.onLine || document.hidden) return
+  // A connected Wi-Fi interface does not establish reachability. Check the
+  // static origin only after a transport failure, never on healthy startup.
+  checkConnection = async () => {
+    if (offline || !navigator.onLine) return
+    reportGateway('连接不稳定，正在重试')
+    const attempt = revision
     try {
-      const res = await fetch('/chat-lite/manifest.webmanifest', {
-        method: 'HEAD', cache: 'no-store', credentials: 'omit',
-        signal: timeoutSignal(8000),
+      const response = await fetch('/chat-lite/manifest.webmanifest', {
+        method: 'HEAD',
+        credentials: 'omit',
+        cache: 'no-store',
+        signal: timeoutSignal(3500),
       })
-      if (res.ok && res.headers.get('content-type')?.includes('json'))
-        return reconnect()
+      if (response.ok && response.headers.get('content-type')?.includes('json'))
+        return
     } catch {}
-    if (offline && navigator.onLine) retry = setTimeout(probeConnection, 15000)
+    if (revision === attempt) {
+      offline = true
+      display()
+    }
+  }
+  retry.onclick = retryGateway
+  function disconnect() {
+    offline = true
+    reportGateway()
+  }
+  function resume() {
+    if (!navigator.onLine) return disconnect()
+    if (document.hidden) return
+    if (!offline) {
+      if (issue) retryGateway()
+      return
+    }
+    offline = false
+    historyStore?.refresh(80)
+    if (owner === 'guest') {
+      reportGateway()
+      window.XworkAuth?.getToken().catch(() => {})
+    } else {
+      reportGateway('正在连接…')
+      warm()
+    }
   }
   window.addEventListener('offline', disconnect)
-  window.addEventListener('online', reconnect)
-  window.addEventListener('xwork-auth-change', display)
-  const resume = () => {
-    if (!navigator.onLine) disconnect()
-    else if (offline) {
-      clearTimeout(retry)
-      probeConnection()
+  window.addEventListener('online', resume)
+  let accountEpoch = sessionEpoch
+  window.addEventListener('xwork-auth-change', () => {
+    if (accountEpoch !== sessionEpoch) {
+      accountEpoch = sessionEpoch
+      if (navigator.onLine) offline = false
+      reportGateway()
+      if (!offline && owner !== 'guest') warm()
+    }
+  })
+  window.addEventListener('pageshow', resume)
+  document.addEventListener('visibilitychange', resume)
+  display()
+  if (
+    document.documentElement.hasAttribute('data-chat-worker') &&
+    'serviceWorker' in navigator
+  ) {
+    window.addEventListener(
+      'load',
+      () => {
+        navigator.serviceWorker
+          .register('/chat-lite/sw.js', {
+            scope: '/chat-lite/',
+            updateViaCache: 'none',
+          })
+          .then(watchChatUpdates)
+          .catch(() => {
+            if (!offline) toast('离线启动暂不可用，仍可在线使用')
+          })
+      },
+      { once: true },
+    )
+  }
+}
+
+function watchChatUpdates(registration) {
+  const workers = navigator.serviceWorker
+  const bar = document.createElement('div')
+  bar.id = 'chat-update'
+  bar.hidden = true
+  bar.setAttribute('role', 'status')
+  const label = document.createElement('span')
+  label.textContent = '新版本已就绪'
+  const later = document.createElement('button')
+  later.textContent = '稍后'
+  const apply = document.createElement('button')
+  apply.textContent = '立即更新'
+  bar.append(label, later, apply)
+  $('header').after(bar)
+  let applying, updateTimer
+  function hasPendingWork() {
+    return (
+      offline ||
+      busy ||
+      imageJob ||
+      submitting ||
+      activeCheckpoint ||
+      recovery ||
+      retryImage ||
+      refBlob ||
+      mode ||
+      $('#input').value ||
+      (temporary && msgs.length) ||
+      $('dialog[open]') ||
+      extra?.files().length ||
+      extra?.pendingUpdateWork?.() ||
+      historyStore?.hasUnsaved?.()
+    )
+  }
+  function showWaiting() {
+    if (registration.waiting && workers.controller) {
+      label.textContent = '新版本已就绪'
+      bar.hidden = false
     }
   }
-  window.addEventListener('pageshow', resume)
+  function observe() {
+    const worker = registration.installing
+    worker?.addEventListener('statechange', () => {
+      if (worker.state === 'installed') showWaiting()
+    })
+  }
+  registration.addEventListener('updatefound', observe)
+  let lastUpdate = Date.now()
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) resume()
+    if (
+      document.hidden ||
+      offline ||
+      registration.waiting ||
+      registration.installing
+    )
+      return
+    if (Date.now() - lastUpdate < 3600000) return
+    lastUpdate = Date.now()
+    registration.update().catch(() => {})
   })
-  display()
-  if (document.documentElement.hasAttribute('data-chat-worker') &&
-      'serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/chat-lite/sw.js', {
-        scope: '/chat-lite/', updateViaCache: 'none',
-      }).catch(() => {
-        if (!offline) toast('离线启动暂不可用，仍可在线使用')
-      })
-    }, { once: true })
+  observe()
+  showWaiting()
+  later.onclick = () => {
+    bar.hidden = true
+  }
+  function stop(message) {
+    clearTimeout(updateTimer)
+    applying = null
+    apply.disabled = false
+    label.textContent = message
+  }
+  workers.addEventListener('message', (event) => {
+    if (
+      applying &&
+      event.source === applying &&
+      event.data === 'chat-update-other-tabs'
+    )
+      stop('请先关闭其他 Chat 窗口')
+  })
+  workers.addEventListener('controllerchange', () => {
+    if (applying && workers.controller === applying) {
+      if (!hasPendingWork()) return location.reload()
+      stop('新版本已就绪，请稍后重新打开')
+    } else bar.hidden = true
+  })
+  apply.onclick = () => {
+    if (offline) return stop('请联网后更新')
+    if (hasPendingWork()) return stop('请先处理草稿或等待任务同步完成')
+    if (!registration.waiting) return location.reload()
+    applying = registration.waiting
+    apply.disabled = true
+    updateTimer = setTimeout(() => stop('更新尚未完成，请重试'), 12000)
+    applying.postMessage('apply-chat-update')
   }
 }
 function updatePlaceholder() {
-  $('#input').placeholder = offline ? '写下草稿，联网后手动发送…' :
-    {
-      generate: '描述想生成的图片…',
-      edit: '描述要修改的地方…',
-      search: '输入要联网查询的问题…',
-    }[mode] || '输入问题…'
+  $('#input').placeholder = offline
+    ? '写下草稿，联网后手动发送…'
+    : {
+        generate: '描述想生成的图片…',
+        edit: '描述要修改的地方…',
+        search: '输入要联网查询的问题…',
+      }[mode] || '输入问题…'
 }
 function timeoutSignal(ms) {
   if (AbortSignal.timeout) return AbortSignal.timeout(ms)
@@ -166,6 +312,10 @@ function warm() {
 }
 async function loadModels(epoch) {
   lastCheck = Date.now()
+  const slow = setTimeout(() => {
+    if (epoch === sessionEpoch && !offline)
+      reportGateway('连接较慢，仍可阅读本机记录')
+  }, 2500)
   try {
     const token = await tokenFor(timeoutSignal(13000))
     if (epoch !== sessionEpoch || owner !== window.XworkAuth.getUser()?.id)
@@ -176,9 +326,10 @@ async function loadModels(epoch) {
       redirect: 'error',
       signal: timeoutSignal(13000),
     })
-    const data = await res.json()
-    if (epoch !== sessionEpoch) return
+    if (epoch !== sessionEpoch || offline) return
+    if (res.status >= 500) return reportGateway('聊天服务暂不可用')
     if (!res.ok) {
+      reportGateway()
       if (res.status === 401) requireLogin()
       if (!busy)
         $('#status').textContent =
@@ -189,7 +340,13 @@ async function loadModels(epoch) {
               : '暂时无法加载模型，可重试发送'
       return
     }
-    if (!data.models?.includes(data.defaultModel)) return
+    const data = await res.json()
+    if (epoch !== sessionEpoch || offline) return
+    if (!data.models?.includes(data.defaultModel))
+      return reportGateway('模型配置暂不可用')
+    reportGateway()
+    if ($('#status').textContent === '暂时无法加载模型，可重试发送')
+      $('#status').textContent = ''
     const select = $('#model'),
       old = select.value
     $('#reauth').hidden = true
@@ -204,9 +361,16 @@ async function loadModels(epoch) {
         ? old
         : data.defaultModel
     configured = true
-  } catch {
-    if (epoch === sessionEpoch) lastCheck = Date.now() - 35000
+  } catch (error) {
+    if (epoch === sessionEpoch) {
+      lastCheck = Date.now() - 35000
+      if (loginError(error.code)) {
+        reportGateway()
+        requireLogin()
+      } else checkConnection()
+    }
   } finally {
+    clearTimeout(slow)
     if (epoch === sessionEpoch) checking = undefined
   }
 }
@@ -1488,7 +1652,9 @@ async function send(replaces, retryId) {
     })
     receivedHeaders = true
     if (turn !== run) return
+    if (res.ok && live && !offline) reportGateway()
     if (!res.ok) {
+      if (live && res.status >= 500) reportGateway('聊天服务暂不可用')
       const error = await res.json().catch(() => ({}))
       code = res.status === 401 ? 'unauthorized' : error.code
       conflict = error.conflict
@@ -1594,6 +1760,7 @@ async function send(replaces, retryId) {
   } catch (e) {
     if (turn !== run) return
     stoppedByUser = ctrl.signal.aborted && code !== 'timeout'
+    if (live && dispatched && !receivedHeaders && !stoppedByUser) checkConnection()
     if (loginError(code || e?.code)) requireLogin()
     label =
       code === 'timeout'

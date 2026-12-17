@@ -61,7 +61,7 @@ async function buildChatWorker(destination, manifest) {
     }));
     const template = await readFile(path.join(destination, worker), 'utf8');
     const version = createHash('sha256').update(template + html + JSON.stringify(files)).digest('hex').slice(0, 16);
-    const fallback = html.replace('<html ', '<html data-offline-start ');
+    const fallback = html.replace('<html ', '<html data-cached-start ');
     const source = template.replace('null /* CHAT_BUILD */', () => JSON.stringify({ version, files, html: fallback }));
     await writeFile(path.join(destination, worker), source);
     manifest[worker] = createHash('sha256').update(source).digest('hex').slice(0, 16);

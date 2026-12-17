@@ -1620,7 +1620,9 @@ function createExtras() {
     )
       selectMode('search')
   }
+  let mirrors = 0
   async function mirror(id, blob) {
+    mirrors++
     const epoch = sessionEpoch
     try {
       await api(
@@ -1632,6 +1634,8 @@ function createExtras() {
       )
     } catch {
       if (epoch === sessionEpoch) toast('这张图片尚未同步，请下载保存')
+    } finally {
+      mirrors--
     }
   }
   async function original(id) {
@@ -1665,6 +1669,8 @@ function createExtras() {
     input.focus()
   }
   return {
+    pendingUpdateWork: () =>
+      mirrors > 0 || needsRepair || pendingFiles.size > 0 || pinnedFiles.length > 0,
     retryFor: (q) =>
       !retryButton.hidden && q === retryQuestion ? retryId : undefined,
     toEdit,
