@@ -292,7 +292,7 @@ window.XworkOperations = ({
     perf.append(
       node(
         'p',
-        '网关重启后最近 24 小时，最多 512 次。耗时按中位数和第 95 百分位显示，单位为秒。浏览器首字为估计值，仅统计成功回传的样本。',
+        '网关重启后最近 24 小时，最多 512 次。耗时按中位数和第 95 百分位显示，单位为秒。各阶段存在重叠，不能直接相加。浏览器首字为估计值，仅统计成功回传的样本。',
         'muted',
       ),
     )
@@ -313,14 +313,25 @@ window.XworkOperations = ({
           ' 个样本',
         'muted',
       )
+      perf.append(title, line)
+      if (group.connections)
+        perf.append(node('p', '上游连接 · 复用 ' + group.connections.reused +
+          ' · 预热 ' + group.connections.warmed + ' · 新建 ' +
+          group.connections.cold, 'muted'))
       const stats = node('dl')
       for (const [key, label] of Object.entries({
         prepare: '发送准备',
+        accepted: '发送至受理回执',
         gateway: '网关准备',
+        auth: '其中 · 身份校验',
         search: '搜索',
-        modelFirst: '模型首段',
+        modelFirst: '上游首段总等待',
+        connect: '其中 · 建立连接',
+        upstreamHeaders: '上游请求至响应头',
+        bodyWait: '响应头至首段',
         arrival: '首段到达',
         paint: '首字显示',
+        render: '到达至显示',
         total: '网关总耗时',
       })) {
         if (key === 'search' && group.kind !== 'search') continue
@@ -328,7 +339,7 @@ window.XworkOperations = ({
         entry.append(node('dt', label), node('dd', pair(group[key])))
         stats.append(entry)
       }
-      perf.append(title, line, stats)
+      perf.append(stats)
     }
     const opened = panel.querySelector('details:not(.ops-latency)')?.open
     extra.open = !!opened
