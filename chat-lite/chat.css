@@ -1278,11 +1278,7 @@ html[data-chat-tight] .thumb-wrap button:first-child {
 }
 
 #offline-status {
-  flex: 1;
-  padding: 8px;
-  border-radius: 10px;
   text-align: center;
-  font-size: 13px;
   color: #704208;
   background: #fff2d6;
 }
@@ -1296,4 +1292,32 @@ html[data-offline] :is(
   .msg-buttons button:not(:first-child), #thread .filebar button.pin-files
 ) {
   display: none !important;
+}
+
+#chat-update,
+#offline-status {
+  flex: none;
+  margin: 0 12px 6px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+#chat-update {
+  background: var(--mint);
+  color: var(--green);
+}
+:is(#chat-update, #offline-status):not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+:is(#chat-update, #offline-status) button {
+  font-size: inherit;
+  color: inherit;
+  font-weight: 600;
+  padding: 8px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }

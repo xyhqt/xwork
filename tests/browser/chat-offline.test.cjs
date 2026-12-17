@@ -52,6 +52,8 @@ async function launch(t) {
     (req, res) => {
       if (network.down) return req.socket.destroy()
       const url = new URL(req.url, origin)
+      if (network.badEntry && url.pathname === '/chat-lite/')
+        return res.writeHead(503).end('temporarily unavailable')
       const file =
         url.pathname.slice(1) + (url.pathname.endsWith('/') ? 'index.html' : '')
       if (!publicFiles.includes(file)) return res.writeHead(404).end()
@@ -119,6 +121,12 @@ async function launch(t) {
         return route.fulfill({ status: 204, headers })
       const url = new URL(req.url())
       calls.push(req.method() + ' ' + url.pathname)
+      if (url.pathname === '/v2/chat/config' && network.unavailable)
+        return route.fulfill({
+          status: 503,
+          headers,
+          body: 'Service unavailable',
+        })
       if (url.pathname === '/v2/chat/config')
         return route.fulfill({
           headers,
@@ -186,7 +194,9 @@ test('Chat cold starts offline, reads only local history and reconciles on recon
   await page.close()
   const reader = await context.newPage()
   await reader.goto(entry)
-  await reader.locator('html[data-offline-start] #offline-status').waitFor()
+  await reader
+    .locator('html[data-cached-start][data-offline] #offline-status')
+    .waitFor()
   await reader.click('#menu')
   await reader.locator('#history-query').fill('已保存在本机')
   await reader.getByLabel('对话分类').selectOption('star')
@@ -242,7 +252,7 @@ test('a queued pin syncs once after offline reload, while a signed-out reader ca
 })
 
 test('a new Chat worker waits without refreshing an open editor or changing unrelated caches', async (t) => {
-  const { page, network } = await launch(t)
+  const { page, network, context } = await launch(t)
   await page.fill('#input', '更新前的草稿')
   await page.evaluate(() => caches.open('another-application').then(() => true))
   network.update = true
@@ -257,4 +267,68 @@ test('a new Chat worker waits without refreshing an open editor or changing unre
   const names = await page.evaluate(() => caches.keys())
   assert.ok(names.includes('another-application'))
   assert.equal(names.filter((k) => k.startsWith('xwork-chat-shell-')).length, 2)
+  const apply = page.getByRole('button', { name: '立即更新' })
+  await apply.click()
+  await page.getByText(/请先处理草稿/).waitFor()
+  assert.equal(await page.inputValue('#input'), '更新前的草稿')
+  await page.fill('#input', '')
+  const sibling = await context.newPage()
+  await sibling.goto(entry)
+  await sibling.fill('#input', '另一窗口草稿')
+  await sibling.getByRole('button', { name: '稍后', exact: true }).click()
+  assert.equal(await sibling.locator('#chat-update').isVisible(), false)
+  await apply.click()
+  await page.getByText(/请先关闭其他/).waitFor()
+  assert.equal(await sibling.inputValue('#input'), '另一窗口草稿')
+  await sibling.close()
+  await Promise.all([page.waitForEvent('domcontentloaded'), apply.click()])
+  await page.getByText('云端已同步').waitFor({ state: 'attached' })
+  assert.ok(
+    await page.evaluate(async () =>
+      (await caches.keys()).includes('another-application'),
+    ),
+  )
+})
+
+test('cached startup survives an unavailable origin, config retry and focus bursts preserve the editor', async (t) => {
+  const { page, network, calls } = await launch(t)
+  network.badEntry = true
+  await page.goto(entry + '?source=mobile')
+  await page
+    .locator('html[data-cached-start] #books span')
+    .waitFor({ state: 'attached' })
+  network.down = true
+  await page.reload()
+  await page
+    .locator('html[data-cached-start] #books span')
+    .waitFor({ state: 'attached' })
+  await page.locator('html[data-offline] #offline-status').waitFor()
+  assert.equal(await page.locator('#send').isVisible(), false)
+  await page.fill('#input', '不要自动发送')
+  network.down = false
+  network.unavailable = true
+  await page.getByRole('button', { name: '重新连接' }).click()
+  await page.getByText('聊天服务暂不可用').waitFor()
+  network.unavailable = false
+  await page.getByRole('button', { name: '重新连接' }).click()
+  await page.locator('#offline-status').waitFor({ state: 'hidden' })
+  await page.getByText('云端已同步').waitFor({ state: 'attached' })
+  const before = calls.length
+  const result = page.waitForResponse((r) =>
+    r.url().includes('/rest/v1/xwork_chat_history'),
+  )
+  await page.evaluate(() => {
+    for (let i = 0; i < 6; i++) {
+      window.dispatchEvent(new Event('focus'))
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+  })
+  await result
+  await page.getByText('云端已同步').waitFor({ state: 'attached' })
+  assert.deepEqual(calls.slice(before), ['GET /rest/v1/xwork_chat_history'])
+  assert.equal(await page.inputValue('#input'), '不要自动发送')
+  assert.equal(
+    calls.some((c) => c.includes('/stream')),
+    false,
+  )
 })
