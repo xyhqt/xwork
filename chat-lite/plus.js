@@ -649,6 +649,7 @@ function createExtras() {
   }
   const pinBar = action('', () => {
     pinnedFiles = []
+    lastParts = null
     paintFiles()
   })
   pinBar.className = 'pinned-files'
@@ -787,7 +788,11 @@ function createExtras() {
     previewURL = null
     dialog.classList.remove('photo-view')
   }
-  dialog.addEventListener('close', releasePreview)
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return
+    releasePreview()
+    body.replaceChildren()
+  })
   async function preview(file, name) {
     const epoch = sessionEpoch
     let blob = file
@@ -1052,17 +1057,10 @@ function createExtras() {
     rows = all
     over = oversized
     return rows.filter((row) => {
-      const m = meta(row.messages)
-      if (
-        filter === 'archive'
-          ? !m.archived
-          : m.archived || (filter === 'star' && !m.star)
-      )
-        return false
-      return (
-        !query ||
-        row.messages.some((pair) => pair[1].toLowerCase().includes(query))
-      )
+      const m = row.summary || meta(row.messages)
+      return filter === 'archive'
+        ? m.archived
+        : !m.archived && (filter !== 'star' || m.star)
     })
   }
   function setMeta(m) {
@@ -1379,12 +1377,12 @@ function createExtras() {
     holdMenu(a, buttons)
     if (!user) rich(a, text)
   }
-  function decorate() {
+  function decorate(end) {
     const thread = $('#thread'),
       follow = nearEnd(thread)
     let i = 0
     const children = $('#thread').querySelectorAll('article')
-    for (const p of visibleMessages())
+    for (const p of msgs.slice(firstVisible, end))
       if (p[0] !== '设置') {
         if (children[i]) message(children[i], p)
         i++
@@ -1562,6 +1560,23 @@ function createExtras() {
     accountChange,
     saveDraft,
     restoreDraft,
+    draftID() {
+      try {
+        return JSON.parse(sessionStorage.getItem(tag()))?.id
+      } catch {
+        return null
+      }
+    },
+    summaryRow(list) {
+      const { star, archived } = meta(list)
+      return { title: title(list), star: !!star, archived: !!archived }
+    },
+    get query() {
+      return query
+    },
+    releaseParts() {
+      if (!pinnedFiles.length) lastParts = null
+    },
     filterRows,
     title,
     meta,
