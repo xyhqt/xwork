@@ -118,6 +118,10 @@ function createExtras() {
   }
   function theme(value) {
     document.documentElement.classList.toggle('night', value === 'dark')
+    $('meta[name="theme-color"]')?.setAttribute(
+      'content',
+      value === 'dark' ? '#151b1b' : '#00554d',
+    )
     try {
       localStorage.setItem('xwork.theme', value)
     } catch {}
@@ -125,6 +129,47 @@ function createExtras() {
   try {
     theme(localStorage.getItem('xwork.theme') || 'light')
   } catch {}
+  // Installation is optional. Keep the live composer and session in place.
+  const standalone = matchMedia('(display-mode: standalone)')
+  let installEvent,
+    installed = false
+  const install = action('安装 Chat', async () => {
+    if (installEvent) {
+      const event = installEvent
+      installEvent = null
+      try {
+        await event.prompt()
+        return
+      } catch {
+        // A browser can revoke a previously offered installation prompt.
+      }
+    }
+    show(
+      '安装 Xwork Chat',
+      el('strong', 'iPhone 或 iPad'),
+      note('用 Safari 打开此页，点“分享” → “添加到主屏幕”。如果有“作为网页 App 打开”，请开启后点“添加”。'),
+      el('strong', 'Android 或电脑'),
+      note('打开浏览器菜单，选择“安装应用”或“添加到主屏幕”。电脑也可以使用地址栏的安装图标。'),
+      note('安装后仍需联网。首次打开时如需登录，请使用原账号查看已同步的对话。'),
+    )
+  })
+  install.id = 'install-chat'
+  $('#site-links').append(install)
+  function updateInstall() {
+    install.hidden =
+      installed || standalone.matches || navigator.standalone === true
+  }
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault()
+    installEvent = event
+  })
+  window.addEventListener('appinstalled', () => {
+    installed = true
+    installEvent = null
+    updateInstall()
+  })
+  standalone.addEventListener?.('change', updateInstall)
+  updateInstall()
   const errorText = {
     storage_full: '文件空间不足，请先清理文件',
     tool_disabled: '此功能尚未开放',

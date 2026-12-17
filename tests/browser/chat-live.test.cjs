@@ -1893,3 +1893,117 @@ test('interrupted review is scoped to its owner and hidden in a temporary conver
   await review.click()
   await page.getByText('原账号待确认问题', { exact: true }).waitFor()
 })
+
+test('Chat install is opt-in, consumes each prompt once and preserves the draft and thread', async (t) => {
+  const { page, submit, state } = await startTools(t)
+  await submit('安装前的对话')
+  await page.locator('#books span').waitFor({ state: 'attached' })
+  await page.fill('#input', '安装时保留的草稿')
+  await page.click('#menu')
+  const install = page.getByRole('button', { name: '安装 Chat' })
+  await install.click()
+  await page.getByText('安装 Xwork Chat', { exact: true }).waitFor()
+  await page.getByText(/Safari 打开此页/).waitFor()
+  await page.getByRole('button', { name: '关闭', exact: true }).click()
+  assert.equal(
+    await page.evaluate(() => {
+      window.promptCount = 0
+      const event = new Event('beforeinstallprompt', { cancelable: true })
+      event.prompt = async () => {
+        window.promptCount++
+        return { outcome: 'dismissed' }
+      }
+      window.dispatchEvent(event)
+      return event.defaultPrevented && window.promptCount === 0
+    }),
+    true,
+  )
+  await install.click()
+  assert.equal(await page.evaluate(() => window.promptCount), 1)
+  await install.click()
+  await page.getByText('安装 Xwork Chat', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '关闭', exact: true }).click()
+  await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')))
+  assert.ok(await install.isHidden())
+  assert.equal(await page.inputValue('#input'), '安装时保留的草稿')
+  assert.deepEqual(await page.locator('article.user').allTextContents(), [
+    '安装前的对话',
+  ])
+  assert.equal(state.requests.filter((p) => p === '/v2/chat/stream').length, 1)
+  await page.reload()
+  await page.waitForFunction(
+    () => document.querySelector('#input').value === '安装时保留的草稿',
+  )
+  assert.deepEqual(await page.locator('article.user').allTextContents(), [
+    '安装前的对话',
+  ])
+})
+
+test('standalone and Apple home screen hide install, keep navigation and respect theme and safe insets', async (t) => {
+  const { page } = await fixture(t, true, {
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  })
+  await page.addInitScript(() => {
+    const media = window.matchMedia.bind(window)
+    window.matchMedia = (q) =>
+      q === '(display-mode: standalone)' && location.hash === '#standalone'
+        ? { matches: true }
+        : media(q)
+    Object.defineProperty(navigator, 'standalone', {
+      value: location.hash === '#apple',
+    })
+  })
+  for (const kind of ['standalone', 'apple']) {
+    await page.goto(origin + '/chat-lite/#' + kind)
+    await page.reload()
+    await page.waitForFunction(() => document.querySelector('#install-chat'))
+    await page.evaluate(() => {
+      const root = document.documentElement
+      root.style.setProperty('--safe-top', '54px')
+      root.style.setProperty('--safe-bottom', '34px')
+    })
+    await page.click('#menu')
+    assert.ok(await page.locator('#install-chat').isHidden())
+    assert.ok(await page.getByText('返回工具站').isVisible())
+    const theme = page.locator('meta[name=theme-color]')
+    const previous = await theme.getAttribute('content')
+    await page.getByRole('button', { name: '外观' }).click()
+    assert.notEqual(await theme.getAttribute('content'), previous)
+    const auth = await page.locator('#auth-open').boundingBox()
+    assert.ok(auth.y + auth.height <= 844 - 34)
+    await page.locator('#shade').click({ position: { x: 380, y: 120 } })
+    assert.ok((await page.locator('#menu').boundingBox()).y >= 54)
+    await page.setViewportSize({ width: 844, height: 390 })
+    await page.evaluate(() => {
+      for (const [edge, value] of Object.entries({
+        top: 0,
+        bottom: 21,
+        left: 48,
+        right: 48,
+      }))
+        document.documentElement.style.setProperty(
+          '--safe-' + edge,
+          value + 'px',
+        )
+    })
+    assert.ok(
+      await page.evaluate(() =>
+        ['#input', '#send', '#model', '#save'].every((selector) => {
+          const target = document.querySelector(selector)
+          const r = target.getBoundingClientRect()
+          return (
+            r.x >= 48 &&
+            r.right <= innerWidth - 48 &&
+            r.bottom <= innerHeight - 21 &&
+            target.contains(
+              document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+            )
+          )
+        }),
+      ),
+    )
+    await page.setViewportSize({ width: 390, height: 844 })
+  }
+})

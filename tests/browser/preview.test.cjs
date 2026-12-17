@@ -55,3 +55,79 @@ test('built site serves both entry points, delays downloader and switches tools 
   assert.equal(await page.locator('#input').inputValue(), 'test')
   assert.deepEqual(errors, [])
 })
+
+test('Chat PWA manifest is scoped to Chat and every icon loads at its declared size', async (t) => {
+  const { startServer } = await import('../../scripts/dev.js')
+  const site = await startServer({
+    port: 0,
+    liveReload: false,
+    directory: path.resolve(__dirname, '../../_site'),
+  })
+  t.after(() => site.close())
+  const browser = await chromium.launch({
+    channel: process.env.CHROME_CHANNEL || undefined,
+  })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await page.route('**/*', (route) =>
+    route
+      .request()
+      .url()
+      .startsWith(site.url + '/')
+      ? route.continue()
+      : route.abort(),
+  )
+  await page.goto(site.url + '/chat-lite/')
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Page.enable')
+  const result = await cdp.send('Page.getAppManifest')
+  assert.deepEqual(result.errors, [])
+  assert.equal(result.url, site.url + '/chat-lite/manifest.webmanifest')
+  const response = await fetch(result.url)
+  assert.match(
+    response.headers.get('content-type'),
+    /^application\/manifest\+json/,
+  )
+  const manifest = JSON.parse(result.data)
+  assert.equal(manifest.display, 'standalone')
+  for (const key of ['scope', 'id', 'start_url'])
+    assert.equal(manifest[key], '/chat-lite/')
+  assert.deepEqual(
+    manifest.icons.map((i) => [i.sizes, i.purpose]),
+    [
+      ['192x192', 'any'],
+      ['512x512', 'any'],
+      ['512x512', 'maskable'],
+    ],
+  )
+  const apple = await page
+    .locator('link[rel=apple-touch-icon]')
+    .getAttribute('href')
+  for (const { src, sizes } of [
+    ...manifest.icons,
+    { src: apple, sizes: '180x180' },
+  ]) {
+    const url = new URL(src, result.url)
+    assert.ok(url.href.startsWith(site.url + '/chat-lite/'))
+    assert.equal((await fetch(url)).headers.get('content-type'), 'image/png')
+    assert.equal(
+      await page.evaluate(async (src) => {
+        const img = new Image()
+        img.src = src
+        await img.decode()
+        return img.naturalWidth + 'x' + img.naturalHeight
+      }, url.href),
+      sizes,
+    )
+  }
+  assert.equal(
+    await page.evaluate(
+      async () => (await navigator.serviceWorker.getRegistrations()).length,
+    ),
+    0,
+  )
+  assert.doesNotMatch(
+    await (await fetch(site.url + '/')).text(),
+    /rel="manifest"/,
+  )
+})
