@@ -1,0 +1,26 @@
+name: Xwork chat and backup health
+on:
+  schedule:
+    - cron: '21 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/chat-health.yml']
+permissions: {}
+jobs:
+  check:
+    if: github.repository == 'xyhqt/xwork'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check public gateway and aggregate readiness
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if curl --fail --silent --max-time 15 https://chat.xyh.com.de/v2/chat/watch | grep -Fxq '{"ok":true}'; then
+              exit 0
+            fi
+            if [ "$attempt" != 3 ]; then sleep 20; fi
+          done
+          echo "::error::Xwork 巡检异常，请查看 https://tools.xyh.com.de/admin/#lite"
+          exit 1
