@@ -13,6 +13,9 @@ window.XworkOperations = ({
     verify: '超过 100 天没有成功校验快照，请检查季度恢复任务',
     monitor: '巡检已中断，请检查 R4S 定时任务',
     gateway: '聊天网关连续两次检查失败',
+    memory: '聊天容器内存连续 3 次达到 90%，请检查内存趋势',
+    oom: '近 2 小时聊天容器因内存不足终止过进程',
+    memoryMonitor: '聊天容器内存采集失败，请检查巡检脚本',
     disk: 'R4S 剩余空间低于 15% 或 2 GB，请清理磁盘',
     schedule: '未检测到每日备份任务',
     backup: '云盘备份失败，请检查授权、空间和网络后重试',
@@ -149,6 +152,20 @@ window.XworkOperations = ({
           : '正常',
       '最近检查 ' + when(s.pulse),
     )
+    const mib = (n) => (n / 1048576).toFixed(1)
+    for (const [key, label] of [['gateway', '网关内存'], ['tunnel', '隧道内存']]) {
+      if (!s.memory) continue
+      const m = s.memory[key]
+      if (!m) {
+        metric(label, '暂无数据', '等待下次采集')
+        continue
+      }
+      metric(
+        label,
+        mib(m.current) + ' / ' + mib(m.limit) + ' MiB',
+        '峰值 ' + mib(m.peak) + ' MiB · 累计 OOM 终止 ' + m.oomKills + ' 次',
+      )
+    }
     const gb = (n) => (n / 1e9).toFixed(1) + ' GB'
     metric(
       'R4S 可用空间',
