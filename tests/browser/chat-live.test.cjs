@@ -98,6 +98,13 @@ async function fixture(t, signed = true, options = {}) {
     if (req.headers().authorization !== 'Bearer fixture')
       return route.fulfill({ status: 401, headers })
     if (p === '/v2/chat/upload') {
+      await state.uploadHold
+      if (state.uploadFail)
+        return route.fulfill({
+          status: 413,
+          headers,
+          json: { code: 'storage_full' },
+        })
       const item = {
         id: req.headers()['x-xwork-art'] || crypto.randomUUID(),
         name: decodeURIComponent(req.headers()['x-xwork-file']),
@@ -1072,9 +1079,11 @@ test('workspace sends images and text together, no search or video, no cloud fil
   assert.ok(await page.getByText('图片或文件', { exact: true }).isVisible())
   await files.setInputFiles(items)
   await page.locator('#entry .filebar button').first().waitFor()
-  assert.equal(await page.locator('#entry .filebar button').count(), 2)
+  assert.equal(await page.locator('#entry .filebar > *').count(), 2)
+  await page.getByRole('button', { name: '预览 hello.png' }).waitFor()
   await submit('解释附件')
   await page.locator('#send:enabled').waitFor()
+  await page.getByRole('button', { name: '文档.txt', exact: true }).waitFor()
   assert.equal(state.files?.length, 2)
   assert.equal(state.body.web, undefined)
   assert.match(state.body.parts[0].image, /^data:image\/jpeg;base64,/)
@@ -1163,15 +1172,184 @@ test('workspace assistant, persistent search, automatic tools and text import', 
 test('HEIC photos are decoded under the chat page CSP before sending', async (t) => {
   const { page, state, submit } = await startTools(t)
   // Tiny 32x32 HEIC fixture exercises the actual decoder worker.
-  const sample = 'AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABhm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAOZpcHJwAAAAxWlwY28AAAATY29scm5jbHgAAgACAAaAAAAADGNsbGkAywBAAAAAFGlzcGUAAAAAAAAAIAAAACAAAAAJaXJvdAAAAAAQcGl4aQAAAAADCAgIAAAAcWh2Y0MBA3AAAACwAAAAAAAe8AD8/fj4AAALA6AAAQAXQAEMAf//A3AAAAMAsAAAAwAAAwAecCShAAEAI0IBAQNwAAADALAAAAMAAAMAHqAUIEHAgwjiHuRZVNwICBgCogABAAlEAcBhcshAUyQAAAAZaXBtYQAAAAAAAAABAAEGgQIDBYaEAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAboAAAE4AAAAAW1kYXQAAAAAAAABSAAAATQoAa+hMXgNR8J2GF6BwEJNr12Gqaw6V7Evg1t0VULKfJeruQdnOuKg+YYlalggInMBP99wbDuWePdlAL+ZsEJBn6Qw8krDznqXm3i/NmyjDJ6QqEwiY4f+K6AC6n1O9fgt4lSOfGGTpNyzP7F5QZgBdrxH5t3mVypZeHIZiO784lYG6KJWyOkrEj/P9UbDnHlPKKMFVLMqJE4offtA3zMcbpgVZH3PKCwFjw9KQFNw1vSnrwCABOwk2cAg7X4ImGgZjOWCUTdEkTijMhmPrG/MbSURVH4aiVrQbLE7D+JOO8a7WjLsUC+zhxHDWMqmFvNZ4LO8zvPATG52YEcHj8zp1rCLjhUoCQ4VkRWxHv///Gxm//7nJj/8cywrqoRAMmg1f//cydP/Gp2/3+vH6F2f7m/xgA=='
+  const sample =
+    'AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABhm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAOZpcHJwAAAAxWlwY28AAAATY29scm5jbHgAAgACAAaAAAAADGNsbGkAywBAAAAAFGlzcGUAAAAAAAAAIAAAACAAAAAJaXJvdAAAAAAQcGl4aQAAAAADCAgIAAAAcWh2Y0MBA3AAAACwAAAAAAAe8AD8/fj4AAALA6AAAQAXQAEMAf//A3AAAAMAsAAAAwAAAwAecCShAAEAI0IBAQNwAAADALAAAAMAAAMAHqAUIEHAgwjiHuRZVNwICBgCogABAAlEAcBhcshAUyQAAAAZaXBtYQAAAAAAAAABAAEGgQIDBYaEAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAboAAAE4AAAAAW1kYXQAAAAAAAABSAAAATQoAa+hMXgNR8J2GF6BwEJNr12Gqaw6V7Evg1t0VULKfJeruQdnOuKg+YYlalggInMBP99wbDuWePdlAL+ZsEJBn6Qw8krDznqXm3i/NmyjDJ6QqEwiY4f+K6AC6n1O9fgt4lSOfGGTpNyzP7F5QZgBdrxH5t3mVypZeHIZiO784lYG6KJWyOkrEj/P9UbDnHlPKKMFVLMqJE4offtA3zMcbpgVZH3PKCwFjw9KQFNw1vSnrwCABOwk2cAg7X4ImGgZjOWCUTdEkTijMhmPrG/MbSURVH4aiVrQbLE7D+JOO8a7WjLsUC+zhxHDWMqmFvNZ4LO8zvPATG52YEcHj8zp1rCLjhUoCQ4VkRWxHv///Gxm//7nJj/8cywrqoRAMmg1f//cydP/Gp2/3+vH6F2f7m/xgA=='
   await page.click('#add-files')
-  await page.locator('input[type=file][multiple]').first().setInputFiles({
-    name: 'sample.heic',
-    mimeType: 'image/heic',
-    buffer: Buffer.from(sample, 'base64'),
-  })
+  await page
+    .locator('input[type=file][multiple]')
+    .first()
+    .setInputFiles({
+      name: 'sample.heic',
+      mimeType: 'image/heic',
+      buffer: Buffer.from(sample, 'base64'),
+    })
   await page.locator('#entry .filebar button').first().waitFor()
   await submit('解释照片')
   await page.locator('#send:enabled').waitFor()
   assert.ok(state.body?.parts?.[0]?.image.startsWith('data:image/jpeg;base64,'))
+})
+
+const sampleDocs = (n) =>
+  Array.from({ length: n }, (_, i) => ({
+    name: '样本' + i + '.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('正文' + i),
+  }))
+const addSelection = async (page, files) => {
+  await page.click('#add-files')
+  await page.locator('input[type=file][multiple]').first().setInputFiles(files)
+  await page.locator('#entry .filebar button').first().waitFor()
+}
+const complete = (page) => page.locator('#send:enabled').waitFor()
+test('image questions and chart code use text while explicit edits still use images', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  const photo = {
+    name: '照片.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  }
+  await addSelection(page, [photo])
+  await page.getByRole('button', { name: '预览 照片.png' }).click()
+  await page.getByText('放大', { exact: true }).click()
+  await page.locator('.photo-scroll.zoomed img').waitFor()
+  await page.locator('.sheet-head button').click()
+  await submit('把这张图里的文字提取出来')
+  await complete(page)
+  assert.ok(state.body?.parts?.[0]?.image)
+  await submit('画一个饼图的 Python 代码怎么写？')
+  await complete(page)
+  assert.equal(state.requests.includes('/v2/chat/image'), false)
+  await addSelection(page, [photo])
+  await submit('把这张图改成水彩风格')
+  await page.locator('img.artwork').waitFor()
+  assert.ok(state.lastForm.includes('edit'))
+})
+test('file analysis outruns uploads, pinned follow-up reuses context, new conversation clears it', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  let resume
+  state.uploadHold = new Promise((r) => (resume = r))
+  await addSelection(page, sampleDocs(5))
+  await submit('帮我对比五份资料')
+  await complete(page)
+  assert.equal(state.body.parts.length, 5)
+  assert.equal(state.files, undefined)
+  assert.equal(
+    await page.locator('#thread .filebar button[aria-label*=上传中]').count(),
+    5,
+  )
+  await page.getByText('固定附件', { exact: true }).click()
+  await submit('第二份的要点是什么？')
+  await complete(page)
+  assert.match(state.body.parts[1].text, /正文1/)
+  assert.equal(state.requests.filter((n) => n.endsWith('/upload')).length, 1)
+  await page.click('#menu')
+  await page.click('#new')
+  resume()
+  await submit('你好')
+  await complete(page)
+  assert.equal(state.body.parts, undefined)
+  await page.waitForTimeout(500)
+  assert.equal(state.files.length, 5)
+  await page.click('#menu')
+  await page.locator('#books').getByText('帮我对比五份资料').click()
+  assert.equal(
+    await page
+      .locator('#thread .filebar button')
+      .filter({ hasText: '样本' })
+      .count(),
+    10,
+  )
+  assert.doesNotMatch(await page.innerText('#thread'), /请重新选择|上传中/)
+  await page.reload()
+  await page.click('#menu')
+  await page.locator('#books').getByText('帮我对比五份资料').click()
+  assert.doesNotMatch(await page.innerText('#thread'), /请重新选择|上传中/)
+})
+test('failed upload retries only the file and silent long-input truncation is prevented', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  state.uploadFail = true
+  await addSelection(page, sampleDocs(1))
+  await submit('内容')
+  await complete(page)
+  state.uploadFail = false
+  await page.getByText(/重试上传/).click()
+  await page.getByText('样本0.txt', { exact: true }).waitFor()
+  assert.equal(state.requests.filter((p) => p.endsWith('/stream')).length, 1)
+  for (const length of [5000, 33000]) {
+    const q = '字'.repeat(length - 1) + '尾'
+    await submit(q)
+    await complete(page)
+    if (length === 5000) assert.equal(state.body.messages.at(-1).content, q)
+    else assert.ok(state.body.parts[0].text.endsWith(q))
+  }
+})
+test('storage-only archives do not spend a chat request or discard drafted text', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  await addSelection(page, [
+    {
+      name: '归档.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from('abc'),
+    },
+  ])
+  await submit('未发送的文字')
+  await complete(page)
+  assert.equal(state.files.length, 1)
+  assert.equal(state.body, undefined)
+  assert.equal(await page.inputValue('#input'), '未发送的文字')
+})
+test('network retry before stream headers uses the same attempt id and original draft', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  let sent
+  await page.route('**/v2/chat/stream', (r) => {
+    if (r.request().method() === 'OPTIONS') return r.fallback()
+    sent = r.request().postDataJSON().id
+    return r.abort()
+  })
+  await submit('保留这个问题')
+  await complete(page)
+  assert.equal(await page.inputValue('#input'), '保留这个问题')
+  await page.unroute('**/v2/chat/stream')
+  await page.getByText('重试发送', { exact: true }).click()
+  await complete(page)
+  assert.equal(state.body.id, sent)
+  assert.equal(state.cancel, undefined)
+  assert.equal(await page.locator('#thread .user').count(), 1)
+})
+test('pagination, long press, scroll to bottom and expanding mobile editor', async (t) => {
+  const { page } = await startTools(t)
+  await page.click('#menu')
+  await page.getByText('导入', { exact: true }).click()
+  const messages = Array.from({ length: 100 }, (_, i) => [
+    i % 2 ? 'ChatGPT' : '我',
+    '消息-' + i,
+  ])
+  await page.locator('dialog[open] textarea').fill(JSON.stringify({ messages }))
+  await page.getByText('预览', { exact: true }).click()
+  await page.getByText('确认导入').click()
+  assert.equal(await page.locator('#thread article').count(), 60)
+  await page.locator('#older').click()
+  assert.equal(await page.locator('#thread article').count(), 100)
+  const t1 = page.locator('#thread')
+  await t1.evaluate((el) => (el.scrollTop = 0))
+  await page.locator('#jump-end').click()
+  await page.waitForFunction(() => document.querySelector('#jump-end').hidden)
+  await page
+    .locator('#thread .user')
+    .last()
+    .dispatchEvent('pointerdown', { pointerType: 'touch' })
+  await page.getByText('消息操作', { exact: true }).waitFor()
+  await page.locator('.sheet-head button').click()
+  const box = page.locator('#input')
+  const h = (await box.boundingBox()).height
+  await box.fill('多行文字\n'.repeat(10))
+  await page.waitForFunction(
+    (h) => document.querySelector('#input').clientHeight > h,
+    h,
+  )
+  await box.fill('少量文字')
+  await page.waitForFunction(
+    (h) => document.querySelector('#input').clientHeight <= h,
+    h,
+  )
 })

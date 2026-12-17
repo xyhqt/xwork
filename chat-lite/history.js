@@ -386,7 +386,41 @@ window.createHistory = function createHistory(owner, ui) {
     else if (result[0]?.version === version) await ack(row)
     else changed = true
   }
-  async function reconcile(remote) {
+  // A user can leave the conversation before its background upload ends.
+  // Apply only handle substitutions, under the same revision guard as edits.
+  function resolveFiles(active, resolve) {
+    if (local || aborted()) return
+    const task = writes.then(async () => {
+      await ready
+      if (aborted()) return
+      for (const row of items.values()) {
+        if (
+          row.removed ||
+          row.id === active ||
+          row.id === ui.current?.() ||
+          !row.messages.some(([k, v]) => k === '附件' && v.includes('local:'))
+        )
+          continue
+        const messages = structuredClone(row.messages)
+        if (!resolve(messages)) continue
+        const next = {
+          ...row,
+          messages,
+          dirty: true,
+          version: newID(),
+          parents: row.dirty
+            ? [...(row.parents || []), row.version].slice(-32)
+            : [],
+        }
+        if (await commit(next, row.version)) {
+          ui.received?.(next, row.version)
+          schedule(700)
+        }
+      }
+    })
+    writes = task.catch(() => notify('附件记录更新失败，请从我的文件查看'))
+  }
+  async function reconcile(remote, detail) {
     let prior = items.get(remote.id)
     if (prior?.version === remote.version) {
       if (prior.dirty) await ack(prior)
@@ -398,7 +432,8 @@ window.createHistory = function createHistory(owner, ui) {
       await ack({ ...prior, version: remote.version })
       return
     }
-    const [row] = await cloud({ id: 'eq.' + remote.id, select: '*' })
+    const row =
+      detail || (await cloud({ id: 'eq.' + remote.id, select: '*' }))[0]
     if (!valid(row) || row.id !== remote.id) throw Error('format')
     if (prior !== items.get(row.id)) {
       changed = true
@@ -478,9 +513,46 @@ window.createHistory = function createHistory(owner, ui) {
           limit: 100,
           ...(after ? { id: 'gt.' + after } : {}),
         })
+        // Fetch only changed documents. A page of identifiers still catches
+        // deletions and clocks that differ across devices. Reconcile against
+        // the same local version that preceded each network read.
+        const missing = []
         for (const remote of page) {
           check()
-          await reconcile(remote)
+          const here = items.get(remote.id)
+          if (
+            here?.version === remote.version ||
+            here?.base === remote.version ||
+            (here?.dirty && here.parents?.includes(remote.version))
+          )
+            await reconcile(remote)
+          else missing.push(remote)
+        }
+        for (let i = 0; i < missing.length; i += 10) {
+          const batch = missing.slice(i, i + 10)
+          if (batch.length === 1) {
+            await reconcile(batch[0])
+            continue
+          }
+          const before = batch.map((r) => items.get(r.id))
+          const ids = batch.map((r) => r.id)
+          if (!ids.every((id) => /^[0-9a-f-]{36}$/i.test(id)))
+            throw Error('format')
+          const details = await cloud({
+            id: 'in.(' + ids.join(',') + ')',
+            select: '*',
+          })
+          const byID = new Map(details.map((row) => [row.id, row]))
+          for (const [j, remote] of batch.entries()) {
+            check()
+            if (items.get(remote.id) !== before[j]) {
+              changed = true
+              continue
+            }
+            const detail = byID.get(remote.id)
+            if (!detail) throw Error('format')
+            await reconcile(remote, detail)
+          }
         }
         if (page.length < 100) break
         after = page.at(-1).id
@@ -524,6 +596,7 @@ window.createHistory = function createHistory(owner, ui) {
   window.addEventListener('online', refresh, { signal: stop.signal })
   window.addEventListener('focus', refresh, { signal: stop.signal })
   return {
+    resolveFiles,
     save,
     refresh,
     idle() {

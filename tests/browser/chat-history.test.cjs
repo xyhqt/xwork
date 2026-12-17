@@ -51,8 +51,13 @@ async function fixture(t, initial = null) {
       if (method === 'GET') {
         mock.read++
         if (mock.wait) await mock.wait
+        const group = u.searchParams.get('id')?.startsWith('in.(')
+          ? u.searchParams.get('id').slice(4, -1).split(',')
+          : null
         const rows = [...mock.rows.values()].filter(
-          (x) => x.owner_id === owner && (!id || x.id === id),
+          (x) =>
+            x.owner_id === owner &&
+            (group ? group.includes(x.id) : !id || x.id === id),
         )
         return result(
           id ? rows : rows.map((x) => ({ id: x.id, version: x.version })),
@@ -398,4 +403,33 @@ test('failed local writes stay visible and retry in order before showing synced'
   await p.reload()
   await p.locator('#books span').click()
   assert.equal(await p.locator('article').count(), 4)
+})
+
+test('20 changed conversations load in two batches and unchanged ones need no detail requests', async (t) => {
+  const { p, mock, login, synced } = await fixture(t)
+  for (let i = 0; i < 20; i++) {
+    const id = crypto.randomUUID()
+    mock.rows.set('A/' + id, {
+      owner_id: 'A',
+      id,
+      version: crypto.randomUUID(),
+      edited_ms: Date.now() - i,
+      removed: false,
+      pinned: false,
+      messages: [
+        ['我', '对话' + i],
+        ['gpt-test', '结果'],
+      ],
+    })
+  }
+  await login('A')
+  await synced()
+  assert.equal(mock.read, 3)
+  assert.equal(await p.locator('#books .del').count(), 20)
+  await p.click('#sync')
+  await p.waitForRequest(
+    (req) => req.method() === 'GET' && req.url().includes('/rest/v1/'),
+  )
+  await synced()
+  assert.equal(mock.read, 4)
 })

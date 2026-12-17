@@ -320,6 +320,16 @@ async function showArt(a, id) {
       $('#thread').scrollTop = $('#thread').scrollHeight
   }
   img.src = url
+  if (extra) {
+    img.tabIndex = 0
+    img.setAttribute('role', 'button')
+    img.setAttribute('aria-label', '放大生成的图片')
+    img.onclick = () =>
+      extra.preview(blob, 'Xwork-' + id + '.' + blob.type.split('/')[1])
+    img.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') img.click()
+    }
+  }
   link.className = 'asset-action'
   link.textContent = '下载图片'
   link.download = 'Xwork-' + id + '.' + (blob.type.split('/')[1] || 'jpg')
@@ -612,6 +622,7 @@ async function drawImage(q, replaces, retry) {
         else a.textContent = marker[1]
       }
       if (!busy) {
+        extra?.repair()
         $('#more').hidden = !continuation()
         extra?.decorate()
       }
@@ -626,6 +637,16 @@ const answerRole = (who) =>
   !!who &&
   (who.startsWith('gpt-') || who.startsWith('AI · ') || who === 'ChatGPT')
 let extra
+let firstVisible = 0
+function earlier() {
+  if (busy) return toast('回复完成后可展开更早消息')
+  const thread = $('#thread'),
+    h = thread.scrollHeight,
+    top = thread.scrollTop
+  firstVisible = Math.max(0, firstVisible - 60)
+  render()
+  thread.scrollTop = top + thread.scrollHeight - h
+}
 const continuation = () => msgs.at(-1)?.[0] === '续写'
 function nearEnd(thread) {
   return thread.scrollHeight - thread.clientHeight - thread.scrollTop < 24
@@ -641,7 +662,17 @@ function render(append = false, keepPosition = false) {
     revokeImages()
     $('#thread').replaceChildren()
   }
-  for (const [who, text] of append ? msgs.slice(-1) : msgs) {
+  if (!append && firstVisible && extra) {
+    firstVisible = Math.min(firstVisible, Math.max(0, msgs.length - 60))
+    if (firstVisible) {
+      const older = toolButton('加载更早消息', earlier)
+      older.id = 'older'
+      thread.append(older)
+    }
+  }
+  for (const [who, text] of append
+    ? msgs.slice(-1)
+    : msgs.slice(firstVisible)) {
     const a = document.createElement('article')
     if (who === '设置') continue
     if (who === '附件') {
@@ -682,6 +713,7 @@ function render(append = false, keepPosition = false) {
     $('#thread').append(a)
   }
   if (!busy) extra?.decorate()
+  extra?.resize()
   thread.scrollTop = follow ? thread.scrollHeight : top
 }
 function state(running, label = '') {
@@ -696,6 +728,7 @@ function state(running, label = '') {
   $('#stop').hidden = !busy
   $('#model').disabled = busy
   if (!probe) $('#save').disabled = busy
+  extra?.resize()
 }
 
 $('#entry').onclick = (e) => {
@@ -776,6 +809,7 @@ function reset(row, temp = false, force = false) {
   temporary = temp
   extra?.resetExtras(force)
   msgs = structuredClone(row?.messages ?? [])
+  firstVisible = extra ? Math.max(0, msgs.length - 60) : 0
   savedMessages = new Set(msgs)
   $('#stats').hidden = true
   $('#input').value = probe ? '请只回复 OK' : ''
@@ -802,6 +836,7 @@ function snapshot(interrupted = false) {
   const expected = version
   version = crypto.randomUUID()
   const snapshot = structuredClone(messages)
+  extra?.resolveRefs(snapshot)
   if (interrupted && answerRole(snapshot.at(-1)?.[0]))
     snapshot.push(['续写', 'interrupted'])
   // A completed image can be inserted before text that was already saved.
@@ -1026,6 +1061,7 @@ function account() {
         version = row.version
         pinned = row.pinned
         msgs = structuredClone(row.messages)
+        firstVisible = extra ? Math.max(0, msgs.length - 60) : 0
         savedMessages = new Set(msgs)
         render()
         $('#more').hidden = !continuation()
@@ -1115,18 +1151,28 @@ const errors = {
   model_denied: '模型不可用',
   probe_only: '当前仅允许固定测速短句',
 }
-async function send(replaces) {
+async function send(replaces, retryId) {
   const start = performance.now()
   if (busy) return
   if (!$('#reauth').hidden) return $('#reauth').click()
-  const q = $('#input').value.trim()
+  let q = $('#input').value.trim()
+  if (extra?.storageOnly()) return extra.saveOnly()
+  if (!q && extra?.files().length) q = '请分析这次附加的内容。'
   if (!q) return $('#input').focus()
   if (live && owner === 'guest') {
     await window.XworkAuth?.ready
     if (busy || $('#input').value.trim() !== q) return
     if (owner === 'guest') return window.XworkAuth?.open()
   }
-  extra?.route(q)
+  if (extra && q.length > 32768) {
+    if (!extra.convertLong(q)) return
+    q = '请阅读并处理所附长文本中的请求。'
+  }
+  if (q.length > 4000 && (mode === 'generate' || mode === 'edit'))
+    return toast('图片描述最多 4000 字，请缩短后发送')
+  if (q.length <= 4000) extra?.route(q)
+  retryId ??= extra?.retryFor(q)
+  extra?.hideRetry()
   $('#replace').hidden = true
   if (mode === 'generate' || mode === 'edit') return drawImage(q, replaces)
   const web = mode === 'search' || !!extra?.always()
@@ -1143,7 +1189,10 @@ async function send(replaces) {
     for (let i = msgs.length - 1; i > 0 && messages.length < depth; i--) {
       if (answerRole(msgs[i][0]) && msgs[i - 1][0] === '我') {
         messages.unshift(
-          { role: 'user', content: msgs[i - 1][1].slice(-8192) },
+          {
+            role: 'user',
+            content: msgs[i - 1][1].slice(extra ? -32768 : -8192),
+          },
           { role: 'assistant', content: msgs[i][1].slice(-8192) },
         )
         i--
@@ -1153,7 +1202,7 @@ async function send(replaces) {
   let clipped = messages.length === depth && msgs.length > depth
   messages.push({ role: 'user', content: q })
   const input = {
-    id: crypto.randomUUID(),
+    id: retryId || crypto.randomUUID(),
     model,
     messages,
     ...(web ? { web: true } : {}),
@@ -1191,6 +1240,8 @@ async function send(replaces) {
     sources,
     first,
     prep,
+    dispatched = false,
+    receivedHeaders = false,
     ended = false,
     label = '',
     code
@@ -1208,6 +1259,8 @@ async function send(replaces) {
           input.parts = await extra.prepare(batch, ctrl.signal, ephemeral)
           if (turn !== run || ctrl.signal.aborted) throw Error('stopped')
           filesPair[1] = JSON.stringify(batch.map(extra.summary))
+          if (ephemeral) extra.refreshFiles()
+          else extra.upload(batch)
           state(true, '正在发送…')
         } catch (e) {
           if (turn === run && !ctrl.signal.aborted)
@@ -1222,6 +1275,7 @@ async function send(replaces) {
       code = 'timeout'
       ctrl.abort()
     }, 315000)
+    dispatched = true
     const res = await fetch(gateway + '/v2/chat/stream', {
       method: 'POST',
       headers,
@@ -1230,6 +1284,7 @@ async function send(replaces) {
       body: JSON.stringify(input),
       signal: ctrl.signal,
     })
+    receivedHeaders = true
     if (turn !== run) return
     if (!res.ok) {
       const error = await res.json().catch(() => ({}))
@@ -1333,7 +1388,10 @@ async function send(replaces) {
         : ctrl.signal.aborted
           ? '已停止'
           : errors[code || e?.code] || '连接失败，请稍后重试'
-    if (untrack && (!code || code === 'interrupted')) ctrl.abort()
+    // Before headers the gateway may already have reserved this ID. Reuse
+    // it for explicit retry instead of cancelling and charging a new ID.
+    if (untrack && receivedHeaders && (!code || code === 'interrupted'))
+      ctrl.abort()
     if (!assistant) {
       if (filesPair) {
         const at = msgs.indexOf(filesPair)
@@ -1369,8 +1427,18 @@ async function send(replaces) {
       }
       $('#more').hidden = !continuation()
       if (assistant || artDirty) snapshot()
+      if (
+        !assistant &&
+        !stoppedByUser &&
+        !conflict &&
+        $('#reauth').hidden &&
+        (!dispatched || (!receivedHeaders && !code) || code === 'capacity')
+      )
+        extra?.offerRetry(q, input.id)
+      extra?.repair()
       extra?.decorate()
       extra?.saveDraft()
+      extra?.resize()
       if (assistant && ended) extra?.titleJob()
       artDirty = false
       historyStore?.idle?.()
@@ -1415,6 +1483,7 @@ function watchChatViewport() {
       root.style.setProperty('--chat-height', height + 'px')
       root.style.setProperty('--chat-top', top + 'px')
     }
+    extra?.resize()
     if (atEnd) thread.scrollTop = thread.scrollHeight
   }
   function schedule() {

@@ -139,6 +139,7 @@ function createExtras() {
       throw Error('账号已更换')
     const r = await fetch(gateway + '/v2/chat/' + (blob ? 'upload' : 'files'), {
       method: 'POST',
+      priority: blob ? 'low' : 'auto',
       credentials: 'omit',
       redirect: 'error',
       signal: signal || timeoutSignal(65000),
@@ -178,20 +179,22 @@ function createExtras() {
     chip.textContent = info.join(' · ')
   }
   const usage = () =>
-    Math.min(
-      100,
-      Math.round(
-        100 *
-          Math.max(
-            new TextEncoder().encode(
-              JSON.stringify(
-                msgs.filter((p) => p[0] === '我' || answerRole(p[0])),
+    msgs.filter((p) => answerRole(p[0])).length >= 24
+      ? 100
+      : Math.min(
+          100,
+          Math.round(
+            100 *
+              Math.max(
+                new TextEncoder().encode(
+                  JSON.stringify(
+                    msgs.filter((p) => p[0] === '我' || answerRole(p[0])),
+                  ),
+                ).length / 170000,
+                msgs.filter((p) => answerRole(p[0])).length / 24,
               ),
-            ).length / 170000,
-            msgs.filter((p) => answerRole(p[0])).length / 24,
           ),
-      ),
-    )
+        )
   chip.onclick = () => menu()
   function saveDraft() {
     if (!owner || owner === 'guest' || temporary) return
@@ -204,7 +207,10 @@ function createExtras() {
           text: input.value,
           id: current,
           tool: mode === 'edit' ? '' : mode,
-          files: files.filter((f) => f.id).map(summary),
+          files: files
+            .map(canonical)
+            .filter((f) => f.id && !localKey(f.id))
+            .map(summary),
         }),
       )
     } catch {}
@@ -212,6 +218,12 @@ function createExtras() {
   input.addEventListener('input', saveDraft)
   window.addEventListener('pagehide', saveDraft)
   function accountChange(old, id) {
+    pendingFiles.clear()
+    remoteIds.clear()
+    needsRepair = false
+    clearTimeout(repairTimer)
+    uploads = Promise.resolve()
+    releasePreview()
     if (old) {
       try {
         sessionStorage.removeItem('xwork.composer.v3.' + old)
@@ -221,7 +233,7 @@ function createExtras() {
     body.replaceChildren()
     rows = []
     filter = ''
-    filterBox.value=''
+    filterBox.value = ''
     query = ''
     search.value = ''
     settings = {}
@@ -261,6 +273,11 @@ function createExtras() {
     } catch {}
   }
   function clear() {
+    releaseThumbs()
+    hideRetry()
+    pinnedFiles = []
+    pinBar.hidden = true
+    lastParts = null
     files = []
     tempFiles.clear()
     fileBar.replaceChildren()
@@ -276,6 +293,7 @@ function createExtras() {
       if (setting !== null) prefs.always = setting === '1'
     } catch {}
     updateHint()
+    $('#send').setAttribute('aria-label', '发送')
     if (!force && owner !== 'guest')
       try {
         sessionStorage.removeItem(tag())
@@ -292,6 +310,19 @@ function createExtras() {
   const sizeLabel = (n) =>
     n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.ceil(n / 1024) + ' KB'
   function paintFiles() {
+    const thread = $('#thread'),
+      follow = nearEnd(thread)
+    hideRetry()
+    releaseThumbs()
+    pinBar.hidden = !pinnedFiles.length
+    pinBar.textContent = files.length
+      ? '本次仅使用新附件 · 取消固定 ×'
+      : '已固定 ' + pinnedFiles.length + ' 个附件 · 每次追问附带 ×'
+    $('#send').setAttribute(
+      'aria-label',
+      storageOnly() ? '保存到我的文件' : '发送',
+    )
+    resize()
     fileBar.replaceChildren(
       ...files.map((f) => {
         const b = action(
@@ -302,9 +333,26 @@ function createExtras() {
           },
         )
         b.title = f.name + ' · ' + sizeLabel(f.size)
-        return b
+        if (!isImage(f.name)) return b
+        const wrap = el('span', null, 'thumb-wrap')
+        const open = pick('预览 ' + f.name, async () =>
+          preview(await materialize(f), f.name),
+        )
+        open.textContent = '查看'
+        if (f.file && !/\.hei[cf]$/i.test(f.name)) {
+          const img = el('img')
+          img.alt = ''
+          const url = URL.createObjectURL(f.file)
+          thumbs.add(url)
+          img.src = url
+          img.onerror = () => (open.textContent = '查看')
+          open.replaceChildren(img)
+        }
+        wrap.append(open, b)
+        return wrap
       }),
     )
+    if (follow) thread.scrollTop = thread.scrollHeight
     saveDraft()
   }
   function addFiles(items) {
@@ -366,9 +414,21 @@ function createExtras() {
     accept(e.dataTransfer.files)
   })
   async function materialize(f, signal) {
+    f = canonical(f)
     if (f.file) return f.file
+    if (localKey(f.id)) {
+      const task = pendingFiles.get(f.id)
+      if (!task) throw Error('上次上传未完成，请重新选择文件')
+      return task.file.file
+    }
     if (tempFiles.has(f.id)) return tempFiles.get(f.id)
-    const blob = await api({ action: 'get', ids: [f.id] }, signal)
+    const timeout = timeoutSignal(65000)
+    const blob = await api(
+      { action: 'get', ids: [f.id] },
+      signal && AbortSignal.any
+        ? AbortSignal.any([signal, timeout])
+        : signal || timeout,
+    )
     return new File([blob], f.name, {
       type:
         {
@@ -386,29 +446,350 @@ function createExtras() {
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 60000)
   }
-  async function prepare(batch, signal, ephemeral) {
-    const docs = await import('./documents.js?v=1')
-    const originals = []
-    for (const f of batch) originals.push(await materialize(f, signal))
-    const parts = await docs.extract(originals, signal)
-    for (const f of batch) {
-      signal.throwIfAborted()
-      if (f.id) continue
-      if (ephemeral) {
-        f.id = crypto.randomUUID()
-        tempFiles.set(f.id, f.file)
-      } else Object.assign(f, await api(null, signal, f.file, f.name))
+  // Local handles keep the composer and the transcript usable during upload.
+  // Never submit the Blob, local handle or cache to a different account.
+  const pendingFiles = new Map(),
+    remoteIds = new Map()
+  let uploads = Promise.resolve(),
+    pinnedFiles = [],
+    lastParts,
+    repairTimer,
+    needsRepair = false
+  window.addEventListener('beforeunload', (event) => {
+    if ([...pendingFiles.values()].some((task) => task.active)) {
+      event.preventDefault()
+      event.returnValue = true
     }
+  })
+  const localKey = (id) => typeof id === 'string' && id.startsWith('local:')
+  const canonical = (f) =>
+    remoteIds.has(f.id) ? { ...f, id: remoteIds.get(f.id) } : f
+  const refsKey = (batch) => JSON.stringify(batch.map((f) => canonical(f).id))
+  const storageOnly = () =>
+    files.length > 0 && files.every((f) => stored(f.name))
+  function convertLong(q) {
+    if (
+      mode === 'generate' ||
+      mode === 'edit' ||
+      q.length > 97000 ||
+      files.length >= 100
+    ) {
+      toast('文字超出容量，请拆分后发送，原文已保留')
+      return false
+    }
+    const file = new File([q], '长文本.txt', { type: 'text/plain' })
+    const before = files.length
+    addFiles([{ file, size: file.size, name: file.name }])
+    return files.length > before
+  }
+  async function saveOnly() {
+    if (busy || temporary) return
+    const epoch = sessionEpoch
+    const batch = files.slice()
+    state(true, '仅保存到我的文件…')
+    const ctrl = (controller = new AbortController())
+    try {
+      for (const f of batch) {
+        if (!f.id)
+          Object.assign(f, await api(null, ctrl.signal, f.file, f.name))
+        if (epoch !== sessionEpoch) return
+        files = files.filter((x) => x !== f)
+        paintFiles()
+      }
+      toast('已保存到我的文件，未调用模型')
+    } catch (e) {
+      if (epoch === sessionEpoch)
+        toast(ctrl.signal.aborted ? '已停止保存' : e.message)
+    } finally {
+      if (epoch === sessionEpoch) state(false)
+    }
+  }
+  function resolveRefs(list) {
+    let changed = false
+    for (const pair of list) {
+      if (pair[0] !== '附件' || !pair[1].includes('local:')) continue
+      const batch = parse(pair[1], [])
+      if (!batch.some((f) => remoteIds.has(f?.id))) continue
+      pair[1] = JSON.stringify(batch.map(canonical))
+      changed = true
+    }
+    return changed
+  }
+  function visibleMessages() {
+    return msgs.slice(firstVisible).filter((p) => p[0] !== '设置')
+  }
+  function refreshFiles() {
+    const list = visibleMessages()
+    const thread = $('#thread'),
+      follow = nearEnd(thread)
+    thread.querySelectorAll('article').forEach((node, i) => {
+      if (list[i]?.[0] === '附件') attachments(node, list[i][1])
+    })
+    if (follow) thread.scrollTop = thread.scrollHeight
+  }
+  function repair() {
+    if (!needsRepair) return
+    clearTimeout(repairTimer)
+    repairTimer = setTimeout(() => {
+      if (busy || imageJob) return
+      needsRepair = false
+      if (resolveRefs(msgs)) {
+        refreshFiles()
+        snapshot()
+      }
+      historyStore?.resolveFiles?.(current, resolveRefs)
+    }, 160)
+  }
+  function upload(batch) {
+    const epoch = sessionEpoch
+    for (const f of batch) {
+      if (
+        !localKey(f.id) ||
+        remoteIds.has(f.id) ||
+        !f.file ||
+        pendingFiles.get(f.id)?.active
+      )
+        continue
+      const key = f.id
+      const task = { file: f, active: true }
+      pendingFiles.set(key, task)
+      uploads = uploads.then(async () => {
+        if (epoch !== sessionEpoch) return
+        try {
+          const result = await api(null, null, f.file, f.name)
+          if (epoch !== sessionEpoch) return
+          remoteIds.set(key, result.id)
+          needsRepair = true
+          pendingFiles.delete(key)
+          f.id = result.id
+          repair()
+        } catch (e) {
+          task.error = e.message
+        } finally {
+          task.active = false
+          if (epoch === sessionEpoch) {
+            refreshFiles()
+            saveDraft()
+          }
+        }
+      })
+    }
+    refreshFiles()
+  }
+  async function prepare(batch, signal, ephemeral) {
+    const docs = await import('./documents.js?v=2')
+    const originals = []
+    let parts
+    if (lastParts && refsKey(lastParts.batch) === refsKey(batch))
+      parts = lastParts.parts
+    else {
+      for (const f of batch) originals.push(await materialize(f, signal))
+      parts = await docs.extract(originals, signal)
+    }
+    signal.throwIfAborted()
+    if (ephemeral)
+      for (const f of batch)
+        if (!f.id) {
+          f.id = crypto.randomUUID()
+          tempFiles.set(f.id, f.file)
+        }
+    lastParts = { batch: batch.map(summary), parts }
     return parts
+  }
+  const pinBar = action('', () => {
+    pinnedFiles = []
+    paintFiles()
+  })
+  pinBar.className = 'pinned-files'
+  pinBar.hidden = true
+  fileBar.before(pinBar)
+  function pinBatch(group) {
+    if (locked()) return
+    pinnedFiles = group.filter((f) => !stored(f.name)).map(canonical)
+    paintFiles()
+    input.focus()
   }
   function attachments(a, text) {
     a.className = 'filebar'
-    for (const f of parse(text, [])) {
-      if (typeof f?.name !== 'string' || typeof f.id !== 'string') continue
-      a.append(
-        action(f.name, async () => download(await materialize(f), f.name)),
-      )
+    a.replaceChildren()
+    const group = parse(text, [])
+      .filter((f) => typeof f?.name === 'string')
+      .map(canonical)
+    const saving = group.filter((f) => pendingFiles.get(f.id)?.active).length
+    if (saving) {
+      a.append(el('small', '正在上传 · 剩余 ' + saving + ' 个', 'upload-count'))
     }
+    for (const f of group) {
+      const task = pendingFiles.get(f.id)
+      const missing = localKey(f.id) && !task
+      const b = action(
+        f.name +
+          (task?.active
+            ? ' ↑'
+            : missing
+              ? ' · 请重新选择'
+              : task
+                ? ' · 重试上传'
+                : ''),
+        async () => {
+          if (missing) return toast('上传已中断，请从本机或我的文件重新选择')
+          if (task && !task.active) {
+            if (task.error) toast(task.error + '，正在重试')
+            return upload([task.file])
+          }
+          const file = await materialize(f)
+          if (isImage(f.name)) return preview(file, f.name)
+          download(file, f.name)
+        },
+      )
+      if (task?.active) b.setAttribute('aria-label', f.name + ' 上传中')
+      b.disabled = !f.id
+      if (task?.error) b.title = task.error
+      a.append(b)
+    }
+    const usable = group.filter(
+      (f) =>
+        f.id && !stored(f.name) && (!localKey(f.id) || pendingFiles.has(f.id)),
+    )
+    if (usable.length) {
+      const control = action('固定附件', () => pinBatch(usable), 'pin-files')
+      a.prepend(control)
+    }
+  }
+  let retryId, retryQuestion
+  const retryButton = action(
+    '重试发送',
+    () => {
+      if (busy || retryButton.hidden) return
+      const id = retryId
+      hideRetry()
+      return send(undefined, id)
+    },
+    'asset-action',
+  )
+  retryButton.hidden = true
+  $('#actions').before(retryButton)
+  const hideRetry = () => {
+    retryButton.hidden = true
+    retryId = undefined
+    retryQuestion = undefined
+  }
+  const offerRetry = (q, id) => {
+    retryId = id
+    retryQuestion = q
+    retryButton.hidden =
+      input.value.trim() !== q || (!!mode && mode !== 'search')
+  }
+  const jump = action('↓ 回到底部', () => {
+    const t = $('#thread')
+    t.scrollTop = t.scrollHeight
+  })
+  jump.id = 'jump-end'
+  jump.hidden = true
+  $('#entry').before(jump)
+  const updateJump = () => {
+    const t = $('#thread')
+    jump.hidden = t.hidden || t.scrollHeight - t.scrollTop - t.clientHeight < 96
+  }
+  $('#thread').addEventListener('scroll', updateJump, { passive: true })
+  const longInfo = el('small', null, 'long-note')
+  input.before(longInfo)
+  let resizeFrame
+  function resize() {
+    if (resizeFrame) return
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0
+      const t = $('#thread'),
+        follow = nearEnd(t)
+      const n = input.value.length
+      longInfo.hidden = n <= 32768
+      if (!longInfo.hidden)
+        longInfo.textContent =
+          n > 97000 ? '请拆分长文本后发送' : '发送时将转成文本附件'
+      input.style.height = ''
+      if (n && !document.documentElement.hasAttribute('data-chat-tight')) {
+        const min = input.clientHeight
+        const limit = Math.min(
+          190,
+          Math.floor((window.visualViewport?.height || innerHeight) * 0.25),
+        )
+        if (input.scrollHeight > min + 2)
+          input.style.height =
+            Math.max(min, Math.min(limit, input.scrollHeight)) + 'px'
+      }
+      if (follow) t.scrollTop = t.scrollHeight
+      updateJump()
+    })
+  }
+  input.addEventListener('input', () => {
+    hideRetry()
+    resize()
+  })
+  const thumbs = new Set()
+  function releaseThumbs() {
+    for (const url of thumbs) URL.revokeObjectURL(url)
+    thumbs.clear()
+  }
+  let previewURL
+  const releasePreview = () => {
+    if (previewURL) URL.revokeObjectURL(previewURL)
+    previewURL = null
+    dialog.classList.remove('photo-view')
+  }
+  dialog.addEventListener('close', releasePreview)
+  async function preview(file, name) {
+    const epoch = sessionEpoch
+    let blob = file
+    if (/\.hei[cf]$/i.test(name)) {
+      const { heicTo } = await import('/vendor/chat/heic-to.min.js')
+      blob = await heicTo({ blob: file, type: 'image/jpeg', quality: 0.9 })
+    }
+    if (epoch !== sessionEpoch) return
+    releasePreview()
+    previewURL = URL.createObjectURL(blob)
+    const img = el('img')
+    img.alt = name
+    img.src = previewURL
+    img.onerror = () => toast('无法预览，请下载原图')
+    const viewer = el('div', null, 'photo-scroll')
+    viewer.append(img)
+    const zoom = action('放大', () => {
+      const large = viewer.classList.toggle('zoomed')
+      zoom.textContent = large ? '适应屏幕' : '放大'
+    })
+    img.onclick = () => zoom.click()
+    const bar = el('div', null, 'flex-actions')
+    bar.append(
+      zoom,
+      action('保存原图', () => download(file, name)),
+    )
+    dialog.classList.add('photo-view')
+    show(name, viewer, bar)
+  }
+  function holdMenu(a, buttons) {
+    let timer, x, y
+    const cancel = () => clearTimeout(timer)
+    a.addEventListener('pointerdown', (e) => {
+      cancel()
+      if (e.pointerType === 'mouse' || e.target.closest('button,a,pre')) return
+      x = e.clientX
+      y = e.clientY
+      timer = setTimeout(() => {
+        if (!a.isConnected || dialog.open) return
+        const actions = [...buttons.children].map((btn) =>
+          action(btn.getAttribute('aria-label'), () => {
+            close()
+            btn.click()
+          }),
+        )
+        show('消息操作', ...actions)
+      }, 550)
+    })
+    a.addEventListener('pointermove', (e) => {
+      if (Math.abs(e.clientX - x) + Math.abs(e.clientY - y) > 10) cancel()
+    })
+    for (const event of ['pointerup', 'pointercancel', 'pointerleave'])
+      a.addEventListener(event, cancel)
   }
   async function library(term = '', offset = 0) {
     if (!signed()) return
@@ -443,6 +824,11 @@ function createExtras() {
         )
           return
         await api({ action: 'delete', ids: [...selected].map((x) => x.id) })
+        const deleted = new Set([...selected].map((x) => x.id))
+        lastParts = null
+        pinnedFiles = pinnedFiles.filter((f) => !deleted.has(canonical(f).id))
+        files = files.filter((f) => !deleted.has(canonical(f).id))
+        paintFiles()
         await library(term)
       }),
     )
@@ -627,6 +1013,7 @@ function createExtras() {
     })
   }
   function setMeta(m) {
+    if (firstVisible && !msgs.some((p) => p[0] === '设置')) firstVisible++
     msgs = msgs.filter((p) => p[0] !== '设置')
     msgs.unshift(['设置', JSON.stringify(m)])
     snapshot()
@@ -825,6 +1212,7 @@ function createExtras() {
                 if (location.hash.startsWith('#import='))
                   history.replaceState(null, '', location.pathname)
                 msgs = turns
+                firstVisible = Math.max(0, turns.length - 60)
                 render()
                 setMeta({
                   title: String(data.title || '导入对话').slice(0, 90),
@@ -889,7 +1277,6 @@ function createExtras() {
     if (a.querySelector('.msg-buttons')) return
     const [who, text] = pair
     if (who !== '我' && !answerRole(who)) return
-    const index = msgs.indexOf(pair)
     const buttons = el('div', null, 'msg-buttons')
     const copy = pick('复制消息', async () => {
       await navigator.clipboard.writeText(text)
@@ -898,6 +1285,7 @@ function createExtras() {
     copy.dataset.glyph = '⧉'
     buttons.append(copy)
     const user = who === '我'
+    const index = msgs.indexOf(pair)
     const pos = user ? index : index - 1
     if (msgs[pos]?.[0] === '我' && (!user || answerRole(msgs[pos + 1]?.[0]))) {
       const edit = pick(user ? '编辑并另存' : '重新生成', async () => {
@@ -912,6 +1300,8 @@ function createExtras() {
           )
         )
           return
+        const pos = msgs.indexOf(pair) - (user ? 0 : 1)
+        if (pos < 0) return
         const prior = msgs[pos - 1]?.[0] === '附件'
         const selected = prior ? parse(msgs[pos - 1][1], []) : []
         const q = msgs[pos][1],
@@ -921,6 +1311,7 @@ function createExtras() {
         if (temporary) return toast('临时对话请复制问题后重新发送')
         reset(null, false, true)
         msgs = context
+        firstVisible = Math.max(0, context.length - 60)
         input.value = q
         files = selected
         paintFiles()
@@ -932,17 +1323,21 @@ function createExtras() {
       buttons.append(edit)
     }
     a.append(buttons)
+    holdMenu(a, buttons)
     if (!user) rich(a, text)
   }
   function decorate() {
+    const thread = $('#thread'),
+      follow = nearEnd(thread)
     let i = 0
-    const children = $('#thread').children
-    for (const p of msgs)
+    const children = $('#thread').querySelectorAll('article')
+    for (const p of visibleMessages())
       if (p[0] !== '设置') {
         if (children[i]) message(children[i], p)
         i++
       }
     updateHint()
+    if (follow) thread.scrollTop = thread.scrollHeight
   }
   async function titleJob() {
     if (
@@ -1010,17 +1405,27 @@ function createExtras() {
   }
   function route(q) {
     if (mode || !prefs.auto) return
+    // Text extraction, chart code and help questions should never buy an image.
+    const ask =
+      /提取|识别|读出|转写|翻译|解释|代码|脚本|教程|怎么|如何|步骤|分析|描述|提示词|列出|总结|转成文字|转为文字|OCR|python|javascript|mermaid|echarts|svg|html|[?？]/i.test(
+        q,
+      )
     if (
+      !ask &&
       !files.length &&
-      /^(?:请|帮我|请帮我|给我|麻烦)?(?:画一|画个|绘制一|生成一.{0,15}(?:图|海报|插画)|生图)/.test(
+      !pinnedFiles.length &&
+      /^(?:请|帮我|请帮我|给我|麻烦)?(?:画一|画个|绘制一|生成一(?:张|幅|个|份).{0,15}(?:图片|海报|插画|图像|照片|图(?!表|解|例|标说明))|生图)/.test(
         q,
       )
     )
       selectMode('generate')
     else if (
+      !ask &&
       files.length === 1 &&
       isImage(files[0].name) &&
-      /^(?:请|帮我|请帮我)?(?:改图|修改这张图|把这张图|将这张图)/.test(q) &&
+      /^(?:请|帮我|请帮我)?(?:改图|修改这张图|(?:把|将)这张图.{0,30}(?:改成|换成|变成|调亮|调暗|去掉|移除|替换|加上|换背景|美化|修复))/.test(
+        q,
+      ) &&
       files[0].file &&
       ['image/jpeg', 'image/png', 'image/webp'].includes(files[0].file.type) &&
       files[0].size <= 8388608
@@ -1077,7 +1482,20 @@ function createExtras() {
     input.focus()
   }
   return {
+    retryFor: (q) =>
+      !retryButton.hidden && q === retryQuestion ? retryId : undefined,
     toEdit,
+    resize,
+    preview,
+    refreshFiles,
+    resolveRefs,
+    repair,
+    upload,
+    storageOnly,
+    saveOnly,
+    convertLong,
+    offerRetry,
+    hideRetry,
     mirror,
     original,
     prepare,
@@ -1099,7 +1517,9 @@ function createExtras() {
     addFiles,
     files: () => files,
     take() {
-      const result = files
+      const result = files.length ? files : pinnedFiles.map(canonical)
+      for (const f of result)
+        if (!f.id && !temporary) f.id = 'local:' + crypto.randomUUID()
       files = []
       paintFiles()
       return result
