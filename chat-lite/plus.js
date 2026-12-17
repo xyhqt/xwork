@@ -68,6 +68,33 @@ function createExtras() {
   )
   dialog.append(head, body)
   document.body.append(dialog)
+  // Backdrop clicks target the dialog itself, just like clicks on its padding.
+  function dismissOnBackdrop(panel) {
+    let startedOutside = false
+    function outside(event) {
+      if (panel.classList.contains('photo-view'))
+        return event.target.matches('.photo-scroll, .sheet-body, .photo-view')
+      if (event.target !== panel) return false
+      const rect = panel.getBoundingClientRect()
+      return (
+        event.clientX < rect.left ||
+        event.clientX >= rect.right ||
+        event.clientY < rect.top ||
+        event.clientY >= rect.bottom
+      )
+    }
+    panel.addEventListener('pointerdown', (event) => {
+      startedOutside = event.isPrimary && event.button === 0 && outside(event)
+    })
+    panel.addEventListener('pointercancel', () => (startedOutside = false))
+    panel.addEventListener('click', (event) => {
+      const dismiss = startedOutside && outside(event)
+      startedOutside = false
+      if (dismiss) panel.close()
+    })
+  }
+  dismissOnBackdrop(dialog)
+  dismissOnBackdrop($('#auth-dialog'))
   const show = (name, ...content) => {
     caption.textContent = name
     body.replaceChildren(...content)
