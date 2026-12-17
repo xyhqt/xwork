@@ -1,0 +1,17 @@
+{
+  "id": "/chat-lite/",
+  "name": "Xwork Chat",
+  "short_name": "Xwork Chat",
+  "description": "与 AI 对话，查看和继续你的聊天记录。",
+  "lang": "zh-CN",
+  "start_url": "/chat-lite/",
+  "scope": "/chat-lite/",
+  "display": "standalone",
+  "theme_color": "#00554d",
+  "background_color": "#ffffff",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

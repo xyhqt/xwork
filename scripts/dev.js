@@ -17,7 +17,7 @@ const client = `(() => {
         version = event.data;
     };
 })();\n`;
-const types = { '.woff2': 'font/woff2', '.mjs': 'text/javascript', '.ttf': 'font/ttf', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
+const types = { '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2', '.mjs': 'text/javascript', '.ttf': 'font/ttf', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
 
 export async function startServer({ directory = projectRoot, liveReload = true, port = 4173 } = {}) {
     const allowed = new Set(publicFiles);
@@ -61,7 +61,8 @@ export async function startServer({ directory = projectRoot, liveReload = true, 
             if (liveReload && file.endsWith('.html')) {
                 body = Buffer.from(body.toString().replace('</body>', `<script src="${clientPath}"></script></body>`));
             }
-            response.writeHead(200, { 'Content-Type': `${types[path.extname(file)] || 'text/plain'}; charset=utf-8`, 'Content-Length': body.length });
+            const type = types[path.extname(file)] || 'text/plain';
+            response.writeHead(200, { 'Content-Type': type === 'image/png' ? type : type + '; charset=utf-8', 'Content-Length': body.length });
             response.end(request.method === 'HEAD' ? undefined : body);
         } catch (error) {
             response.writeHead(error.code === 'ENOENT' ? 404 : 500).end('Unable to read asset');
