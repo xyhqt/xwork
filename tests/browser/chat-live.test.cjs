@@ -1159,3 +1159,19 @@ test('workspace assistant, persistent search, automatic tools and text import', 
     .first()
     .waitFor()
 })
+
+test('HEIC photos are decoded under the chat page CSP before sending', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  // Tiny 32x32 HEIC fixture exercises the actual decoder worker.
+  const sample = 'AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABhm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAOZpcHJwAAAAxWlwY28AAAATY29scm5jbHgAAgACAAaAAAAADGNsbGkAywBAAAAAFGlzcGUAAAAAAAAAIAAAACAAAAAJaXJvdAAAAAAQcGl4aQAAAAADCAgIAAAAcWh2Y0MBA3AAAACwAAAAAAAe8AD8/fj4AAALA6AAAQAXQAEMAf//A3AAAAMAsAAAAwAAAwAecCShAAEAI0IBAQNwAAADALAAAAMAAAMAHqAUIEHAgwjiHuRZVNwICBgCogABAAlEAcBhcshAUyQAAAAZaXBtYQAAAAAAAAABAAEGgQIDBYaEAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAboAAAE4AAAAAW1kYXQAAAAAAAABSAAAATQoAa+hMXgNR8J2GF6BwEJNr12Gqaw6V7Evg1t0VULKfJeruQdnOuKg+YYlalggInMBP99wbDuWePdlAL+ZsEJBn6Qw8krDznqXm3i/NmyjDJ6QqEwiY4f+K6AC6n1O9fgt4lSOfGGTpNyzP7F5QZgBdrxH5t3mVypZeHIZiO784lYG6KJWyOkrEj/P9UbDnHlPKKMFVLMqJE4offtA3zMcbpgVZH3PKCwFjw9KQFNw1vSnrwCABOwk2cAg7X4ImGgZjOWCUTdEkTijMhmPrG/MbSURVH4aiVrQbLE7D+JOO8a7WjLsUC+zhxHDWMqmFvNZ4LO8zvPATG52YEcHj8zp1rCLjhUoCQ4VkRWxHv///Gxm//7nJj/8cywrqoRAMmg1f//cydP/Gp2/3+vH6F2f7m/xgA=='
+  await page.click('#add-files')
+  await page.locator('input[type=file][multiple]').first().setInputFiles({
+    name: 'sample.heic',
+    mimeType: 'image/heic',
+    buffer: Buffer.from(sample, 'base64'),
+  })
+  await page.locator('#entry .filebar button').first().waitFor()
+  await submit('解释照片')
+  await page.locator('#send:enabled').waitFor()
+  assert.ok(state.body?.parts?.[0]?.image.startsWith('data:image/jpeg;base64,'))
+})
