@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "dependencies": {
+    "fflate": "0.8.4",
+    "heic-to": "1.6.7",
+    "markdown-it": "14.3.4",
+    "pdfjs-dist": "5.7.284"
+  }
+}

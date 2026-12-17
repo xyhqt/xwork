@@ -11,12 +11,14 @@ function createSessionMatcher(deps) {
     if (cookies.token_provider !== 'librechat' || !cookies.refreshToken) return false;
     const token = deps.verifyRefreshToken(cookies.refreshToken);
     if (!token || typeof token !== 'object' || !/^[a-f0-9]{24}$/i.test(token.id || '')) return false;
-    const user = await deps.getUser(token.id);
+    const [user, session] = await Promise.all([
+      deps.getUser(token.id),
+      deps.findSession({ userId: token.id, refreshToken: cookies.refreshToken }, { lean: true }),
+    ]);
     if (!user || user.provider !== 'openid' || user.openidId !== subject || user.tenantId || user.orgId ||
         user.agentTriggerDeletionStartedAt || user.openidIssuer && user.openidIssuer !== deps.issuer ||
         deps.isTokenRetired({ issuedAt: token.iat, issuedAtMs: token.issuedAtMs }, user) ||
         deps.requiresEnrollment(user)) return false;
-    const session = await deps.findSession({ userId: token.id, refreshToken: cookies.refreshToken }, { lean: true });
     return !!session && new Date(session.expiration).getTime() > (deps.now || Date.now)();
   };
 }
@@ -28,12 +30,17 @@ function createEntryHandlers(config, deps) {
   const tickets = new Map();
   const headers = res => res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
+  // Only the first-party tools site may include the chat session on this POST.
+  const direct = req => req.get('origin') === 'https://tools.xyh.com.de' &&
+    config.chatOrigin === 'https://chat.xyh.com.de' && req.query?.resume === '1';
   function cors(req, res) {
     headers(res);
-    if (req.get('origin') !== config.origin) {
+    const origin = req.get('origin');
+    if (!origin || (origin !== config.origin && !config.additionalOrigins?.includes(origin))) {
       res.status(403).send('请从 Xwork 进入聊天。'); return false;
     }
-    res.set({ 'Access-Control-Allow-Origin': config.origin, Vary: 'Origin' });
+    if (direct(req)) res.set('Access-Control-Allow-Credentials', 'true');
+    res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin' });
     return true;
   }
   function prune() { for (const [key, value] of tickets) if (value.exp <= now()) tickets.delete(key); }
@@ -64,6 +71,18 @@ function createEntryHandlers(config, deps) {
           deps.onResult?.('identity_rejected');
           return res.status(401).json({ code: 'REAUTH_REQUIRED' });
         }
+        if (direct(req) && req.cookies?.refreshToken && req.cookies.token_provider) {
+          const started = now();
+          let matches = false;
+          try { matches = await deps.matchesSession(identity.id, req.cookies); }
+          catch { /* Preserve the existing verification and login fallback. */ }
+          if (matches) {
+            const duration = Math.max(0, now() - started);
+            deps.onResult?.('resume', duration);
+            res.set('Server-Timing', `xwork_entry;desc="resume";dur=${duration}`);
+            return res.json({ resumed: true });
+          }
+        }
         prune();
         if (tickets.size >= 512) return res.status(503).json({ code: 'REAUTH_REQUIRED' });
         const state = randomBytes(24).toString('base64url');
@@ -71,9 +90,10 @@ function createEntryHandlers(config, deps) {
         res.set('Server-Timing', 'xwork_entry;desc="verified"');
         // A chat-origin relay makes native Strict cookies available before verification.
         return res.json({ entryURL: `${config.chatOrigin}${ENTRY_PATH}/continue?state=${state}` });
-      } catch {
-        deps.onResult?.('identity_unavailable');
-        return res.status(503).json({ code: 'REAUTH_REQUIRED' });
+      } catch (error) {
+        const limited = error?.status === 429;
+        deps.onResult?.(limited ? 'identity_rate_limited' : 'identity_unavailable');
+        return res.status(limited ? 429 : 503).json({ code: 'REAUTH_REQUIRED' });
       }
     },
     async continue(req, res) {
@@ -140,13 +160,19 @@ function mount(app) {
     throw new Error('Invalid Xwork entry configuration.');
   }
   const native = () => ({ db: require('~/models'), api: require('@librechat/api') });
-  const handlers = createEntryHandlers({ origin: settings.origin, chatOrigin }, {
+  const additionalOrigins = settings.additionalOrigins ?? [];
+  if (!Array.isArray(additionalOrigins) || additionalOrigins.some(value =>
+      typeof value !== 'string' || !value.startsWith('https://') || new URL(value).origin !== value)) {
+    throw Error('Expected exact HTTPS origins for Xwork entry');
+  }
+  const handlers = createEntryHandlers({ origin: settings.origin, additionalOrigins, chatOrigin }, {
     onResult: (mode, duration) => console.info('[xwork-entry]', mode, duration ?? ''),
     async verifyIdentity(token) {
       const response = await fetch(authOrigin + '/auth/v1/user', { redirect: 'error',
         headers: { apikey: settings.publishableKey, Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(5000) });
-      if (!response.ok) return null;
+      if ([401, 403].includes(response.status)) return null;
+      if (!response.ok) throw Object.assign(new Error('Identity service unavailable'), { status: response.status });
       const user = await response.json();
       return user.email_confirmed_at ? user : null;
     },
@@ -161,7 +187,11 @@ function mount(app) {
   const router = express.Router();
   const { rateLimit } = require('express-rate-limit');
   router.options('/', handlers.options);
-  router.post('/', rateLimit({ windowMs: 60000, limit: 30, standardHeaders: true, legacyHeaders: false }), handlers.prepare);
+  router.post('/', rateLimit({ windowMs: 60000, limit: 30, standardHeaders: true, legacyHeaders: false }), (req, res) => {
+    try { req.cookies = cookie.parse(req.headers.cookie || ''); }
+    catch { req.cookies = {}; }
+    return handlers.prepare(req, res);
+  });
   router.get('/continue', (req, res) => {
     try { req.cookies = cookie.parse(req.headers.cookie || ''); }
     catch { req.cookies = {}; }

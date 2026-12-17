@@ -1,6 +1,6 @@
 # Xwork 前端
 
-公开网站：[https://xyhqt.github.io/xwork/](https://xyhqt.github.io/xwork/)。本仓库只维护和发布前端页面、登录界面及浏览器 SDK。
+主站为 [tools.xyh.com.de](https://tools.xyh.com.de/)，备用站为 [GitHub Pages](https://xyhqt.github.io/xwork/)。本仓库只维护和发布前端页面、登录界面及浏览器 SDK。
 
 图片下载后端已迁到私有仓库 [xyhqt/xwork-image-api](https://github.com/xyhqt/xwork-image-api)，需要仓库访问权限。后端继续运行在现有 Cloudflare Worker，无须自行搭建服务器。前端通过 `image-config.js` 中的 HTTPS 接口访问后端。
 
@@ -20,11 +20,12 @@ npm run dev
 发布前运行完整检查，再预览实际发布产物：
 
 ```sh
+npx playwright install chromium  # 已安装 Chrome 时可改用 CHROME_CHANNEL=chrome
 npm run verify
 npm run preview
 ```
 
-`verify` 依次运行语法检查、测试、固定版本的聊天配置 schema 校验及前端构建；`preview` 在同一端口提供 `_site/`，不注入自动刷新脚本。切换前先停止 `dev`。构建会为本地 JS/CSS 引用加入内容摘要版本，避免发布后仍命中旧文件。新增浏览器资源时需更新 `scripts/public-files.js`，本地开发与 Pages 构建共用该白名单。
+`verify` 依次运行语法检查、构建、单元测试、聊天配置校验和浏览器回归测试；`preview` 在同一端口提供 `_site/`，不注入自动刷新脚本。切换前先停止 `dev`。构建会为本地 JS/CSS 引用加入内容摘要版本，避免发布后仍命中旧文件。新增浏览器资源时需更新 `scripts/public-files.js`，本地开发与 Pages 构建共用该白名单。
 
 ## 分支与日常迭代
 
@@ -32,7 +33,7 @@ npm run preview
 | --- | --- | --- |
 | `codex/<功能名>` | 单个功能的开发与本地预览 | 推送和 PR 运行检查 |
 | `dev` | 汇总完成的功能，集中验收 | 运行检查，不发布正式网站 |
-| `main` | 已确认发布的正式版本 | 检查通过后发布 GitHub Pages |
+| `main` | 已确认发布的正式版本 | 检查通过后同一份产物发布到 Cloudflare Pages 和 GitHub Pages |
 
 日常流程为：`codex/<功能名>` → PR 合入 `dev` → 集中验收 → 用户要求发布 → PR 合入 `main`。保存、提交和推送开发分支均可反复进行，不需要每次部署。功能分支合入后及时删除；不要跨多次发布持续复用旧功能分支。
 

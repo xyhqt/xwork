@@ -1,7 +1,7 @@
 (() => {
     'use strict';
     const $ = id => document.getElementById(id);
-    const names = { overview: '总览', users: '用户与权限', downloads: '下载统计', images: '图片管理', ai: 'AI 管理', settings: '下载额度', audit: '操作记录' };
+    const names = { overview: '总览', users: '用户与权限', downloads: '下载统计', images: '图片管理', ai: '旧版 AI 管理', lite: '新版聊天', settings: '下载额度', audit: '操作记录' };
     const apiOrigin = String(window.XWORK_IMAGE_API || '').replace(/\/$/, '');
     let snapshot = null, identity = '', generation = 0, loading = false, saving = false, dirty = false, toastTimer;
     const images = window.XworkAdminImages({ api, notify, confirmChange, accessFailure,
@@ -11,6 +11,8 @@
     const number = value => value == null ? '—' : Number(value).toLocaleString('zh-CN');
     const limit = value => value === null ? '不限' : `${number(value)} 次`;
     const time = value => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'medium', hour12: false }).format(new Date(value));
+    const lite = window.XworkAdminLite({ api, notify, confirmChange, accessFailure, node, row, time, context: () => ({ generation, ready: !!snapshot }) });
+    const ops = window.XworkOperations({ api, notify, confirmChange, accessFailure, node, context: () => ({ ready: !!snapshot }) });
     function node(tag, text, className) {
         const el = document.createElement(tag);
         if (text !== undefined) el.textContent = text;
@@ -36,7 +38,7 @@
     function showGate(title, message, action = '') {
         snapshot = null; dirty = false;
         images.reset();
-        ai.reset();
+        ai.reset(); lite.reset(); ops.reset();
         $('admin-content').hidden = true; $('access-gate').hidden = false;
         $('gate-title').textContent = title; $('gate-message').textContent = message;
         $('gate-action').hidden = !action; $('gate-action').dataset.action = action;
@@ -59,7 +61,9 @@
         const expected = identity, version = generation;
         const token = await window.XworkAuth.getToken();
         if (expected !== identity || version !== generation) throw Object.assign(new Error('账号已切换'), { stale: true });
-        const response = await fetch(`${apiOrigin}/api/admin/${path}`, {
+        const target = path === 'ops' ? 'https://chat.xyh.com.de/v2/chat/admin/ops' : path === 'lite' ? 'https://chat.xyh.com.de/v2/chat/admin' : `${apiOrigin}/api/admin/${path}`;
+        const response = await fetch(target, {
+            redirect: 'error',
             method: input === undefined ? 'GET' : 'POST', credentials: 'omit',
             headers: { Authorization: `Bearer ${token}`, ...(input === undefined ? {} : { 'Content-Type': 'application/json' }) },
             ...(input === undefined ? {} : { body: JSON.stringify(input) }), signal: AbortSignal.timeout(30000)
@@ -81,6 +85,7 @@
         $('breadcrumb').textContent = names[current]; document.title = `${names[current]} · Xwork 管理后台`;
         scrollNavigation();
         if (current === 'images') images.open();
+        if (current === 'lite' && snapshot) lite.open();
         if (current === 'ai' && snapshot) ai.open();
     }
     function resources() {
@@ -88,12 +93,13 @@
         const authURL = window.XWORK_AUTH?.url || '', chatURL = window.XWORK_CHAT?.url || '';
         const projectId = (() => { try { return new URL(authURL).hostname.split('.')[0]; } catch { return ''; } })();
         const services = [
-            ['GitHub Pages', '工具站前端', 'xyhqt.github.io/xwork', 'https://xyhqt.github.io/xwork/', '未接入监控', '打开'],
+            ['Cloudflare Pages', '主站与新版文字聊天', 'tools.xyh.com.de', 'https://tools.xyh.com.de/chat-lite/', '未接入监控', '打开'],
+            ['GitHub Pages', '备用工具站', 'xyhqt.github.io/xwork', 'https://xyhqt.github.io/xwork/', '未接入监控', '打开'],
             ['Cloudflare Workers', '图片下载接口', new URL(apiOrigin).hostname, `${apiOrigin}/health`, '管理接口已连接', '检查'],
-            ['Cloudflare R2', '聊天图片存储与用量', 'R2 用量控制台', 'https://dash.cloudflare.com/?to=/:account/r2/overview', '未接入监控', '查看用量'],
+            ['Cloudflare R2', '旧版聊天图片存储与用量', 'R2 用量控制台', 'https://dash.cloudflare.com/?to=/:account/r2/overview', '未接入监控', '查看用量'],
             ['Supabase', '账号与统一登录', authURL ? new URL(authURL).hostname : '未配置', `https://supabase.com/dashboard/project/${projectId}/auth/users`, '身份已验证', '控制台'],
-            ['LibreChat', 'R4S 聊天服务', chatURL ? new URL(chatURL).hostname : '未配置', chatURL, '未接入监控', '打开'],
-            ['MongoDB Atlas', '聊天记录', 'LibreChat', 'https://cloud.mongodb.com/', '未接入监控', '控制台'],
+            ['LibreChat', '旧版 R4S 聊天服务', chatURL ? new URL(chatURL).hostname : '未配置', chatURL, '未接入监控', '打开'],
+            ['MongoDB Atlas', '旧版聊天记录', 'LibreChat', 'https://cloud.mongodb.com/', '未接入监控', '控制台'],
             ['OpenAI API', '聊天模型', 'OpenAI', 'https://platform.openai.com/usage', '未接入监控', '控制台'],
             ['ngrok', 'R4S 公网 HTTPS 隧道', 'ngrok', 'https://dashboard.ngrok.com/', '未接入监控', '控制台']
         ];
@@ -172,7 +178,7 @@
         try {
             const result = await api('overview');
             if (version !== generation) return;
-            snapshot = result; render();
+            snapshot = result; render(); ops.refresh();
         } catch (error) { if (!error.stale && version === generation) accessFailure(error); }
         finally { if (version === generation) { loading = false; $('refresh').disabled = !identity || saving; } }
     }
@@ -238,7 +244,7 @@
         if (accepted && version === generation && snapshot) await mutate('settings', { ...values, version: settingsVersion }, '每日下载额度已保存。');
     });
     $('settings-form').addEventListener('input', () => { dirty = true; syncLimits(); });
-    $('refresh').addEventListener('click', async () => { if (saving || loading) return; if (location.hash === '#ai' && snapshot) { await ai.refresh(); return; } if (dirty && !await confirmChange('刷新将放弃尚未保存的额度设置，是否继续？')) return; await loadData(); });
+    $('refresh').addEventListener('click', async () => { if (saving || loading) return; if (location.hash === '#lite' && snapshot) { ops.refresh(); await lite.refresh(); return; } if (location.hash === '#ai' && snapshot) { await ai.refresh(); return; } if (dirty && !await confirmChange('刷新将放弃尚未保存的额度设置，是否继续？')) return; await loadData(); });
     $('gate-action').addEventListener('click', () => { if ($('gate-action').dataset.action === 'retry') loadData(); else window.XworkAuth.open(); });
     document.querySelectorAll('[data-add-user]').forEach(el => el.addEventListener('click', addUser));
     document.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', () => { if (!saving) $(el.dataset.close).close(); }));
@@ -246,7 +252,7 @@
     $('user-search').addEventListener('input', users); $('access-filter').addEventListener('change', users);
     window.addEventListener('hashchange', view);
     window.addEventListener('resize', scrollNavigation);
-    window.addEventListener('beforeunload', event => { if (dirty || images.busy() || ai.busy()) { event.preventDefault(); event.returnValue = ''; } });
+    window.addEventListener('beforeunload', event => { if (dirty || images.busy() || ai.busy() || lite.busy()) { event.preventDefault(); event.returnValue = ''; } });
     function authChanged() {
         const user = window.XworkAuth.getUser(), next = user?.id || '';
         if (next === identity && (snapshot || loading)) return;

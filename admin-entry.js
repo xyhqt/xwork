@@ -15,5 +15,5 @@
         } catch { /* A missing admin service must not interrupt ordinary tools. */ }
     }
     window.addEventListener('xwork-auth-change', refresh);
-    Promise.resolve(window.XworkAuth.ready).then(refresh);
+    if (window.XworkAuth.isSignedIn()) refresh();
 })();

@@ -8,7 +8,7 @@ test('local server serves all entry routes and denies private files and writes',
     const { startServer } = await import('../scripts/dev.js');
     const site = await startServer({ port: 0 });
     t.after(() => site.close());
-    for (const route of ['/', '/admin/', '/chat-authorize.html']) {
+    for (const route of ['/', '/admin/', '/chat-lite/', '/chat-authorize', '/chat-authorize.html']) {
         const response = await fetch(site.url + route);
         assert.equal(response.status, 200);
         assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -59,20 +59,20 @@ test('production build preserves every local entry asset and excludes developmen
     await buildSite(directory);
     const manifest = JSON.parse(await fs.readFile(path.join(directory, 'asset-manifest.json'), 'utf8'));
     const { createHash } = require('node:crypto');
-    for (const file of ['index.html', 'admin/index.html', 'chat-authorize.html']) {
+    for (const file of ['index.html', 'admin/index.html', 'chat-lite/index.html','chat-authorize.html']) {
         const html = await fs.readFile(path.join(directory, file), 'utf8');
         assert.doesNotMatch(html, /__xwork_dev/);
         for (const match of html.matchAll(/\b(?:src|href)=(['"])([^'"]+)\1/g)) {
             const url = match[2];
             if (/^(?:[a-z]+:|\/\/|#)/i.test(url) || !/\.(js|css)(?:\?|$)/.test(url)) continue;
             const [asset, query] = url.split('?');
-            const relative = path.posix.normalize(path.posix.join(path.posix.dirname(file), asset));
+            const relative = path.posix.normalize(asset.startsWith('/') ? asset.slice(1) : path.posix.join(path.posix.dirname(file), asset));
             const digest = createHash('sha256').update(await fs.readFile(path.join(directory, relative))).digest('hex').slice(0, 16);
             assert.equal(query, `v=${digest}`, `${file}: ${asset}`);
             assert.equal(manifest[relative], digest);
         }
     }
-    await fs.access(path.join(directory, 'admin/ai.js'));
+    for (const file of ['admin/ai.js','admin/ops.js','admin/lite.js','chat-lite/documents.js','vendor/chat/pdf.worker.min.mjs','vendor/chat/cmaps/UniGB-UTF16-H.bcmap','vendor/fontawesome-4.7.0.woff2']) await fs.access(path.join(directory,file));
     for (const file of ['.git', '.env', 'deploy', 'scripts', 'tests', 'node_modules', 'package.json', 'AGENTS.md']) {
         await assert.rejects(fs.access(path.join(directory, file)));
     }

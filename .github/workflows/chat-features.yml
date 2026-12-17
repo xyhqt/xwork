@@ -1,7 +1,7 @@
 name: Validate project
 on:
   push:
-    branches-ignore: [main]
+    branches: [dev]
   pull_request:
   workflow_call:
 permissions:
@@ -17,4 +17,14 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Validate scripts, behavior, schema and public build
+        env:
+          CHROME_CHANNEL: chrome
         run: npm run verify
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-site
+          path: _site/
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 3

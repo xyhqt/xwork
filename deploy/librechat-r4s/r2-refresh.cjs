@@ -13,10 +13,17 @@ async function refreshR2MessageResponse(userId, response) {
   ]);
   const ids = [...new Set(refs.map(file => file?.file_id).filter(id => typeof id === 'string'))];
   if (!userId || ids.length === 0) return response;
-  const owned = await db.getFiles({ user: userId, file_id: { $in: ids } });
-  const images = owned.filter(file => file.source === 's3' && file.type?.startsWith('image/'));
-  if (images.length === 0) return response;
-  const fresh = await refreshS3FileUrls(images, db.batchUpdateFiles);
+  let fresh;
+  try {
+    const owned = await db.getFiles({ user: userId, file_id: { $in: ids } });
+    const images = owned.filter(file => file.source === 's3' && file.type?.startsWith('image/'));
+    if (images.length === 0) return response;
+    fresh = await refreshS3FileUrls(images, db.batchUpdateFiles);
+  } catch {
+    // Native authorization already scoped this response. A later history read retries signing.
+    console.warn('[xwork-r2] history image refresh unavailable');
+    return response;
+  }
   const byId = new Map(fresh.map(file => [file.file_id, file]));
   const replace = ref => {
     const file = byId.get(ref?.file_id);

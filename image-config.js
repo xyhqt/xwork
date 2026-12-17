@@ -8,3 +8,8 @@ window.XWORK_AUTH = {
     publishableKey: 'sb_publishable__aQhUHEbVRFe3OnMF8pQdA_zCC1XxYv'
 };
 
+
+// Keep the original endpoint for GitHub Pages and local previews.
+if (window.location?.hostname === 'tools.xyh.com.de') {
+    window.XWORK_IMAGE_API = 'https://api.xyh.com.de';
+}
