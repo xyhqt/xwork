@@ -9,3 +9,7 @@
 ## 聊天服务
 
 R4S 上的 xwork-lite-tunnel 通过 Cloudflare Tunnel 接入 chat.xyh.com.de。xwork-lite-gateway 处理 /v2/chat/，并将旧版图片和 AI 管理请求转发给本机服务。图片 Worker 的 CHAT_ADMIN_URL 使用 https://chat.xyh.com.de。旧版授权、登录与新会话入口均已关闭。保持 xwork-chat-tunnel（ngrok）停用，保留 xwork-lite-tunnel 和 xwork-lite-gateway。
+
+## Pages 默认域名
+
+`functions/_middleware.js` 仅对 `xyh-xwork-tools.pages.dev` 返回 403。主站和预览域名继续执行原有路由。发布时保留项目根目录下的 functions 目录，避免仅上传静态文件导致限制失效。发布后检查主站首页、聊天页、后台和脚本返回 200，主站旧授权地址返回 410，默认域名返回 403。
