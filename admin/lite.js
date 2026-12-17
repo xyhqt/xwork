@@ -408,13 +408,14 @@ window.XworkAdminLite = ({
           (!ids.size ||
             !(await confirmChange(
               {
-                backup: '备份',
-                restore: '从备份恢复',
-                delete: '永久删除并清除备份',
+                backup: '在 R4S 上备份',
+                restore: '从 R4S 副本恢复',
+                delete: '从 R4S 删除',
               }[action] +
                 '选中的 ' +
                 ids.size +
-                ' 个文件？',
+                ' 个文件？' +
+                (action === 'delete' ? '同盘副本会删除，已生成的云盘快照会保留。' : ''),
             )))
         )
           return
@@ -435,8 +436,8 @@ window.XworkAdminLite = ({
       }
       commands.append(
         btn('加载附件', () => execute('list')),
-        btn('备份所选', () => execute('backup')),
-        btn('恢复所选', () => execute('restore')),
+        btn('本机备份', () => execute('backup')),
+        btn('本机恢复', () => execute('restore')),
         btn('删除所选', () => execute('delete')),
       )
       if (info.offset)
@@ -454,7 +455,7 @@ window.XworkAdminLite = ({
             ' · ' +
             Math.ceil(f.size / 1024) +
             ' KB' +
-            (f.backup ? ' · 已备份' : ''),
+            (f.backup ? ' · 已本机备份' : ''),
           false,
         )
         c.box.onchange = () =>
@@ -472,7 +473,7 @@ window.XworkAdminLite = ({
         ),
         node(
           'p',
-          '备份保存在 R4S 同一磁盘，不能防止磁盘损坏。已备份 ' +
+          '这里仅管理 R4S 同盘副本，不包含阿里云盘快照。已本机备份 ' +
             (stats.saved || 0) +
             ' 个。',
           'muted',

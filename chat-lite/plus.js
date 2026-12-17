@@ -820,7 +820,7 @@ function createExtras() {
       action('删除所选', async () => {
         if (
           !selected.size ||
-          !confirm('永久删除所选文件及服务器备份？历史消息中的文件将无法下载。')
+          !confirm('删除所选文件和 R4S 上的副本？历史消息将无法下载它们，已生成的云盘快照会保留。')
         )
           return
         await api({ action: 'delete', ids: [...selected].map((x) => x.id) })
@@ -945,7 +945,7 @@ function createExtras() {
         '每条最多 100 个文件，共 50 MB。图片可提问，PDF 和新版 Office 文件读取文字。音频、压缩包和旧版 Office 文件仅保存。' +
           (temporary
             ? '临时对话不保存文件。'
-            : '普通附件在发送时保存到我的文件。'),
+            : '普通附件发送后存入我的文件，可加密备份到阿里云盘。'),
       ),
       toggle('本对话持续联网', 'always'),
       toggle('自动识别生图、改图和联网请求', 'auto'),
