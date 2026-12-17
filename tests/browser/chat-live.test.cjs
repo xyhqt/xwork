@@ -166,6 +166,10 @@ async function fixture(t, signed = true, options = {}) {
           '\n',
       })
     }
+    if (p === '/v2/chat/timing') {
+      state.timing = req.postDataJSON()
+      return route.fulfill({ status: 204, headers })
+    }
     if (p === '/v2/chat/stream') {
       state.body = req.postDataJSON()
       if (state.hang) return
@@ -179,7 +183,7 @@ async function fixture(t, signed = true, options = {}) {
         headers,
         contentType: 'application/x-ndjson',
         body: [
-          { type: 'accepted', prep: 1 },
+          { type: 'accepted', prep: 1, timing: state.measure },
           ...(state.body.web
             ? [
                 { type: 'searching' },
@@ -197,6 +201,9 @@ async function fixture(t, signed = true, options = {}) {
             text: state.long ? '好'.repeat(11000) : state.answer || 'OK',
             first: 10,
           },
+          ...(state.measure
+            ? Array(300).fill({ type: 'delta', text: 'x' })
+            : []),
           ...(state.long ? [{ type: 'error', code: 'output_limit' }] : []),
           { type: 'done' },
         ]
@@ -1420,3 +1427,48 @@ for (const width of [390, 1366])
       assert.equal(state.saved, undefined)
     },
   )
+test('preparation reads only local bytes before send and reuses them exactly once', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  await page.evaluate(() => {
+    window.reads = 0
+    const read = Blob.prototype.text
+    Blob.prototype.text = function () {
+      window.reads++
+      return read.call(this)
+    }
+  })
+  await addSelection(page, sampleDocs(2))
+  await page.waitForFunction(() => window.reads === 2)
+  assert.ok(!state.requests.includes('/v2/chat/upload'))
+  assert.ok(!state.requests.includes('/v2/chat/stream'))
+  await submit('阅读')
+  await complete(page)
+  assert.equal(await page.evaluate(() => window.reads), 2)
+  assert.equal(state.body.parts.length, 2)
+})
+test('stream updates are batched and anonymous timings follow a completed reply', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  state.measure = true
+  await page.evaluate(() => {
+    window.appendCount = 0
+    const write = CharacterData.prototype.appendData
+    CharacterData.prototype.appendData = function (s) {
+      window.appendCount++
+      return write.call(this, s)
+    }
+  })
+  await submit('私有输入')
+  await complete(page)
+  const text = await page.locator('#thread article').last().innerText()
+  assert.match(text, /OKx{300}/)
+  assert.ok((await page.evaluate(() => window.appendCount)) < 30)
+  await page.waitForTimeout(650)
+  assert.deepEqual(Object.keys(state.timing).sort(), [
+    'arrival',
+    'id',
+    'paint',
+    'prepare',
+  ])
+  assert.ok(state.timing.paint >= state.timing.arrival)
+  assert.equal(state.timing.id, state.body.id)
+})

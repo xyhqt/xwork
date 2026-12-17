@@ -277,6 +277,7 @@ function createExtras() {
     hideRetry()
     pinnedFiles = []
     pinBar.hidden = true
+    discardWarmup()
     lastParts = null
     files = []
     tempFiles.clear()
@@ -329,6 +330,7 @@ function createExtras() {
           (stored(f.name) ? '仅保存 · ' : '') + f.name + ' ×',
           () => {
             files = files.filter((x) => x !== f)
+            warmFiles()
             paintFiles()
           },
         )
@@ -364,6 +366,7 @@ function createExtras() {
     if (temporary && items.some((f) => stored(f.name)))
       return toast('临时聊天不保存附件，请选图片或可解析文档')
     files = next
+    warmFiles()
     paintFiles()
     close()
     page()
@@ -576,16 +579,64 @@ function createExtras() {
     }
     refreshFiles()
   }
+  // Warm one local batch at a time. Nothing is uploaded or saved here.
+  let upcoming
+  function discardWarmup() {
+    if (!upcoming) return
+    clearTimeout(upcoming.timer)
+    upcoming.controller.abort()
+    upcoming = null
+  }
+  function warmFiles() {
+    discardWarmup()
+    if (
+      !files.length ||
+      storageOnly() ||
+      files.some((f) => !f.file) ||
+      files.reduce((n, f) => n + f.size, 0) > 16 * 1024 * 1024
+    )
+      return
+    const batch = files,
+      controller = new AbortController()
+    const job = (upcoming = { batch, controller, epoch: sessionEpoch })
+    job.timer = setTimeout(() => {
+      if (job !== upcoming || job.epoch !== sessionEpoch || files !== batch)
+        return
+      job.promise = import('./documents.js?v=3')
+        .then((docs) =>
+          docs.extract(
+            batch.map((f) => f.file),
+            controller.signal,
+          ),
+        )
+        .catch(() => null)
+    }, 180)
+  }
   async function prepare(batch, signal, ephemeral) {
-    const docs = await import('./documents.js?v=2')
-    const originals = []
+    const epoch = sessionEpoch
+    const warm = upcoming
     let parts
-    if (lastParts && refsKey(lastParts.batch) === refsKey(batch))
+    if (warm?.batch === batch && warm.epoch === epoch && warm.promise) {
+      const stop = () => warm.controller.abort()
+      signal.addEventListener('abort', stop, { once: true })
+      try {
+        parts = await warm.promise
+      } finally {
+        signal.removeEventListener('abort', stop)
+      }
+    }
+    if (warm === upcoming) discardWarmup()
+    signal.throwIfAborted()
+    if (epoch !== sessionEpoch) throw Error('账号已更换')
+    if (!parts && lastParts && refsKey(lastParts.batch) === refsKey(batch))
       parts = lastParts.parts
-    else {
+    if (!parts) {
+      const docs = await import('./documents.js?v=3')
+      const originals = []
       for (const f of batch) originals.push(await materialize(f, signal))
       parts = await docs.extract(originals, signal)
     }
+    if (epoch !== sessionEpoch) throw Error('账号已更换')
     signal.throwIfAborted()
     if (ephemeral)
       for (const f of batch)
@@ -820,7 +871,9 @@ function createExtras() {
       action('删除所选', async () => {
         if (
           !selected.size ||
-          !confirm('删除所选文件和 R4S 上的副本？历史消息将无法下载它们，已生成的云盘快照会保留。')
+          !confirm(
+            '删除所选文件和 R4S 上的副本？历史消息将无法下载它们，已生成的云盘快照会保留。',
+          )
         )
           return
         await api({ action: 'delete', ids: [...selected].map((x) => x.id) })

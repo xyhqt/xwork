@@ -30,3 +30,8 @@ dialog{width:min(480px,calc(100% - 32px));max-height:calc(100dvh - 40px);overflo
 #ops-panel .ops-backup{background:var(--blue);color:white;border-color:var(--blue)}
 @media(max-width:650px){.ops-row #ops-snapshot{flex-basis:100%;order:-1}.ops-row:has(#ops-snapshot) button{flex:1;padding:4px 6px;white-space:nowrap}}
 @media(max-width:380px){.ops-row:has(#ops-snapshot) button{font-size:13px}.ops-row h2{font-size:15px}#ops-panel .ops-row{gap:4px}}
+
+.ops-latency strong{display:block;overflow-wrap:anywhere;color:var(--ink);margin-top:16px}
+.ops-latency dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:8px}
+.ops-latency dl div{background:var(--soft);padding:10px;border-radius:6px}
+.ops-latency dd{margin:4px 0 0;color:var(--ink);font-size:15px;font-variant-numeric:tabular-nums}

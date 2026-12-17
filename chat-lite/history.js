@@ -160,6 +160,22 @@ window.createHistory = function createHistory(owner, ui) {
         // A sibling tab may have acknowledged this same version since render.
         if (additions && actual) {
           row.base = actual.base
+          // Only send a suffix when the entire acknowledged prefix still
+          // matches. Edits, image insertions and repaired handles can change it.
+          const count = actual.dirty ? actual.prefix : actual.messages.length
+          row.prefix =
+            actual.base &&
+            count > 0 &&
+            !row.removed &&
+            row.messages.length >= count &&
+            actual.messages
+              .slice(0, count)
+              .every(
+                ([k, v], i) =>
+                  row.messages[i][0] === k && row.messages[i][1] === v,
+              )
+              ? count
+              : 0
           row.parents = actual.dirty
             ? [...(actual.parents || []), actual.version].slice(-32)
             : []
@@ -281,7 +297,7 @@ window.createHistory = function createHistory(owner, ui) {
     )
       throw Error('paused')
   }
-  async function cloud(params, method = 'GET', body) {
+  async function cloud(params, method = 'GET', body, delta = false) {
     check()
     const token = await window.XworkAuth.getToken()
     check()
@@ -294,7 +310,10 @@ window.createHistory = function createHistory(owner, ui) {
     stop.signal.addEventListener('abort', cancel, { once: true })
     try {
       const r = await fetch(
-        config.url + '/rest/v1/xwork_chat_history?' + query,
+        config.url +
+          (delta
+            ? '/rest/v1/rpc/xwork_append_history'
+            : '/rest/v1/xwork_chat_history?' + query),
         {
           method,
           body: body ? JSON.stringify(body) : undefined,
@@ -309,6 +328,7 @@ window.createHistory = function createHistory(owner, ui) {
           },
         },
       )
+      if (delta && r.status === 404) return undefined
       if (r.status === 409 && method === 'POST') return []
       if (body && !body.removed && r.status === 413) return null
       if (body && !body.removed && r.status === 400) {
@@ -338,6 +358,7 @@ window.createHistory = function createHistory(owner, ui) {
         {
           ...current,
           base: row.version,
+          prefix: 0,
           dirty: current.version !== row.version,
           parents: index < 0 ? [] : parents.slice(index + 1),
           added:
@@ -370,18 +391,42 @@ window.createHistory = function createHistory(owner, ui) {
     // inserts one space after each comma between pairs and inside each pair.
     const separators = Math.max(0, 2 * messages.length - 1)
     const bytes = new TextEncoder().encode(JSON.stringify(messages)).length
-    if (bytes + separators > 1048576) {
+    if (bytes + separators > 8388608) {
       oversized.add(row)
       return
     }
     const payload = { version, edited_ms, pinned, removed, messages }
-    const result = base
-      ? await cloud(
-          { id: 'eq.' + id, version: 'eq.' + base, select: 'version' },
-          'PATCH',
-          payload,
-        )
-      : await cloud({ select: 'version' }, 'POST', { owner_id, id, ...payload })
+    let result
+    if (base && !removed && row.prefix > 0 && row.prefix <= messages.length) {
+      result = await cloud(
+        {},
+        'POST',
+        {
+          p_id: id,
+          p_base: base,
+          p_next: version,
+          p_count: row.prefix,
+          p_edited: edited_ms,
+          p_pinned: pinned,
+          p_tail: messages.slice(row.prefix),
+        },
+        true,
+      )
+    }
+    // During a rolling deploy an older database may not expose the RPC.
+    // Never fall back on a version conflict or an uncertain network result.
+    if (result === undefined)
+      result = base
+        ? await cloud(
+            { id: 'eq.' + id, version: 'eq.' + base, select: 'version' },
+            'PATCH',
+            payload,
+          )
+        : await cloud({ select: 'version' }, 'POST', {
+            owner_id,
+            id,
+            ...payload,
+          })
     if (result === null) oversized.add(row)
     else if (result[0]?.version === version) await ack(row)
     else changed = true
@@ -406,6 +451,7 @@ window.createHistory = function createHistory(owner, ui) {
         const next = {
           ...row,
           messages,
+          prefix: 0,
           dirty: true,
           version: newID(),
           parents: row.dirty
@@ -463,7 +509,7 @@ window.createHistory = function createHistory(owner, ui) {
         }
       }
     } else if (prior?.dirty && !row.removed) {
-      await commit({ ...prior, base: row.version }, prior.version)
+      await commit({ ...prior, base: row.version, prefix: 0 }, prior.version)
       return
     }
     const clean = { ...row, dirty: false, base: row.version }

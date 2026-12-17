@@ -1245,6 +1245,26 @@ async function send(replaces, retryId) {
     ended = false,
     label = '',
     code
+  // The first piece is rendered immediately. Coalesce later scroll and DOM
+  // writes without delaying the transcript, error recovery, or the final text.
+  let frame = 0,
+    pendingText = '',
+    timing = false,
+    preparedAt,
+    visibleAt,
+    reportToken,
+    replyNode
+  const flushText = () => {
+    frame = 0
+    if (turn !== run || !pendingText) return
+    const content = pendingText
+    pendingText = ''
+    const thread = $('#thread')
+    if (!replyNode?.isConnected) return
+    const follow = nearEnd(thread)
+    replyNode.appendData(content)
+    if (follow) thread.scrollTop = thread.scrollHeight
+  }
   try {
     const headers = { 'Content-Type': 'application/json' }
     if (live) {
@@ -1276,6 +1296,8 @@ async function send(replaces, retryId) {
       ctrl.abort()
     }, 315000)
     dispatched = true
+    preparedAt = Math.round(performance.now() - start)
+    reportToken = headers.Authorization
     const res = await fetch(gateway + '/v2/chat/stream', {
       method: 'POST',
       headers,
@@ -1320,6 +1342,8 @@ async function send(replaces, retryId) {
         }
         if (ev.type === 'accepted') {
           prep = ev.prep
+          timing =
+            !!ev.timing && live && !probe && !ephemeral && !document.hidden
           state(true, '正在等待 ' + model + '…')
         }
         if (ev.type === 'delta') {
@@ -1332,6 +1356,14 @@ async function send(replaces, retryId) {
             msgs.push(assistant)
             render(true, true)
             state(true, '正在回复…')
+            replyNode = $('#thread').lastChild.lastChild
+            if (timing)
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                  if (turn === run && !document.hidden)
+                    visibleAt = Math.round(performance.now() - start)
+                }),
+              )
             if (live && !probe) continue
             const stats = $('#stats')
             stats.hidden = false
@@ -1362,10 +1394,8 @@ async function send(replaces, retryId) {
             })
           } else {
             assistant[1] += ev.text
-            const thread = $('#thread')
-            const follow = nearEnd(thread)
-            thread.lastChild.lastChild.appendData(ev.text)
-            if (follow) thread.scrollTop = thread.scrollHeight
+            pendingText += ev.text
+            if (!frame) frame = requestAnimationFrame(flushText)
           }
         }
         if (ev.type === 'done') ended = true
@@ -1413,6 +1443,38 @@ async function send(replaces, retryId) {
     clearTimeout(timer)
     reader?.releaseLock()
     untrack?.()
+    if (frame) cancelAnimationFrame(frame)
+    flushText()
+    if (timing && reportToken && first != null && ended) {
+      const account = owner,
+        revision = sessionEpoch
+      setTimeout(() => {
+        if (
+          !visibleAt ||
+          account !== owner ||
+          revision !== sessionEpoch ||
+          busy
+        )
+          return
+        fetch(gateway + '/v2/chat/timing', {
+          method: 'POST',
+          headers: {
+            Authorization: reportToken,
+            'Content-Type': 'application/json',
+          },
+          credentials: 'omit',
+          priority: 'low',
+          redirect: 'error',
+          signal: timeoutSignal(4000),
+          body: JSON.stringify({
+            id: input.id,
+            prepare: preparedAt,
+            arrival: first,
+            paint: visibleAt,
+          }),
+        }).catch(() => {})
+      }, 350)
+    }
     if (turn === run) {
       submitting = undefined
       const resumable = assistant && !ended && !stoppedByUser

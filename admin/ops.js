@@ -8,6 +8,9 @@ window.XworkOperations = ({
 }) => {
   const el = (id) => document.getElementById('ops-' + id)
   const messages = {
+    upstream: '近 15 分钟至少 10 次请求，失败率达到 30%，请检查模型和联网服务',
+    copies: 'R4S 留有包含明文密钥的隔离恢复副本，请在核验后清理',
+    verify: '超过 100 天没有成功校验快照，请检查季度恢复任务',
     monitor: '巡检已中断，请检查 R4S 定时任务',
     gateway: '聊天网关连续两次检查失败',
     disk: 'R4S 剩余空间低于 15% 或 2 GB，请清理磁盘',
@@ -259,7 +262,58 @@ window.XworkOperations = ({
       })
       notes.append(b)
     }
-    const opened = panel.querySelector('details')?.open
+    const perf = node('details', null, 'ops-latency')
+    perf.open = !!panel.querySelector('.ops-latency')?.open
+    const samples = s.latency || []
+    const count = samples.reduce((sum, v) => sum + v.count, 0)
+    perf.append(
+      node(
+        'summary',
+        '聊天响应速度 · ' + (count ? count + ' 次请求' : '等待实际请求'),
+      ),
+    )
+    perf.append(
+      node(
+        'p',
+        '网关重启后最近 24 小时，最多 512 次。耗时按中位数和第 95 百分位显示，单位为秒。浏览器首字为估计值，仅统计成功回传的样本。',
+        'muted',
+      ),
+    )
+    const pair = (d) =>
+      d ? (d.p50 / 1000).toFixed(2) + ' / ' + (d.p95 / 1000).toFixed(2) : '—'
+    for (const group of samples) {
+      const mode = { text: '文字', file: '附件', search: '联网' }[group.kind]
+      const title = node('strong', group.model + ' · ' + mode)
+      const line = node(
+        'p',
+        group.count +
+          ' 次 · 失败 ' +
+          group.failures +
+          ' 次（含超时 ' +
+          group.timeouts +
+          ' 次） · 首字显示 ' +
+          (group.paint?.n || 0) +
+          ' 个样本',
+        'muted',
+      )
+      const stats = node('dl')
+      for (const [key, label] of Object.entries({
+        prepare: '发送准备',
+        gateway: '网关准备',
+        search: '搜索',
+        modelFirst: '模型首段',
+        arrival: '首段到达',
+        paint: '首字显示',
+        total: '网关总耗时',
+      })) {
+        if (key === 'search' && group.kind !== 'search') continue
+        const entry = node('div')
+        entry.append(node('dt', label), node('dd', pair(group[key])))
+        stats.append(entry)
+      }
+      perf.append(title, line, stats)
+    }
+    const opened = panel.querySelector('details:not(.ops-latency)')?.open
     extra.open = !!opened
     panel.replaceChildren(
       head,
@@ -267,6 +321,7 @@ window.XworkOperations = ({
       controls,
       ...(text ? [node('p', text, 'ops-result')] : []),
       notes,
+      perf,
       extra,
     )
   }

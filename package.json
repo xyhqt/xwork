@@ -2,10 +2,28 @@
   "name": "xwork-frontend",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
-    "vendor:auth": "node scripts/vendor-auth.js"
+    "dev": "npm run parsers && npm run build:css && node scripts/dev.js",
+    "preview": "node scripts/dev.js --preview",
+    "vendor:auth": "node scripts/vendor-auth.js",
+    "build:css": "tailwindcss --input styles/tailwind.css --output vendor/tailwind-3.4.17.min.css --minify",
+    "build": "npm run parsers && npm run vendor:auth && npm run build:css && node scripts/build.js",
+    "check": "node scripts/check.js",
+    "test": "node --test tests/*.test.cjs deploy/librechat-r4s/*.test.cjs",
+    "validate:chat": "node deploy/librechat-r4s/validate-chat-features.cjs",
+    "verify": "npm run check && npm run build && npm test && npm run validate:chat && npm run test:browser",
+    "parsers": "sh chat-lite/parsers/install.sh",
+    "test:browser": "node --test --test-concurrency=1 tests/browser/*.test.cjs"
   },
   "devDependencies": {
-    "@supabase/supabase-js": "2.120.0"
+    "@supabase/supabase-js": "2.120.0",
+    "dotenv": "16.6.1",
+    "js-yaml": "4.3.2",
+    "librechat-data-provider": "0.8.531",
+    "playwright": "1.56.1",
+    "tailwindcss": "3.4.17"
   }
 }

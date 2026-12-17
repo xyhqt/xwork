@@ -33,7 +33,8 @@ async function fixture(t, initial = null) {
       u = new URL(req.url()),
       method = req.method()
     if (u.hostname === 'wkwnfzspbwvjieqojhhg.supabase.co') {
-      assert.equal(u.pathname, '/rest/v1/xwork_chat_history')
+      const rpc=u.pathname==='/rest/v1/rpc/xwork_append_history'
+      if(!rpc)assert.equal(u.pathname, '/rest/v1/xwork_chat_history')
       if (mock.fail) return r.abort()
       const headers = {
         'access-control-allow-origin': '*',
@@ -64,6 +65,15 @@ async function fixture(t, initial = null) {
         )
       }
       const body = req.postDataJSON()
+      if(rpc){
+        if(mock.noRPC)return result({},404)
+        mock.delta=body
+        mock.posts++
+        const k=owner+'/'+body.p_id,prior=mock.rows.get(k)
+        if(!prior||prior.removed||prior.version!==body.p_base||prior.messages.length!==body.p_count)return result([])
+        mock.rows.set(k,{...prior,edited_ms:body.p_edited,version:body.p_next,pinned:body.p_pinned,messages:prior.messages.concat(body.p_tail)})
+        return result([{version:body.p_next}])
+      }
       mock.posts++
       if (mock.reject && !body.removed)
         return result({ code: '23514' }, mock.reject)
@@ -228,9 +238,12 @@ test('remote pull, divergent edits fork and stale copies cannot resurrect deleti
 test('over-limit UTF-8 history stays local without blocking other uploads or downloads', async (t) => {
   const { p, mock, send, synced } = await fixture(t, 'A')
   mock.reply = '中'.repeat(350000) + 'OK'
+  mock.reject=413
   await send('长对话')
   await p.getByText('仅本机 · 长对话').waitFor()
-  assert.equal(mock.posts, 0)
+  assert.equal(mock.posts, 1)
+  mock.reject=0
+  mock.posts=0
   mock.reply = 'OK'
   const id = crypto.randomUUID()
   mock.rows.set('A/' + id, {
@@ -242,8 +255,11 @@ test('over-limit UTF-8 history stays local without blocking other uploads or dow
   await p.locator('#books').getByText('远程对话').waitFor()
   assert.equal(mock.posts, 1)
   assert.ok([...mock.rows.values()].some(row => row.messages[0][1] === '普通对话'))
+  mock.reject=413
   await p.reload()
   await p.getByText('仅本机 · 长对话').waitFor()
+  mock.reject=0
+  mock.posts=1
   await p.getByLabel('删除对话 仅本机 · 长对话').click()
   await synced()
   assert.equal(mock.posts, 2)
@@ -432,4 +448,23 @@ test('20 changed conversations load in two batches and unchanged ones need no de
   )
   await synced()
   assert.equal(mock.read, 4)
+})
+
+test('over one MiB syncs and subsequent turns upload only the suffix, with fallback for old schema',async t=>{
+ const {p,mock,send,synced}=await fixture(t,'A')
+ mock.reply='中'.repeat(350000)+'OK'
+ await send('长会话');await synced()
+ assert.equal(mock.rows.size,1)
+ mock.reply='OK'
+ await send('继续');await synced()
+ assert.equal(mock.delta.p_count,2)
+ assert.equal(mock.delta.p_tail.length,2)
+ assert.equal(mock.delta.p_tail[0][1],'继续')
+ assert.ok(JSON.stringify(mock.delta).length<500)
+ mock.noRPC=true
+ await send('回退');await synced()
+ assert.equal([...mock.rows.values()][0].messages.length,6)
+ await p.reload()
+ await p.locator('#books').getByText('长会话').click()
+ assert.equal(await p.locator('article').count(),6)
 })

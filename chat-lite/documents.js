@@ -98,7 +98,7 @@ async function office(file) {
   }
   return out
 }
-async function pdf(file) {
+async function pdf(file, signal) {
   const pdfjs = await import(lib + 'pdf.min.mjs')
   pdfjs.GlobalWorkerOptions.workerSrc = lib + 'pdf.worker.min.mjs'
   const task = pdfjs.getDocument({
@@ -115,6 +115,7 @@ async function pdf(file) {
   try {
     const doc = await task.promise
     for (let i = 1; i <= doc.numPages; i++) {
+      signal.throwIfAborted()
       const page = await doc.getPage(i)
       const text = (await page.getTextContent()).items
         .map((t) => t.str)
@@ -150,7 +151,7 @@ export async function extract(files, signal) {
     } else {
       let data
       if (['docx', 'pptx', 'xlsx'].includes(ext)) data = await office(f)
-      else if (ext === 'pdf') data = await pdf(f)
+      else if (ext === 'pdf') data = await pdf(f, signal)
       else if (
         /^(txt|md|csv|tsv|json|xml|html?|log|css|js|ts|py|rtf)$/.test(ext)
       )
