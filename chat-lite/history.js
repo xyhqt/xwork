@@ -15,7 +15,9 @@ window.createHistory = function createHistory(owner, ui) {
       pending.add(data)
       refreshLocal()
     }
-  } catch { /* Focus and cloud sync also reconcile the active thread. */ }
+  } catch {
+    /* Focus and cloud sync also reconcile the active thread. */
+  }
   // A replacement row (including a deletion) gets a fresh upload attempt.
   const oversized = new WeakSet()
   const newID = () => crypto.randomUUID()
@@ -29,7 +31,8 @@ window.createHistory = function createHistory(owner, ui) {
   const outbox = []
   let writeFailed = false
   const notify = (text) => {
-    if (!aborted()) ui.status(writeFailed ? '本机写入失败 · 请勿关闭页面，点击重试' : text)
+    if (!aborted())
+      ui.status(writeFailed ? '本机写入失败 · 请勿关闭页面，点击重试' : text)
   }
   const show = () => {
     if (aborted()) return
@@ -127,7 +130,9 @@ window.createHistory = function createHistory(owner, ui) {
         const before = items.get(id)
         let row
         await transaction('readonly', (store) => {
-          store.get(id).onsuccess = (e) => { row = e.target.result }
+          store.get(id).onsuccess = (e) => {
+            row = e.target.result
+          }
         })
         if (aborted() || !valid(row) || before !== items.get(id)) continue
         if (ui.busy()) {
@@ -163,8 +168,9 @@ window.createHistory = function createHistory(owner, ui) {
         // finish before or after a later text turn. Never send tags to Supabase.
         if (additions && !local && !row.removed) {
           let i = 0
-          row.added = row.messages.map(m =>
-            additions.has(m) ? row.version : actual?.added?.[i++] ?? null)
+          row.added = row.messages.map((m) =>
+            additions.has(m) ? row.version : (actual?.added?.[i++] ?? null),
+          )
         }
         if (fork) store.add(fork)
         store.put(row)
@@ -207,48 +213,55 @@ window.createHistory = function createHistory(owner, ui) {
     flush()
   }
   function flush() {
-    writes = writes.then(async () => {
-      if (!outbox.length) return
-      await ready
-      while (outbox.length) {
-        let { snapshot, expected, appended, legacy } = outbox[0]
-        const prior = items.get(snapshot.id)
-        // Older callers did not pass the version displayed by the editor.
-        if (legacy && !prior?.removed) expected = prior?.version
-        const row = {
-          ...snapshot,
-          owner_id: owner,
-          edited_ms: Date.now(),
-          base: prior?.base ?? null,
-          dirty: !local,
-        }
-        if (!valid(row)) throw Error('format')
-        // Use the version the editor actually displayed, not a newer cache entry.
-        if (!(await commit(row, expected, new Set(appended)))) {
-          const latest = items.get(row.id)
-          if (row.removed) {
-            if (latest && !latest.removed && !aborted()) ui.staleDelete?.()
-          } else if (latest?.removed && !appended.length) {
-            if (!aborted()) ui.received(latest)
-          } else {
-            const fork = {
-              ...row, id: newID(), base: null,
-              messages: latest?.removed ? appended : row.messages,
-            }
-            await commit(fork, undefined)
-            if (!aborted()) ui.fork(row, fork, latest?.removed)
+    writes = writes
+      .then(async () => {
+        if (!outbox.length) return
+        await ready
+        while (outbox.length) {
+          let { snapshot, expected, appended, legacy } = outbox[0]
+          const prior = items.get(snapshot.id)
+          // Older callers did not pass the version displayed by the editor.
+          if (legacy && !prior?.removed) expected = prior?.version
+          const row = {
+            ...snapshot,
+            owner_id: owner,
+            edited_ms: Date.now(),
+            base: prior?.base ?? null,
+            dirty: !local,
           }
+          if (!valid(row)) throw Error('format')
+          // Use the version the editor actually displayed, not a newer cache entry.
+          if (!(await commit(row, expected, new Set(appended)))) {
+            const latest = items.get(row.id)
+            if (row.removed) {
+              if (latest && !latest.removed && !aborted()) ui.staleDelete?.()
+            } else if (
+              latest?.removed &&
+              !appended.some(([k]) => k !== '设置')
+            ) {
+              if (!aborted()) ui.received(latest)
+            } else {
+              const fork = {
+                ...row,
+                id: newID(),
+                base: null,
+                messages: latest?.removed ? appended : row.messages,
+              }
+              await commit(fork, undefined)
+              if (!aborted()) ui.fork(row, fork, latest?.removed)
+            }
+          }
+          outbox.shift()
         }
-        outbox.shift()
-      }
-      writeFailed = false
-      notify(local ? '已存本机 · 登录后同步新对话' : '已存本机 · 待同步')
-      schedule(700)
-    }).catch(() => {
-      writeFailed = true
-      notify()
-      schedule(5000)
-    })
+        writeFailed = false
+        notify(local ? '已存本机 · 登录后同步新对话' : '已存本机 · 待同步')
+        schedule(700)
+      })
+      .catch(() => {
+        writeFailed = true
+        notify()
+        schedule(5000)
+      })
     return writes
   }
   function schedule(ms) {
@@ -261,7 +274,11 @@ window.createHistory = function createHistory(owner, ui) {
     timer = setTimeout(sync, ms)
   }
   function check(allowBusy = false) {
-    if (aborted() || window.XworkAuth?.getUser()?.id !== owner || (!allowBusy && ui.busy()))
+    if (
+      aborted() ||
+      window.XworkAuth?.getUser()?.id !== owner ||
+      (!allowBusy && ui.busy())
+    )
       throw Error('paused')
   }
   async function cloud(params, method = 'GET', body) {
@@ -276,19 +293,22 @@ window.createHistory = function createHistory(owner, ui) {
     const timer = setTimeout(cancel, 10000)
     stop.signal.addEventListener('abort', cancel, { once: true })
     try {
-      const r = await fetch(config.url + '/rest/v1/xwork_chat_history?' + query, {
-        method,
-        body: body ? JSON.stringify(body) : undefined,
-        priority: 'low',
-        redirect: 'error',
-        signal: request.signal,
-        headers: {
-          apikey: config.publishableKey,
-          Authorization: 'Bearer ' + token,
-          'Content-Type': 'application/json',
-          ...(body ? { Prefer: 'return=representation' } : {}),
+      const r = await fetch(
+        config.url + '/rest/v1/xwork_chat_history?' + query,
+        {
+          method,
+          body: body ? JSON.stringify(body) : undefined,
+          priority: 'low',
+          redirect: 'error',
+          signal: request.signal,
+          headers: {
+            apikey: config.publishableKey,
+            Authorization: 'Bearer ' + token,
+            'Content-Type': 'application/json',
+            ...(body ? { Prefer: 'return=representation' } : {}),
+          },
         },
-      })
+      )
       if (r.status === 409 && method === 'POST') return []
       if (body && !body.removed && r.status === 413) return null
       if (body && !body.removed && r.status === 400) {
@@ -316,10 +336,18 @@ window.createHistory = function createHistory(owner, ui) {
       if (current.version !== row.version && index < 0) return
       await commit(
         {
-          ...current, base: row.version, dirty: current.version !== row.version,
+          ...current,
+          base: row.version,
+          dirty: current.version !== row.version,
           parents: index < 0 ? [] : parents.slice(index + 1),
-          added: index < 0 ? undefined : current.added?.map(tag =>
-            tag === current.version || parents.indexOf(tag) > index ? tag : null),
+          added:
+            index < 0
+              ? undefined
+              : current.added?.map((tag) =>
+                  tag === current.version || parents.indexOf(tag) > index
+                    ? tag
+                    : null,
+                ),
         },
         current.version,
       )
@@ -387,10 +415,16 @@ window.createHistory = function createHistory(owner, ui) {
       const messages = row.removed
         ? prior.messages.filter((_, i) => prior.added?.[i])
         : prior.messages
-      if (messages.length) {
+      if (messages.some(([k]) => k !== '设置')) {
         fork = {
-          ...prior, id: newID(), version: newID(), base: null, parents: [],
-          added: undefined, messages, pinned: row.removed ? false : prior.pinned,
+          ...prior,
+          id: newID(),
+          version: newID(),
+          base: null,
+          parents: [],
+          added: undefined,
+          messages,
+          pinned: row.removed ? false : prior.pinned,
         }
       }
     } else if (prior?.dirty && !row.removed) {
@@ -452,13 +486,16 @@ window.createHistory = function createHistory(owner, ui) {
         after = page.at(-1).id
       }
       const rows = [...items.values()]
-      changed = pending.size > 0 || rows.some((r) => r.dirty && !oversized.has(r))
+      changed =
+        pending.size > 0 || rows.some((r) => r.dirty && !oversized.has(r))
       const skipped = rows.filter((r) => oversized.has(r)).length
       retry = 3000
       notify(
         skipped
           ? skipped + ' 段对话超限，仅存本机'
-          : changed ? '已存本机 · 待同步' : '云端已同步',
+          : changed
+            ? '已存本机 · 待同步'
+            : '云端已同步',
       )
     } catch (error) {
       changed = error.message === 'paused'

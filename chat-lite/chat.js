@@ -29,13 +29,17 @@ all('[data-i]').forEach((b) =>
 )
 // An edge may serve the previous document with the current scripts during a rollout.
 if (!$('#image-recovery')) {
-  $('#entry').insertAdjacentHTML('afterbegin',
+  $('#entry').insertAdjacentHTML(
+    'afterbegin',
     '<div id="image-recovery" hidden><button class="asset-action" id="retry-image"></button>' +
-    '<button id="dismiss-image" aria-label="放弃图片重试">×</button></div>')
+      '<button id="dismiss-image" aria-label="放弃图片重试">×</button></div>',
+  )
 }
 if (!$('#reauth')) {
-  $('#actions').insertAdjacentHTML('beforebegin',
-    '<button id="reauth" class="asset-action" hidden>重新登录</button>')
+  $('#actions').insertAdjacentHTML(
+    'beforebegin',
+    '<button id="reauth" class="asset-action" hidden>重新登录</button>',
+  )
 }
 let run = 0,
   notice,
@@ -69,7 +73,7 @@ if (live) {
 }
 function warm() {
   if (!live || owner === 'guest') return
-  return checking ??= loadModels(sessionEpoch)
+  return (checking ??= loadModels(sessionEpoch))
 }
 async function loadModels(epoch) {
   lastCheck = Date.now()
@@ -100,7 +104,12 @@ async function loadModels(epoch) {
     const select = $('#model'),
       old = select.value
     $('#reauth').hidden = true
-    select.replaceChildren(...data.models.map((m) => new Option(m, m)))
+    extra?.configure(data)
+    select.replaceChildren(
+      ...data.models.map(
+        (m) => new Option(data.catalog?.find((x) => x.id === m)?.label || m, m),
+      ),
+    )
     select.value =
       (modelPicked || (configured && busy)) && data.models.includes(old)
         ? old
@@ -130,6 +139,18 @@ if (probe) {
   $('#account-bar').hidden = true
 }
 function toast(s) {
+  const sheet = $('dialog.sheet[open]')
+  if (sheet) {
+    let n = sheet.querySelector('.inline-notice')
+    if (!n) {
+      n = document.createElement('p')
+      n.className = 'inline-notice'
+      sheet.prepend(n)
+    }
+    n.textContent = s
+    setTimeout(() => n.remove(), 4000)
+    return
+  }
   clearTimeout(notice)
   $('#toast').hidden = false
   $('#toast').textContent = s
@@ -175,12 +196,14 @@ function selectMode(next = '', blob) {
   if (!probe && live)
     $('#hint').textContent =
       mode === 'search'
-        ? '本次问题将发送至 Keenable 搜索，不发送历史记录'
+        ? '仅把本次问题发送至搜索服务，不发送历史记录'
         : mode
-          ? '每次生成一张，使用图片额度 · 图片原件仅保存在本机'
+          ? '每次生成一张，使用图片额度' +
+            (temporary ? ' · 临时图片不保存' : ' · 原图同步到我的文件')
           : ''
 }
 function chooseImage(blob) {
+  if (extra?.files().length) return toast('请先移除问答附件')
   if (!blob) return
   if (
     !['image/png', 'image/jpeg', 'image/webp'].includes(blob.type) ||
@@ -198,6 +221,10 @@ if (live) {
     btn.onclick = () => {
       if (busy) return toast('请等待本次回复完成')
       const tool = btn.dataset.tool
+      if (extra?.files().length && tool === 'edit')
+        return extra.toEdit().catch(() => toast('图片读取失败'))
+      if (extra?.files().length && tool !== 'search')
+        return toast('请先移除问答附件，再选择生图或改图')
       if (refBlob && !confirm('切换工具会移除当前参考图，继续吗？')) return
       if (mode === tool) selectMode()
       else if (tool === 'edit') {
@@ -235,9 +262,11 @@ function asset(uid, id, action, value) {
       tx.oncomplete = () => {
         conn.close()
         const result = op.result
-        resolve(action === 'get' && result?.bytes instanceof ArrayBuffer
-          ? new Blob([result.bytes], { type: result.type })
-          : result)
+        resolve(
+          action === 'get' && result?.bytes instanceof ArrayBuffer
+            ? new Blob([result.bytes], { type: result.type })
+            : result,
+        )
       }
       tx.onabort = () => {
         conn.close()
@@ -271,10 +300,12 @@ async function showArt(a, id) {
   a.textContent = '正在读取图片…'
   const uid = owner
   const blob =
-    artCache.get(id) || (await asset(uid, id, 'get').catch(() => null))
+    artCache.get(id) ||
+    (await asset(uid, id, 'get').catch(() => null)) ||
+    (!temporary && (await extra?.original(id).catch(() => null)))
   if (!a.isConnected || owner !== uid) return
   if (!blob) {
-    a.textContent = '图片原件仅保存在生成时使用的设备上'
+    a.textContent = '原图已删除、尚未同步或暂时无法读取'
     a.className = 'note'
     return
   }
@@ -304,7 +335,7 @@ async function showArt(a, id) {
   note.className = 'note'
   note.textContent = temporary
     ? '临时图片，请及时下载'
-    : '原件仅在本机，建议下载保存'
+    : '可在我的文件中查看已同步的原图'
   a.append(note)
 }
 function showSources(a, text) {
@@ -315,7 +346,7 @@ function showSources(a, text) {
     return
   }
   if (!Array.isArray(list)) return
-  for (const [i, source] of list.slice(0, 5).entries()) {
+  for (const [i, source] of list.slice(0, 10).entries()) {
     try {
       const url = new URL(source.url)
       if (
@@ -349,10 +380,14 @@ async function tokenFor(signal, withModels = false) {
   try {
     const auth = window.XworkAuth.getToken()
     if (!withModels) return await Promise.race([auth, interrupted])
-    const [token] = await Promise.race([Promise.all([auth, warm()]), interrupted])
-    if (!configured) throw Object.assign(Error('models'), {
-      code: $('#reauth').hidden ? 'config_unavailable' : 'SESSION_EXPIRED',
-    })
+    const [token] = await Promise.race([
+      Promise.all([auth, warm()]),
+      interrupted,
+    ])
+    if (!configured)
+      throw Object.assign(Error('models'), {
+        code: $('#reauth').hidden ? 'config_unavailable' : 'SESSION_EXPIRED',
+      })
     return token
   } finally {
     clearTimeout(timer)
@@ -426,7 +461,8 @@ function setImageRetry(task) {
   $('#image-recovery').hidden = !task
   const button = $('#retry-image')
   button.textContent = task
-    ? (task.conflict ? '停止旧图片任务并' : '') + (task.blob ? '重试改图' : '重试生图')
+    ? (task.conflict ? '停止旧图片任务并' : '') +
+      (task.blob ? '重试改图' : '重试生图')
     : ''
   button.title = task?.q || ''
 }
@@ -438,7 +474,8 @@ $('#retry-image').onclick = () => {
 }
 async function drawImage(q, replaces, retry) {
   if (imageJob) return toast('已有图片正在生成，可以先发送文字消息')
-  if (!retry && retryImage && !confirm('开始新的图片任务并放弃上次重试？')) return
+  if (!retry && retryImage && !confirm('开始新的图片任务并放弃上次重试？'))
+    return
   setImageRetry()
   state(false)
   $('#more').hidden = true
@@ -519,24 +556,29 @@ async function drawImage(q, replaces, retry) {
         // Some WebKit storage modes reject Blob values but support binary data.
         try {
           if (error?.name === 'QuotaExceededError') throw error
-          await asset(uid, id, 'put', { type: picture.type, bytes: await picture.arrayBuffer() })
+          await asset(uid, id, 'put', {
+            type: picture.type,
+            bytes: await picture.arrayBuffer(),
+          })
         } catch {
           if (imageJob === job) toast('图片未保存到本机，请立即下载')
         }
       }
       if (imageJob !== job) return
     }
+    if (!temporary) extra?.mirror(id, picture)
     artCache.set(id, picture)
     marker[0] = '图片'
   } catch (e) {
     if (imageJob !== job) return
     if (loginError(code || e?.code)) requireLogin()
     marker[0] = '图片提示'
-    marker[1] = code === 'timeout'
-      ? '生成图片超时，请重试'
-      : job.controller.signal.aborted
-        ? '已停止生成图片'
-        : errors[code || e?.code] || '生成图片失败，请稍后重试'
+    marker[1] =
+      code === 'timeout'
+        ? '生成图片超时，请重试'
+        : job.controller.signal.aborted
+          ? '已停止生成图片'
+          : errors[code || e?.code] || '生成图片失败，请稍后重试'
     const canRestore = !busy && !$('#input').value && !mode
     const stopped = job.controller.signal.aborted && code !== 'timeout'
     // Roll back only this pair. Keep a newer draft separate from the retry.
@@ -549,7 +591,13 @@ async function drawImage(q, replaces, retry) {
       state(false, marker[1])
       if (code === 'image_busy') offerReplace(conflict, 'image')
     } else {
-      if (!stopped) setImageRetry({ q, kind, blob, conflict: code === 'image_busy' ? conflict : null })
+      if (!stopped)
+        setImageRetry({
+          q,
+          kind,
+          blob,
+          conflict: code === 'image_busy' ? conflict : null,
+        })
       toast(marker[1])
     }
   } finally {
@@ -563,7 +611,10 @@ async function drawImage(q, replaces, retry) {
         if (marker[0] === '图片') showArt(a, id)
         else a.textContent = marker[1]
       }
-      if (!busy) $('#more').hidden = !continuation()
+      if (!busy) {
+        $('#more').hidden = !continuation()
+        extra?.decorate()
+      }
       if (busy) artDirty = true
       else snapshot()
       historyStore?.idle?.()
@@ -571,6 +622,10 @@ async function drawImage(q, replaces, retry) {
   }
 }
 
+const answerRole = (who) =>
+  !!who &&
+  (who.startsWith('gpt-') || who.startsWith('AI · ') || who === 'ChatGPT')
+let extra
 const continuation = () => msgs.at(-1)?.[0] === '续写'
 function nearEnd(thread) {
   return thread.scrollHeight - thread.clientHeight - thread.scrollTop < 24
@@ -588,6 +643,12 @@ function render(append = false, keepPosition = false) {
   }
   for (const [who, text] of append ? msgs.slice(-1) : msgs) {
     const a = document.createElement('article')
+    if (who === '设置') continue
+    if (who === '附件') {
+      $('#thread').append(a)
+      extra?.attachments(a, text)
+      continue
+    }
     if (who === '续写') {
       a.className = 'note'
       a.textContent = text === 'output_limit' ? '已达到输出上限' : '回复中断'
@@ -620,13 +681,16 @@ function render(append = false, keepPosition = false) {
     a.append(document.createTextNode(text))
     $('#thread').append(a)
   }
+  if (!busy) extra?.decorate()
   thread.scrollTop = follow ? thread.scrollHeight : top
 }
 function state(running, label = '') {
   busy = running
   $('#retry-image').disabled = busy
   $('#status').textContent = temporary
-    ? label ? '临时 · ' + label : '临时对话 · 不保存'
+    ? label
+      ? '临时 · ' + label
+      : '临时对话 · 不保存'
     : label
   $('#send').disabled = busy
   $('#stop').hidden = !busy
@@ -640,7 +704,13 @@ $('#entry').onclick = (e) => {
   $('#input').focus()
 }
 $('#input').onkeydown = (e) => {
-  if (!busy && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+  if (
+    !busy &&
+    e.key === 'Enter' &&
+    !e.shiftKey &&
+    !e.isComposing &&
+    e.keyCode !== 229
+  ) {
     e.preventDefault()
     if (!e.repeat) send()
   }
@@ -683,13 +753,17 @@ function reset(row, temp = false, force = false) {
   if (
     !force &&
     !probe &&
-    ($('#input').value || refBlob || retryImage || (temporary && msgs.length)) &&
+    ($('#input').value ||
+      refBlob ||
+      retryImage ||
+      extra?.files().length ||
+      (temporary && msgs.length)) &&
     !confirm(
       retryImage
         ? '切换对话会清除图片重试、草稿和临时对话，继续吗？'
         : refBlob
-        ? '切换对话会清除参考图、未发送的草稿和临时对话，继续吗？'
-        : '未发送的草稿和临时对话会清除，继续吗？',
+          ? '切换对话会清除参考图、未发送的草稿和临时对话，继续吗？'
+          : '未发送的草稿和临时对话会清除，继续吗？',
     )
   )
     return
@@ -700,6 +774,7 @@ function reset(row, temp = false, force = false) {
   pinned = row?.pinned || false
   version = row?.version
   temporary = temp
+  extra?.resetExtras(force)
   msgs = structuredClone(row?.messages ?? [])
   savedMessages = new Set(msgs)
   $('#stats').hidden = true
@@ -710,6 +785,7 @@ function reset(row, temp = false, force = false) {
   page()
   render()
   $('#more').hidden = !continuation()
+  return true
 }
 function snapshot(interrupted = false) {
   if (probe || temporary || !msgs.length || !historyStore) return
@@ -718,36 +794,44 @@ function snapshot(interrupted = false) {
   const pending = imageJob
     ? msgs.findIndex(([who, id]) => who === '图片任务' && id === imageJob.id)
     : -1
-  const messages = pending > 0
-    ? [...msgs.slice(0, pending - 1), ...msgs.slice(pending + 1)]
-    : msgs
+  const messages =
+    pending > 0
+      ? [...msgs.slice(0, pending - 1), ...msgs.slice(pending + 1)]
+      : msgs
   if (!messages.length) return
   const expected = version
   version = crypto.randomUUID()
   const snapshot = structuredClone(messages)
-  if (interrupted && snapshot.at(-1)?.[0].startsWith('gpt-'))
+  if (interrupted && answerRole(snapshot.at(-1)?.[0]))
     snapshot.push(['续写', 'interrupted'])
   // A completed image can be inserted before text that was already saved.
   // Pair identity, unlike array length or content, also handles repeated prompts.
   const appended = snapshot.filter((_, i) => !savedMessages.has(messages[i]))
   savedMessages = new Set(messages)
-  historyStore.save({
-    id: current,
-    version,
-    messages: snapshot,
-    pinned,
-    removed: false,
-  }, expected, appended)
+  historyStore.save(
+    {
+      id: current,
+      version,
+      messages: snapshot,
+      pinned,
+      removed: false,
+    },
+    expected,
+    appended,
+  )
 }
 let historyLimit = 40
 function books(rows, oversized) {
+  if (extra) rows = extra.filterRows(rows, oversized)
   const frag = document.createDocumentFragment()
   for (const row of rows.slice(0, historyLimit)) {
     const d = document.createElement('div'),
       b = document.createElement('button'),
       s = document.createElement('span')
     b.innerHTML = icon(row.pinned ? 'book' : 'chat')
-    s.textContent = row.messages[0][1].slice(0, 50)
+    s.textContent = extra
+      ? (extra.meta(row.messages).star ? '★ ' : '') + extra.title(row.messages)
+      : row.messages[0][1].slice(0, 50)
     if (oversized?.has(row)) s.textContent = '仅本机 · ' + s.textContent
     b.append(s)
     b.onclick = () => reset(row)
@@ -758,19 +842,34 @@ function books(rows, oversized) {
     x.setAttribute('aria-label', '删除对话 ' + s.textContent)
     x.onclick = () => {
       if (busy || imageJob) return toast('请先停止或等待回复')
-      const message = owner === 'guest'
-        ? '从本机删除这段对话？'
-        : '删除这段对话？同步后其他设备也会删除。'
-      const warning = row.id === current && refBlob ? '未发送的参考图也会清除。' : ''
-      if (!confirm(message + warning)) return
-      historyStore.save({
-        id: row.id,
-        version: crypto.randomUUID(),
-        messages: [],
-        removed: true,
-        pinned: false,
-      }, row.version)
-      if (row.id === current) reset(null, false, true)
+      const message =
+        owner === 'guest'
+          ? '从本机删除这段对话？'
+          : '删除这段对话？同步后其他设备也会删除。'
+      const warning =
+        row.id === current && refBlob ? '未发送的参考图也会清除。' : ''
+      if (
+        !confirm(
+          message +
+            warning +
+            (extra ? ' 保存在我的文件中的附件需单独删除。' : ''),
+        )
+      )
+        return
+      historyStore.save(
+        {
+          id: row.id,
+          version: crypto.randomUUID(),
+          messages: [],
+          removed: true,
+          pinned: false,
+        },
+        row.version,
+      )
+      if (row.id === current) {
+        reset(null, false, true)
+        extra?.saveDraft()
+      }
     }
     d.append(x)
     frag.append(d)
@@ -786,7 +885,9 @@ function books(rows, oversized) {
   }
   $('#books').replaceChildren(frag)
 }
-let recovery, submitting, explicitLogout = false
+let recovery,
+  submitting,
+  explicitLogout = false
 function loginError(code) {
   return ['unauthorized', 'SESSION_EXPIRED', 'LOGIN_REQUIRED'].includes(code)
 }
@@ -798,9 +899,12 @@ function rememberDraft() {
   const text = $('#input').value
   const fallback = !text && !mode && (submitting || imageJob)
   recovery = {
-    owner, temporary,
+    owner,
+    temporary,
     thread: {
-      id: current, version, pinned,
+      id: current,
+      version,
+      pinned,
       messages: busy || imageJob ? [...savedMessages] : msgs,
     },
     model: modelPicked ? $('#model').value : '',
@@ -808,6 +912,7 @@ function rememberDraft() {
     tool: mode || fallback?.kind || '',
     file: refBlob || fallback?.blob,
     retry: retryImage,
+    files: extra?.files(),
   }
 }
 $('#auth-signout').addEventListener('click', () => {
@@ -844,6 +949,7 @@ function account() {
   const pending = signingIn ? $('#input').value : ''
   const pendingMode = signingIn ? mode : '',
     pendingFile = pendingMode ? refBlob : null
+  extra?.accountChange(owner, id)
   owner = id
   sessionEpoch++
   checking = undefined
@@ -873,13 +979,17 @@ function account() {
   if (pendingMode) selectMode(pendingMode, pendingFile)
   if (restore && !pending && !pendingMode && !temporary) {
     reset(restore.thread, restore.temporary, true)
-    if (restore.model && [...$('#model').options].some(o => o.value === restore.model)) {
+    if (
+      restore.model &&
+      [...$('#model').options].some((o) => o.value === restore.model)
+    ) {
       $('#model').value = restore.model
       modelPicked = true
     }
     $('#input').value = restore.text
     if (restore.tool) selectMode(restore.tool, restore.file)
     if (restore.retry) setImageRetry(restore.retry)
+    if (restore.files) extra?.restore(restore.files)
     state(false)
     pinLabel()
   }
@@ -891,20 +1001,26 @@ function account() {
       asset(id, key, 'delete').catch(() => {})
     },
     status: (text) => ($('#sync').textContent = text),
-    list: books,
+    list(...args) {
+      books(...args)
+      extra?.restoreDraft()
+    },
     resume(row) {
       if (restore && row && row.id === restore.thread.id) this.received(row)
     },
     received(row, expected) {
-      if (current !== row.id || busy || imageJob || row.version === version) return
+      if (current !== row.id || busy || imageJob || row.version === version)
+        return
       if (expected !== undefined && expected !== version) return
       if (row.removed) {
         const draft = $('#input').value
         const tool = mode
-        const file = refBlob
+        const file = refBlob,
+          selected = extra?.files()
         reset(null, false, true)
         $('#input').value = draft
         if (tool) selectMode(tool, file)
+        if (selected) extra?.restore(selected)
         toast('这段对话已在其他设备删除')
       } else {
         version = row.version
@@ -923,9 +1039,11 @@ function account() {
         if (deleted) {
           // Preserve an in-flight task's actual marker, including its position.
           const kept = new Set(fork.messages)
-          const saved = [...savedMessages].filter((_, i) => kept.has(original.messages[i]))
+          const saved = [...savedMessages].filter((_, i) =>
+            kept.has(original.messages[i]),
+          )
           const remaining = new Set(saved)
-          msgs = msgs.filter(m => !savedMessages.has(m) || remaining.has(m))
+          msgs = msgs.filter((m) => !savedMessages.has(m) || remaining.has(m))
           savedMessages = remaining
           pinned = fork.pinned
           pinLabel()
@@ -933,7 +1051,9 @@ function account() {
           $('#more').hidden = busy || !continuation()
         }
       }
-      toast(deleted ? '原对话已删除，新消息已另存' : '多处同时修改，已保留两份对话')
+      toast(
+        deleted ? '原对话已删除，新消息已另存' : '多处同时修改，已保留两份对话',
+      )
     },
   })
   if (!historyStore) $('#sync').textContent = '历史组件不可用 · 未保存'
@@ -957,9 +1077,13 @@ if (!probe) {
     }
     if (busy && msgs.at(-1)?.[0] !== '我') snapshot(true)
   })
+  if (live && window.createExtras) extra = createExtras()
   account()
 } else reset()
 const errors = {
+  invalid_file: '附件格式不支持',
+  search_limit: '今日搜索上限已用完',
+  storage_full: '附件空间不足',
   limit: '本次额度已用完',
   duplicate: '这条消息已经提交',
   busy: '同一账号有未结束的回复，可等待或停止后发送',
@@ -1002,40 +1126,45 @@ async function send(replaces) {
     if (busy || $('#input').value.trim() !== q) return
     if (owner === 'guest') return window.XworkAuth?.open()
   }
+  extra?.route(q)
   $('#replace').hidden = true
   if (mode === 'generate' || mode === 'edit') return drawImage(q, replaces)
-  const web = mode === 'search'
+  const web = mode === 'search' || !!extra?.always()
+  const batch = extra?.take() || []
+  const ephemeral = temporary
   submitting = { q, kind: web ? 'search' : '' }
   if (web) selectMode()
   $('#more').hidden = true
   const turn = ++run
   let model = $('#model').value
   const messages = []
+  const depth = extra ? 48 : 12
   if (!probe) {
-    for (let i = msgs.length - 1; i > 0 && messages.length < 12; i--) {
-      if (msgs[i][0].startsWith('gpt-') && msgs[i - 1][0] === '我') {
+    for (let i = msgs.length - 1; i > 0 && messages.length < depth; i--) {
+      if (answerRole(msgs[i][0]) && msgs[i - 1][0] === '我') {
         messages.unshift(
-          { role: 'user', content: msgs[i - 1][1] },
+          { role: 'user', content: msgs[i - 1][1].slice(-8192) },
           { role: 'assistant', content: msgs[i][1].slice(-8192) },
         )
         i--
       }
     }
   }
-  let clipped = messages.length === 12 && msgs.length > 12
+  let clipped = messages.length === depth && msgs.length > depth
   messages.push({ role: 'user', content: q })
   const input = {
     id: crypto.randomUUID(),
     model,
     messages,
     ...(web ? { web: true } : {}),
+    ...(extra?.agent() ? { persona: extra.agent() } : {}),
     replaces: replaces || predecessor('text'),
   }
   // Keep the newest complete pairs when earlier answers are very long.
   const bytes = new TextEncoder()
   while (
     messages.length > 1 &&
-    bytes.encode(JSON.stringify(input)).length > 65000
+    bytes.encode(JSON.stringify(input)).length > (extra ? 170000 : 65000)
   ) {
     messages.splice(0, 2)
     clipped = true
@@ -1046,8 +1175,13 @@ async function send(replaces) {
   $('#stats').hidden = true
   if (!probe) $('#input').value = ''
   if (probe) msgs = []
+  const filesPair = batch.length
+    ? ['附件', JSON.stringify(batch.map(extra.summary))]
+    : null
+  if (filesPair) msgs.push(filesPair)
   msgs.push(['我', q])
-  render(!probe)
+  extra?.saveDraft()
+  render(filesPair ? false : !probe)
   let assistant,
     stoppedByUser = false,
     untrack,
@@ -1068,6 +1202,19 @@ async function send(replaces) {
       const token = await tokenFor(ctrl.signal, awaitingDefault)
       if (turn !== run || owner !== window.XworkAuth.getUser()?.id) return
       if (awaitingDefault) input.model = model = $('#model').value
+      if (batch.length) {
+        state(true, '正在处理附件…')
+        try {
+          input.parts = await extra.prepare(batch, ctrl.signal, ephemeral)
+          if (turn !== run || ctrl.signal.aborted) throw Error('stopped')
+          filesPair[1] = JSON.stringify(batch.map(extra.summary))
+          state(true, '正在发送…')
+        } catch (e) {
+          if (turn === run && !ctrl.signal.aborted)
+            toast(e.message || '附件处理失败')
+          throw e
+        }
+      }
       untrack = trackStop(ctrl, input.id, token, 'text')
       headers.Authorization = 'Bearer ' + token
     } else headers['X-Xwork-Chat'] = '1'
@@ -1099,7 +1246,9 @@ async function send(replaces) {
       const { done, value } = reader ? await reader.read() : { done: true }
       if (turn !== run) return
       if (ctrl.signal.aborted) throw Error('stopped')
-      chunk += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true })
+      chunk += done
+        ? decoder.decode() + '\n'
+        : decoder.decode(value, { stream: true })
       const rows = chunk.split('\n')
       chunk = rows.pop()
       for (const row of rows) {
@@ -1121,7 +1270,10 @@ async function send(replaces) {
         if (ev.type === 'delta') {
           if (!assistant) {
             first = Math.round(performance.now() - start)
-            assistant = [model, ev.text]
+            assistant = [
+              model.startsWith('gpt-') ? model : 'AI · ' + model,
+              ev.text,
+            ]
             msgs.push(assistant)
             render(true, true)
             state(true, '正在回复…')
@@ -1175,19 +1327,25 @@ async function send(replaces) {
     if (turn !== run) return
     stoppedByUser = ctrl.signal.aborted && code !== 'timeout'
     if (loginError(code || e?.code)) requireLogin()
-    label = code === 'timeout'
-      ? errors.timeout
-      : ctrl.signal.aborted
-        ? '已停止'
-        : errors[code || e?.code] || '连接失败，请稍后重试'
+    label =
+      code === 'timeout'
+        ? errors.timeout
+        : ctrl.signal.aborted
+          ? '已停止'
+          : errors[code || e?.code] || '连接失败，请稍后重试'
     if (untrack && (!code || code === 'interrupted')) ctrl.abort()
     if (!assistant) {
+      if (filesPair) {
+        const at = msgs.indexOf(filesPair)
+        if (at >= 0) msgs.splice(at, 1)
+        extra.restore(batch)
+      }
       if (!probe && $('#input').value) {
         // Keep the earlier question available to copy. Never overwrite the next draft.
         msgs.push(['提示', label])
       } else {
         msgs.pop()
-        if (web) selectMode('search')
+        if (web && !extra?.always()) selectMode('search')
         if (!probe) $('#input').value = q
         if (code === 'busy') offerReplace(conflict, 'text')
       }
@@ -1211,6 +1369,9 @@ async function send(replaces) {
       }
       $('#more').hidden = !continuation()
       if (assistant || artDirty) snapshot()
+      extra?.decorate()
+      extra?.saveDraft()
+      if (assistant && ended) extra?.titleJob()
       artDirty = false
       historyStore?.idle?.()
     }
@@ -1233,7 +1394,8 @@ function watchChatViewport() {
   const input = $('#input')
   const root = document.documentElement
   const thread = $('#thread')
-  if (!navigator.maxTouchPoints && !matchMedia('(pointer: coarse)').matches) return
+  if (!navigator.maxTouchPoints && !matchMedia('(pointer: coarse)').matches)
+    return
   let frame = 0
   let timers = []
   function update() {
@@ -1243,7 +1405,8 @@ function watchChatViewport() {
     const top = Math.max(0, Math.round(viewport?.offsetTop || 0))
     const follow = height < root.clientHeight - 1 || top > 0
     const editing = document.activeElement === input
-    const atEnd = !thread.hidden &&
+    const atEnd =
+      !thread.hidden &&
       thread.scrollHeight - thread.clientHeight - thread.scrollTop < 4
     root.toggleAttribute('data-chat-viewport', follow)
     root.toggleAttribute('data-chat-short', editing && height < 460)
@@ -1259,8 +1422,8 @@ function watchChatViewport() {
   }
   function settle() {
     schedule()
-    timers.forEach(timer => clearTimeout(timer))
-    timers = [120, 360, 700].map(ms => setTimeout(schedule, ms))
+    timers.forEach((timer) => clearTimeout(timer))
+    timers = [120, 360, 700].map((ms) => setTimeout(schedule, ms))
   }
   viewport?.addEventListener('resize', schedule)
   viewport?.addEventListener('scroll', schedule)

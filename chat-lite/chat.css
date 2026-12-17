@@ -719,3 +719,390 @@ html[data-chat-tight] #reference img {
 html[data-chat-tight] #chat #entry textarea {
   height: 34px;
 }
+
+/* Extra commands stay out of the writing area until opened. */
+:root {
+  --paper: #fff;
+  --surface: #eff4f3;
+  --hairline: #d8e2e0;
+}
+.night {
+  color-scheme: dark;
+  --paper: #151b1b;
+  --surface: #243231;
+  --ink: #ecf3f1;
+  --green: #88dfce;
+  --mint: #203f3a;
+  --edge: #50625f;
+  --muted: #acbcb9;
+  --rail: #1b2322;
+  --hairline: #334340;
+}
+body,
+.border,
+select,
+#entry,
+.sheet,
+#auth-dialog {
+  background-color: var(--paper);
+  color: var(--ink);
+}
+.user,
+button:hover,
+select:hover,
+.sheet .menu-grid button:hover,
+.night #thread .user {
+  background-color: var(--surface);
+}
+.night #send,
+.night #tools button[aria-pressed='true'] {
+  color: #10221e;
+}
+.night aside,
+.night #entry,
+.night #account-bar,
+.night #tools button,
+.night .asset-action {
+  border-color: var(--edge);
+}
+.night #shade {
+  background: #0009;
+}
+.night input,
+.night textarea,
+.night #auth-dialog input,
+.night #auth-dialog button {
+  background-color: var(--paper);
+  color: var(--ink);
+}
+.night #site-links a,
+.night .source,
+.night #thread small,
+.night #account-bar button {
+  color: var(--green);
+}
+#details {
+  letter-spacing: 1px;
+  min-height: 38px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+#tools #add-files {
+  padding: 0;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 50%;
+}
+#tools #add-files svg {
+  display: block;
+  width: 18px;
+}
+#tools {
+  align-items: center;
+}
+#tools button {
+  gap: 4px;
+}
+#entry .context-chip {
+  color: var(--green);
+  font-size: 12px;
+  background: var(--mint);
+  padding: 3px 9px;
+  margin-bottom: 5px;
+}
+.find,
+.side-more,
+.flex-actions,
+.menu-grid,
+.sheet-head,
+.filebar,
+.toggle,
+.library label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.find {
+  padding: 14px 6px 10px;
+  gap: 4px;
+}
+.find input,
+.sheet input:not([type='checkbox']),
+.sheet textarea,
+.sheet select {
+  border: 1px solid var(--hairline);
+  border-radius: 11px;
+  padding: 10px 12px;
+  min-width: 0;
+  background: var(--paper);
+  color: var(--ink);
+  width: 100%;
+  font-size: 16px;
+}
+.find select,
+.find input {
+  font-size: 14px;
+  padding: 8px 6px;
+}
+.side-more {
+  justify-content: space-around;
+  border-top: 1px solid var(--hairline);
+  gap: 2px;
+}
+.side-more button {
+  font-size: 14px;
+  padding: 6px 9px;
+  margin: 0;
+  color: var(--green);
+  min-height: 40px;
+}
+.sheet {
+  width: min(460px, 94vw);
+  max-height: 84dvh;
+  border: 1px solid var(--hairline);
+  border-radius: 22px;
+  padding: 20px;
+  box-shadow: 0 24px 120px #07171433;
+}
+.sheet::backdrop {
+  background: #0b1e1b59;
+}
+.sheet-head,
+.toggle {
+  justify-content: space-between;
+}
+.sheet-head {
+  margin-bottom: 14px;
+  font-size: 19px;
+}
+.sheet-head button {
+  font-size: 14px;
+  color: var(--muted);
+  padding: 5px 8px;
+}
+.sheet-body,
+.list-actions,
+.library {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.menu-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.sheet-body button,
+.filebar button {
+  border: 1px solid var(--hairline);
+  font-size: 14px;
+  padding: 10px;
+  color: var(--green);
+  font-weight: 500;
+}
+.menu-grid button {
+  min-height: 53px;
+}
+.sheet .solid {
+  background: var(--green);
+  color: var(--paper);
+}
+.sheet .explain {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.sheet label {
+  font-size: 15px;
+  padding: 7px 0;
+}
+.sheet input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: #00685e;
+}
+.sheet textarea {
+  height: 128px;
+}
+.sheet pre {
+  white-space: pre-wrap;
+  max-height: 42dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.library {
+  max-height: 44dvh;
+  overflow: auto;
+  gap: 3px;
+}
+.library span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.filebar,
+.flex-actions {
+  flex-wrap: wrap;
+}
+.filebar {
+  max-height: 100px;
+  overflow: auto;
+  gap: 5px;
+}
+.filebar:empty {
+  display: none;
+}
+.filebar button {
+  font-size: 13px;
+  display: block;
+  max-width: 99%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 5px 10px;
+  background: var(--surface);
+}
+#entry .filebar:not(:empty) {
+  margin-bottom: 8px;
+}
+.msg-buttons {
+  display: flex;
+  gap: 2px;
+  opacity: 0.65;
+}
+.msg-buttons:hover {
+  opacity: 1;
+}
+.user .msg-buttons {
+  justify-content: flex-end;
+}
+.msg-buttons button {
+  color: var(--muted);
+  width: 30px;
+  height: 27px;
+  padding: 0;
+}
+.msg-buttons button::before {
+  content: attr(data-glyph);
+  font-size: 17px;
+  font-family: system-ui;
+}
+.rich {
+  white-space: normal;
+  line-height: 1.7;
+}
+.rich p,
+.rich ul,
+.rich ol {
+  margin: 8px 0;
+}
+.rich h1,
+.rich h2,
+.rich h3 {
+  display: block;
+  font-size: 1.17em;
+  margin: 1.2em 0 0.4em;
+}
+.rich table {
+  display: block;
+  overflow: auto;
+  border-collapse: collapse;
+  max-width: 100%;
+  font-size: 0.93em;
+}
+.rich td,
+.rich th {
+  padding: 6px 12px;
+  min-width: 5em;
+  border: 1px solid var(--hairline);
+}
+.rich th,
+.rich code,
+.rich pre {
+  background: var(--surface);
+}
+.rich pre {
+  border-radius: 13px;
+  padding: 14px;
+  overflow: auto;
+  font: 14px/1.7 monospace;
+}
+.rich pre button {
+  float: right;
+  color: var(--green);
+  padding: 3px 8px;
+}
+.rich blockquote {
+  margin-left: 0;
+  border-left: 3px solid var(--edge);
+  padding-left: 16px;
+}
+.rich a {
+  color: var(--green);
+}
+#toast {
+  z-index: 999;
+  max-width: 92vw;
+  width: max-content;
+}
+@media (max-width: 850px) {
+  #tools button {
+    font-size: 13px;
+    padding: 8px;
+  }
+  #entry #tools button:not(#add-files) svg {
+    display: none;
+  }
+  #tools {
+    gap: 5px;
+  }
+  #details {
+    padding: 5px 7px;
+  }
+  #model {
+    max-width: 43vw;
+  }
+  .sheet {
+    padding: 16px;
+  }
+  .find input {
+    font-size: 16px;
+  }
+  #entry {
+    padding: 12px;
+  }
+  #entry .row {
+    gap: 4px;
+  }
+  .msg-buttons button {
+    height: 32px;
+    width: 34px;
+  }
+}
+@media (max-width: 365px) {
+  #entry #tools button {
+    font-size: 12px;
+    padding: 7px 5px;
+  }
+  #tools {
+    gap: 3px;
+  }
+  #entry #tools #add-files {
+    min-width: 30px;
+    min-height: 32px;
+    padding: 0;
+  }
+  #save svg {
+    display: none;
+  }
+  #entry .row {
+    gap: 3px;
+  }
+}
+html[data-chat-tight] #entry .filebar {
+  flex-wrap: nowrap;
+  max-height: 32px;
+}
+html[data-chat-tight] #entry .filebar button {
+  flex: none;
+  max-width: 135px;
+}

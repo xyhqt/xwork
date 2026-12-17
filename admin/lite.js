@@ -45,6 +45,8 @@ window.XworkAdminLite = ({
       ['generate', '生图'],
       ['edit', '改图'],
       ['search', '联网'],
+      ['attachments', '附件'],
+      ['agents', '私人助手'],
     ]) {
       const entry = check(title, data[name] !== false)
       entry.box.setAttribute('aria-label', label + ' ' + title)
@@ -55,10 +57,19 @@ window.XworkAdminLite = ({
     const text = node('label', '图片每日上限 ')
     text.append(images)
     group.append(text)
+    const searches = cap(data.searchLimit, label + ' 搜索每日上限'),
+      storage = cap(data.storageMB ?? 250, label + ' 文件空间 MB')
+    storage.max = 4096
+    storage.required = true
+    group.append('搜索每日上限', searches, '文件空间 MB', storage)
     return {
       group,
       values: () => ({
         imageLimit: limit(images),
+        searchLimit: limit(searches),
+        storageMB: limit(storage),
+        attachments: fields.attachments.checked,
+        agents: fields.agents.checked,
         generate: fields.generate.checked,
         edit: fields.edit.checked,
         search: fields.search.checked,
@@ -101,22 +112,153 @@ window.XworkAdminLite = ({
     const models = node('div', undefined, 'toolbar'),
       select = node('select')
     select.setAttribute('aria-label', '默认模型')
-    const choices = data.available.map((model) => {
-      const { label, box } = check(model, data.models.includes(model))
-      models.append(label)
-      box.addEventListener('change', () => options(select.value))
-      return { model, box }
-    })
-    const allowed = () =>
-      choices.filter((c) => c.box.checked).map((c) => c.model)
-    function options(value) {
-      const list = allowed()
-      select.replaceChildren(...list.map((m) => new Option(m, m)))
-      if (list.includes(value)) select.value = value
+    function btn(text, fn) {
+      const b = node('button', text, 'table-action')
+      b.type = 'button'
+      b.onclick = fn
+      return b
     }
-    options(data.defaultModel)
-    models.append('默认模型', select)
-    heading.append(node('h2', '可用模型'), models)
+    const choices = (
+      data.catalog ||
+      data.available.map((id) => ({ id, label: id, provider: 'openai' }))
+    ).map((m) => ({ ...m, on: data.models.includes(m.id) }))
+    const allowed = () => choices.filter((c) => c.on).map((c) => c.id)
+    const naming = node('select')
+    function options(value, title = naming.value) {
+      const list = allowed()
+      for (const [s, old] of [
+        [select, value],
+        [naming, title],
+      ]) {
+        s.replaceChildren(...list.map((m) => new Option(m, m)))
+        if (list.includes(old)) s.value = old
+      }
+    }
+    function redraw() {
+      const value = select.value
+      models.replaceChildren()
+      for (const [i, c] of choices.entries()) {
+        const group = node('div', null, 'toolbar')
+        const e = check(c.provider + ' · ' + c.id, c.on)
+        e.box.onchange = () => {
+          c.on = e.box.checked
+          options(select.value)
+        }
+        const name = node('input')
+        name.value = c.label
+        name.setAttribute('aria-label', c.id + ' 显示名称')
+        name.maxLength = 80
+        name.required = true
+        name.oninput = () => (c.label = name.value.trim())
+        const move = (k) => {
+          if (i + k < 0 || i + k >= choices.length) return
+          choices.splice(i, 1)
+          choices.splice(i + k, 0, c)
+          dirty = true
+          redraw()
+        }
+        group.append(
+          e.label,
+          name,
+          btn('↑', () => move(-1)),
+          btn('↓', () => move(1)),
+          btn('移除', () => {
+            choices.splice(i, 1)
+            dirty = true
+            redraw()
+          }),
+        )
+        models.append(group)
+      }
+      options(value)
+    }
+    redraw()
+    options(data.defaultModel, data.titleModel)
+    const addModel = node('div', null, 'toolbar'),
+      provider = node('select'),
+      identifier = node('input')
+    for (const p of ['openai', 'anthropic', 'google'])
+      provider.add(new Option(p, p))
+    identifier.placeholder = '模型 ID'
+    addModel.append(
+      provider,
+      identifier,
+      btn('添加模型', () => {
+        const id = identifier.value.trim()
+        if (
+          !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/.test(id) ||
+          choices.some((c) => c.id === id)
+        )
+          return notify('请填写未重复的模型 ID。', true)
+        choices.push({ id, label: id, provider: provider.value, on: true })
+        identifier.value = ''
+        dirty = true
+        redraw()
+      }),
+    )
+    const config = node('div', null, 'toolbar'),
+      settings = {},
+      secrets = {}
+    function setting(name, label, values, initial) {
+      const n = node('select')
+      for (const v of values) n.add(new Option(String(v), String(v)))
+      n.value = data[name] ?? initial
+      n.setAttribute('aria-label', label)
+      config.append(label, n)
+      settings[name] = () =>
+        Number.isInteger(initial) ? Number(n.value) : n.value
+    }
+    setting('quality', '生图质量', ['auto', 'low', 'medium', 'high'], 'auto')
+    setting(
+      'size',
+      '生图尺寸',
+      ['auto', '1024x1024', '1536x1024', '1024x1536'],
+      'auto',
+    )
+    setting('searchProvider', '搜索服务', ['keenable', 'tavily'], 'keenable')
+    setting('results', '来源数', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 5)
+    setting('searchTimeout', '搜索超时（秒）', [5, 10, 15, 20, 30, 60], 15)
+    for (const [key, label] of [
+      ['titles', '自动标题（每次消耗一次总额度）'],
+      ['defaultSearch', '默认持续联网'],
+    ]) {
+      const c = check(label, !!data[key])
+      config.append(c.label)
+      settings[key] = () => c.box.checked
+    }
+    const system = node('textarea')
+    system.maxLength = 4000
+    system.placeholder = '通用助手指令'
+    system.value = data.instructions || ''
+    config.append('标题模型', naming, system)
+    const creds = node('details')
+    creds.append(node('summary', '服务商密钥 · 留空保留原值'))
+    for (const key of ['openai', 'image', 'anthropic', 'google', 'tavily']) {
+      const n = node('input')
+      n.type = 'password'
+      n.autocomplete = 'new-password'
+      n.placeholder =
+        key +
+        ' · ' +
+        (data.keys?.[key]
+          ? '已配置'
+          : key === 'openai' || key === 'image'
+            ? '沿用服务端配置'
+            : '未配置')
+      n.setAttribute('aria-label', key + ' 密钥')
+      creds.append(n)
+      secrets[key] = n
+    }
+    heading.append(
+      node('h2', '可用模型'),
+      models,
+      addModel,
+      '默认模型',
+      select,
+      node('h2', '助手、生成与搜索'),
+      config,
+      creds,
+    )
     const group = node('section', undefined, 'section')
     const email = node('input')
     Object.assign(email, {
@@ -201,6 +343,8 @@ window.XworkAdminLite = ({
       e.preventDefault()
       if (loading) return
       if (email.value) return notify('请先将输入的邮箱加入名单或清空。', true)
+      if (identifier.value.trim())
+        return notify('请先添加模型或清空输入。', true)
       if (!allowed().length) return notify('请至少保留一个模型。', true)
       const payload = {
         version: data.version,
@@ -208,6 +352,21 @@ window.XworkAdminLite = ({
         enabled: enabled.box.checked,
         limit: limit(global),
         models: allowed(),
+        catalog: choices.map(({ id, label, provider }) => ({
+          id,
+          label,
+          provider,
+        })),
+        instructions: system.value,
+        titleModel: naming.value,
+        ...Object.fromEntries(
+          Object.entries(settings).map(([k, f]) => [k, f()]),
+        ),
+        secrets: Object.fromEntries(
+          Object.entries(secrets)
+            .filter(([, i]) => i.value.trim())
+            .map(([k, i]) => [k, i.value.trim()]),
+        ),
         defaultModel: select.value,
         users: fields.map((f) => ({
           email: f.email,
@@ -235,7 +394,109 @@ window.XworkAdminLite = ({
         ),
       )
     if (!data.changes.length) log.append(node('p', '暂无变更', 'muted'))
-    root.replaceChildren(form, log)
+    const storage = node('section', null, 'section')
+    function display(info) {
+      const current = context().generation
+      const stats = info.storage || {}
+      const commands = node('div', null, 'toolbar'),
+        list = node('div'),
+        ids = new Set()
+      const execute = async (action, offset = 0) => {
+        if (loading || current !== context().generation) return
+        if (
+          action !== 'list' &&
+          (!ids.size ||
+            !(await confirmChange(
+              {
+                backup: '备份',
+                restore: '从备份恢复',
+                delete: '永久删除并清除备份',
+              }[action] +
+                '选中的 ' +
+                ids.size +
+                ' 个文件？',
+            )))
+        )
+          return
+        if (current !== context().generation) return
+        loading = true
+        storage.inert = true
+        try {
+          const result = await api('lite', {
+            fileAdmin: { action, ids: [...ids], offset },
+          })
+          if (current === context().generation) display({ ...result, offset })
+        } catch {
+          notify('操作未确认，请刷新列表核对。', true)
+        } finally {
+          loading = false
+          storage.inert = false
+        }
+      }
+      commands.append(
+        btn('加载附件', () => execute('list')),
+        btn('备份所选', () => execute('backup')),
+        btn('恢复所选', () => execute('restore')),
+        btn('删除所选', () => execute('delete')),
+      )
+      if (info.offset)
+        commands.append(btn('上一页', () => execute('list', info.offset - 100)))
+      if (info.files?.length === 100)
+        commands.append(
+          btn('下一页', () => execute('list', (info.offset || 0) + 100)),
+        )
+      for (const f of info.files || []) {
+        const account = data.users.find((x) => x.id === f.uid)?.email || f.uid
+        const c = check(
+          account +
+            ' · ' +
+            f.name +
+            ' · ' +
+            Math.ceil(f.size / 1024) +
+            ' KB' +
+            (f.backup ? ' · 已备份' : ''),
+          false,
+        )
+        c.box.onchange = () =>
+          c.box.checked ? ids.add(f.id) : ids.delete(f.id)
+        list.append(c.label, node('br'))
+      }
+      storage.replaceChildren(
+        node(
+          'h2',
+          '新版附件 · ' +
+            (stats.n || 0) +
+            ' 个 · ' +
+            Math.ceil((stats.bytes || 0) / 1048576) +
+            ' MB',
+        ),
+        node(
+          'p',
+          '备份保存在 R4S 同一磁盘，不能防止磁盘损坏。已备份 ' +
+            (stats.saved || 0) +
+            ' 个。',
+          'muted',
+        ),
+        commands,
+        list,
+      )
+      for (const item of info.fileLog || [])
+        storage.append(
+          node(
+            'p',
+            time(item.at) +
+              ' · ' +
+              item.actor +
+              ' · ' +
+              item.action +
+              ' × ' +
+              item.n,
+            'muted',
+          ),
+        )
+    }
+    display(data)
+    root.replaceChildren(form, storage, log)
   }
   async function request(payload) {
     if (loading || !context().ready) return

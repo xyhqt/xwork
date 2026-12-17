@@ -69,7 +69,7 @@ async function fixture(t, signed = true, options = {}) {
     const headers = {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Headers':
-        'Content-Type,Authorization,apikey,prefer',
+        'Content-Type,Authorization,apikey,prefer,X-Xwork-File,X-Xwork-Art,X-Xwork-Size',
       'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
     }
     const reply = (json) => route.fulfill({ json, headers })
@@ -97,6 +97,22 @@ async function fixture(t, signed = true, options = {}) {
     state.requests.push(p)
     if (req.headers().authorization !== 'Bearer fixture')
       return route.fulfill({ status: 401, headers })
+    if (p === '/v2/chat/upload') {
+      const item = {
+        id: req.headers()['x-xwork-art'] || crypto.randomUUID(),
+        name: decodeURIComponent(req.headers()['x-xwork-file']),
+        size:
+          req.postDataBuffer()?.length ||
+          Number(req.headers()['content-length']),
+      }
+      ;(state.files ??= []).push(item)
+      return reply(item)
+    }
+    if (p === '/v2/chat/files') {
+      const data = req.postDataJSON()
+      if (data.agents) state.agents = data.agents
+      return reply({ agents: state.agents || [], files: state.files || [] })
+    }
     if (p === '/v2/chat/cancel') {
       state.cancel = req.postDataJSON().id
       return route.fulfill({ status: 204, headers })
@@ -156,7 +172,7 @@ async function fixture(t, signed = true, options = {}) {
             : []),
           {
             type: 'delta',
-            text: state.long ? '好'.repeat(11000) : 'OK',
+            text: state.long ? '好'.repeat(11000) : state.answer || 'OK',
             first: 10,
           },
           ...(state.long ? [{ type: 'error', code: 'output_limit' }] : []),
@@ -421,7 +437,9 @@ test('pending text accepts a new draft, double taps cannot stop it, and stopping
   await page.locator('#send:enabled').waitFor()
   assert.equal(await page.inputValue('#input'), '第二条\n')
   await page.locator('#entry').click({ position: { x: 5, y: 20 } })
-  assert.ok(await page.locator('#input').evaluate((i) => i === document.activeElement))
+  assert.ok(
+    await page.locator('#input').evaluate((i) => i === document.activeElement),
+  )
   state.hang = false
   await page.click('#send')
   await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
@@ -449,7 +467,10 @@ test('retry after image conflict keeps the attachment and only one prompt', asyn
   assert.ok(state.lastForm.includes(state.imageConflict))
   assert.equal(await page.locator('#thread .user').count(), 1)
   assert.equal(await page.locator('#status').textContent(), '')
-  assert.doesNotMatch(await page.locator('#thread').innerText(), /未结束|图片提示/)
+  assert.doesNotMatch(
+    await page.locator('#thread').innerText(),
+    /未结束|图片提示/,
+  )
 })
 test('streaming works without stream iterators, decoder streams or AbortSignal.any', async (t) => {
   const { page, submit } = await startTools(t)
@@ -473,15 +494,21 @@ test('split UTF-8 streaming paints before completion and stop preserves the part
     const original = window.fetch
     window.fetch = (url, opts) => {
       if (!String(url).endsWith('/stream')) return original(url, opts)
-      return Promise.resolve(new Response(new ReadableStream({
-        start(out) {
-          opts.signal.addEventListener('abort', () => out.error(new Error('aborted')))
-          const bytes = new TextEncoder().encode(
-            JSON.stringify({ type: 'delta', text: '你好🌻' }) + '\n',
-          )
-          for (const byte of bytes) out.enqueue(Uint8Array.of(byte))
-        },
-      })))
+      return Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start(out) {
+              opts.signal.addEventListener('abort', () =>
+                out.error(new Error('aborted')),
+              )
+              const bytes = new TextEncoder().encode(
+                JSON.stringify({ type: 'delta', text: '你好🌻' }) + '\n',
+              )
+              for (const byte of bytes) out.enqueue(Uint8Array.of(byte))
+            },
+          }),
+        ),
+      )
     }
   })
   await submit('第一条')
@@ -505,7 +532,8 @@ test('guest temporary mode survives the email login flow without saving the firs
     return route.fulfill({
       headers: {
         'Access-Control-Allow-Origin': origin,
-        'Access-Control-Allow-Headers': 'authorization,apikey,content-type,prefer',
+        'Access-Control-Allow-Headers':
+          'authorization,apikey,content-type,prefer',
         'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS',
       },
       json: [],
@@ -534,10 +562,12 @@ test('guest temporary mode survives the email login flow without saving the firs
 test('reference without text prompts before switching and stays usable on cancel', async (t) => {
   const { page, submit, state } = await startTools(t)
   await page.setInputFiles('#choose-image', {
-    name: 'ref.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
+    name: 'ref.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
   })
   const prompts = []
-  page.on('dialog', async d => {
+  page.on('dialog', async (d) => {
     prompts.push(d.message())
     await d.dismiss()
   })
@@ -554,7 +584,9 @@ test('reference without text prompts before switching and stays usable on cancel
 test('pinning a pending image never stores a placeholder or drops concurrent text', async (t) => {
   const { page, state, submit } = await startTools(t)
   let release
-  state.waitImage = new Promise(resolve => { release = resolve })
+  state.waitImage = new Promise((resolve) => {
+    release = resolve
+  })
   try {
     await page.click('[data-tool="generate"]')
     await submit('取消这张图')
@@ -566,14 +598,23 @@ test('pinning a pending image never stores a placeholder or drops concurrent tex
     await page.keyboard.press('Escape')
     await submit('保留这条文字')
     await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
-    await page.waitForFunction(() => document.querySelector('#books span')?.textContent === '保留这条文字')
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#books span')?.textContent === '保留这条文字',
+    )
     await page.fill('#input', '下一条草稿')
     await stop.click()
-    await page.locator('#thread .user').filter({ hasText: '取消这张图' }).waitFor({ state: 'detached' })
+    await page
+      .locator('#thread .user')
+      .filter({ hasText: '取消这张图' })
+      .waitFor({ state: 'detached' })
     assert.equal(await page.inputValue('#input'), '下一条草稿')
     await page.reload()
     await page.click('#menu')
-    await page.locator('#books span').filter({ hasText: '保留这条文字' }).click()
+    await page
+      .locator('#books span')
+      .filter({ hasText: '保留这条文字' })
+      .click()
     assert.equal(await page.locator('#thread article').count(), 2)
     assert.equal(await page.getAttribute('#save', 'aria-pressed'), 'true')
   } finally {
@@ -584,7 +625,9 @@ test('pinning a pending image never stores a placeholder or drops concurrent tex
 test('cancelling a pinned first image restores the draft without a stale history row', async (t) => {
   const { page, state, submit } = await startTools(t)
   let release
-  state.waitImage = new Promise(resolve => { release = resolve })
+  state.waitImage = new Promise((resolve) => {
+    release = resolve
+  })
   try {
     await page.click('[data-tool="generate"]')
     await submit('取消第一张图')
@@ -596,7 +639,9 @@ test('cancelling a pinned first image restores the draft without a stale history
     assert.equal(await page.inputValue('#input'), '取消第一张图')
     await page.reload()
     await page.click('#menu')
-    await page.waitForFunction(() => !document.querySelector('#sync').innerText.includes('加载'))
+    await page.waitForFunction(
+      () => !document.querySelector('#sync').innerText.includes('加载'),
+    )
     assert.equal(await page.locator('#books span').count(), 0)
   } finally {
     release()
@@ -607,7 +652,8 @@ test('keyboard resize and pan keep both the mobile editor and send action visibl
   const { page } = await fixture(t, true, { isMobile: true, hasTouch: true })
   await page.addInitScript(() => {
     const viewport = window.visualViewport
-    let height, offset = 0
+    let height,
+      offset = 0
     Object.defineProperties(viewport, {
       height: { get: () => height ?? window.innerHeight },
       offsetTop: { get: () => offset },
@@ -621,16 +667,26 @@ test('keyboard resize and pan keep both the mobile editor and send action visibl
   })
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(origin + '/chat-lite/')
-  await page.waitForFunction(() => document.querySelector('#model').value === 'gpt-5.4-mini')
+  await page.waitForFunction(
+    () => document.querySelector('#model').value === 'gpt-5.4-mini',
+  )
   const input = page.locator('#input')
   const viewport = async (height, top = 0) => {
-    await page.evaluate(([height, top]) => {
-      window.testKeyboard(height, top)
-      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    }, [height, top])
+    await page.evaluate(
+      ([height, top]) => {
+        window.testKeyboard(height, top)
+        return new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        )
+      },
+      [height, top],
+    )
     for (const id of ['#input', '#send']) {
       const box = await page.locator(id).boundingBox()
-      assert.ok(box && box.y >= top - 1 && box.y + box.height <= top + height + 1, id)
+      assert.ok(
+        box && box.y >= top - 1 && box.y + box.height <= top + height + 1,
+        id,
+      )
     }
   }
   await input.focus()
@@ -660,63 +716,81 @@ async function mockLogin(page, account = user) {
     const headers = {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-      'Access-Control-Allow-Headers': req.headers()['access-control-request-headers'] || '*',
+      'Access-Control-Allow-Headers':
+        req.headers()['access-control-request-headers'] || '*',
     }
-    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
-    if (req.url().includes('/logout')) return route.fulfill({ status: 204, headers })
+    if (req.method() === 'OPTIONS')
+      return route.fulfill({ status: 204, headers })
+    if (req.url().includes('/logout'))
+      return route.fulfill({ status: 204, headers })
     if (req.url().includes('/otp')) return route.fulfill({ json: {}, headers })
     if (!req.url().includes('/verify')) return route.abort()
     return route.fulfill({
       headers,
       json: {
-        user: account, access_token: 'fixture', refresh_token: 'test',
-        expires_in: 3600, token_type: 'bearer',
+        user: account,
+        access_token: 'fixture',
+        refresh_token: 'test',
+        expires_in: 3600,
+        token_type: 'bearer',
       },
     })
   })
 }
 for (const interrupted of [true, false]) {
-  test('continuation survives reload after ' + (interrupted ? 'disconnect' : 'output limit'), async t => {
-    const { page, state, submit } = await startTools(t)
-    if (interrupted) {
-      await page.route('**/v2/chat/stream', r => {
-        if (r.request().method() !== 'POST') return r.fallback()
-        return r.fulfill({
-          headers: { 'Access-Control-Allow-Origin': origin },
-          body: '{"type":"delta","text":"只收到一部分"}\n',
+  test(
+    'continuation survives reload after ' +
+      (interrupted ? 'disconnect' : 'output limit'),
+    async (t) => {
+      const { page, state, submit } = await startTools(t)
+      if (interrupted) {
+        await page.route('**/v2/chat/stream', (r) => {
+          if (r.request().method() !== 'POST') return r.fallback()
+          return r.fulfill({
+            headers: { 'Access-Control-Allow-Origin': origin },
+            body: '{"type":"delta","text":"只收到一部分"}\n',
+          })
         })
-      })
-    } else state.long = true
-    await submit('测试续写')
-    await page.locator('#more').waitFor()
-    await page.waitForFunction(() => document.querySelector('#books span'))
-    await page.reload()
-    await page.click('#menu')
-    await page.locator('#books span').first().click()
-    await page.locator('#more').waitFor()
-    assert.match(await page.innerText('#thread'), interrupted ? /回复中断/ : /输出上限/)
-    state.long = false
-    await page.unroute('**/v2/chat/stream')
-    await page.click('#more')
-    await page.locator('#send:enabled').waitFor()
-    assert.equal(state.body.messages.length, 3)
-    assert.match(state.body.messages[2].content, /继续/)
-    assert.ok(await page.isHidden('#more'))
-  })
+      } else state.long = true
+      await submit('测试续写')
+      await page.locator('#more').waitFor()
+      await page.waitForFunction(() => document.querySelector('#books span'))
+      await page.reload()
+      await page.click('#menu')
+      await page.locator('#books span').first().click()
+      await page.locator('#more').waitFor()
+      assert.match(
+        await page.innerText('#thread'),
+        interrupted ? /回复中断/ : /输出上限/,
+      )
+      state.long = false
+      await page.unroute('**/v2/chat/stream')
+      await page.click('#more')
+      await page.locator('#send:enabled').waitFor()
+      assert.equal(state.body.messages.length, 3)
+      assert.match(state.body.messages[2].content, /继续/)
+      assert.ok(await page.isHidden('#more'))
+    },
+  )
 }
-test('edit retry preserves the separate draft, attachment, prompt and conflict id', async t => {
+test('edit retry preserves the separate draft, attachment, prompt and conflict id', async (t) => {
   const { page, state, submit } = await startTools(t)
   await page.setInputFiles('#choose-image', {
-    name: 'ref.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
+    name: 'ref.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
   })
   let release
-  const pending = new Promise(r => { release = r })
+  const pending = new Promise((r) => {
+    release = r
+  })
   const conflict = crypto.randomUUID()
-  await page.route('**/v2/chat/image', async r => {
+  await page.route('**/v2/chat/image', async (r) => {
     if (r.request().method() !== 'POST') return r.fallback()
     await pending
     return r.fulfill({
-      status: 409, json: { code: 'image_busy', conflict },
+      status: 409,
+      json: { code: 'image_busy', conflict },
       headers: { 'Access-Control-Allow-Origin': origin },
     })
   })
@@ -733,59 +807,80 @@ test('edit retry preserves the separate draft, attachment, prompt and conflict i
   assert.match(state.lastForm, /name="image"/)
   assert.equal(await page.locator('#thread .user').count(), 1)
 })
-test('tool switch allows keeping the selected reference', async t => {
+test('tool switch allows keeping the selected reference', async (t) => {
   const { page } = await startTools(t)
   await page.setInputFiles('#choose-image', {
-    name: 'ref.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
+    name: 'ref.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
   })
-  page.once('dialog', d => d.dismiss())
+  page.once('dialog', (d) => d.dismiss())
   await page.click('[data-tool=search]')
   assert.ok(await page.isVisible('#reference img'))
-  assert.equal(await page.getAttribute('[data-tool=edit]', 'aria-pressed'), 'true')
-  page.once('dialog', d => d.accept())
+  assert.equal(
+    await page.getAttribute('[data-tool=edit]', 'aria-pressed'),
+    'true',
+  )
+  page.once('dialog', (d) => d.accept())
   await page.click('[data-tool=generate]')
   assert.ok(await page.isHidden('#reference img'))
 })
 for (const same of [true, false]) {
-  test('expired login restores draft only to its original account, same=' + same, async t => {
-    const { page, submit } = await startTools(t)
-    const next = same ? user : { ...user, id: crypto.randomUUID(), email: 'other@example.org' }
-    await mockLogin(page, next)
-    let attempts = 0
-    await page.route('**/v2/chat/stream', r => {
-      if (r.request().method() !== 'POST') return r.fallback()
-      attempts++
-      return r.fulfill({ status: 401, json: { code: 'SESSION_EXPIRED' },
-        headers: { 'Access-Control-Allow-Origin': origin } })
-    })
-    await page.click('#menu')
-    await page.click('#temp')
-    await page.click('[data-tool=search]')
-    await submit('保留我的草稿')
-    await page.click('#reauth')
-    await page.fill('#auth-email', next.email)
-    await page.click('#auth-submit')
-    await page.fill('#auth-code', '111111')
-    await page.click('#auth-submit')
-    await page.locator('#auth-dialog').waitFor({ state: 'hidden' })
-    assert.equal(attempts, 1)
-    assert.equal(await page.inputValue('#input'), same ? '保留我的草稿' : '')
-    assert.equal(await page.isHidden('#save'), same)
-    assert.equal(await page.getAttribute('[data-tool=search]', 'aria-pressed'), String(same))
-  })
+  test(
+    'expired login restores draft only to its original account, same=' + same,
+    async (t) => {
+      const { page, submit } = await startTools(t)
+      const next = same
+        ? user
+        : { ...user, id: crypto.randomUUID(), email: 'other@example.org' }
+      await mockLogin(page, next)
+      let attempts = 0
+      await page.route('**/v2/chat/stream', (r) => {
+        if (r.request().method() !== 'POST') return r.fallback()
+        attempts++
+        return r.fulfill({
+          status: 401,
+          json: { code: 'SESSION_EXPIRED' },
+          headers: { 'Access-Control-Allow-Origin': origin },
+        })
+      })
+      await page.click('#menu')
+      await page.click('#temp')
+      await page.click('[data-tool=search]')
+      await submit('保留我的草稿')
+      await page.click('#reauth')
+      await page.fill('#auth-email', next.email)
+      await page.click('#auth-submit')
+      await page.fill('#auth-code', '111111')
+      await page.click('#auth-submit')
+      await page.locator('#auth-dialog').waitFor({ state: 'hidden' })
+      assert.equal(attempts, 1)
+      assert.equal(await page.inputValue('#input'), same ? '保留我的草稿' : '')
+      assert.equal(await page.isHidden('#save'), same)
+      assert.equal(
+        await page.getAttribute('[data-tool=search]', 'aria-pressed'),
+        String(same),
+      )
+    },
+  )
 }
 
-test('a cached page from before the recovery controls can still send and save', async t => {
+test('a cached page from before the recovery controls can still send and save', async (t) => {
   const { page } = await fixture(t)
-  const cached = fs.readFileSync(path.join(__dirname, '../../chat-lite/index.html'), 'utf8')
+  const cached = fs
+    .readFileSync(path.join(__dirname, '../../chat-lite/index.html'), 'utf8')
     .replace(/<div id="image-recovery"[^]*?<\/div>/, '')
     .replace(/<button id="reauth".*?<\/button>/, '')
-  await page.route(origin + '/chat-lite/', r => r.fulfill({
-    contentType: 'text/html',
-    body: cached,
-  }))
+  await page.route(origin + '/chat-lite/', (r) =>
+    r.fulfill({
+      contentType: 'text/html',
+      body: cached,
+    }),
+  )
   await page.goto(origin + '/chat-lite/')
-  await page.waitForFunction(() => document.querySelector('#model').value === 'gpt-5.4-mini')
+  await page.waitForFunction(
+    () => document.querySelector('#model').value === 'gpt-5.4-mini',
+  )
   await page.fill('#input', '缓存回归')
   await page.click('#send')
   await page.locator('#books span').filter({ hasText: '缓存回归' }).waitFor()
@@ -793,18 +888,20 @@ test('a cached page from before the recovery controls can still send and save', 
   assert.equal(await page.locator('#retry-image').count(), 1)
 })
 
-test('deleted tab keeps the parallel image instead of reviving text', async t => {
+test('deleted tab keeps the parallel image instead of reviving text', async (t) => {
   const { page, state, submit } = await startTools(t)
   await page.setViewportSize({ width: 1200, height: 800 })
   await submit('原对话')
   await page.locator('#books span').waitFor()
   const other = await page.context().newPage()
   other.setDefaultTimeout(5000)
-  other.on('dialog', d => d.accept())
+  other.on('dialog', (d) => d.accept())
   await other.goto(page.url())
   await other.locator('#books span').click()
   let release
-  state.waitImage = new Promise(resolve => { release = resolve })
+  state.waitImage = new Promise((resolve) => {
+    release = resolve
+  })
   await page.click('[data-tool=generate]')
   await submit('新图片')
   await page.locator('[data-job]').waitFor()
@@ -818,20 +915,27 @@ test('deleted tab keeps the parallel image instead of reviving text', async t =>
   await page.reload()
   await page.locator('#books span').click()
   await page.locator('.artwork').waitFor()
-  assert.deepEqual(await page.locator('article.user').allTextContents(), ['新图片'])
+  assert.deepEqual(await page.locator('article.user').allTextContents(), [
+    '新图片',
+  ])
 })
 
-test('expired continuation restores the original turn before manual resend', async t => {
+test('expired continuation restores the original turn before manual resend', async (t) => {
   const { page, state, submit } = await startTools(t)
   await mockLogin(page)
   state.long = true
   await submit('长文章')
   await page.locator('#more').waitFor()
   state.long = false
-  await page.route('**/v2/chat/stream', r => r.request().method() !== 'POST'
-    ? r.fallback()
-    : r.fulfill({ status: 401, json: { code: 'SESSION_EXPIRED' },
-      headers: { 'Access-Control-Allow-Origin': origin } }))
+  await page.route('**/v2/chat/stream', (r) =>
+    r.request().method() !== 'POST'
+      ? r.fallback()
+      : r.fulfill({
+          status: 401,
+          json: { code: 'SESSION_EXPIRED' },
+          headers: { 'Access-Control-Allow-Origin': origin },
+        }),
+  )
   await page.click('#more')
   await page.click('#reauth')
   await page.fill('#auth-email', user.email)
@@ -841,7 +945,7 @@ test('expired continuation restores the original turn before manual resend', asy
   await page.locator('#auth-dialog').waitFor({ state: 'hidden' })
   assert.match(await page.inputValue('#input'), /请紧接/)
   assert.equal(await page.locator('article.user').innerText(), '长文章')
-  assert.equal(state.requests.filter(x => x.endsWith('/stream')).length, 1)
+  assert.equal(state.requests.filter((x) => x.endsWith('/stream')).length, 1)
   await page.unroute('**/v2/chat/stream')
   await page.click('#send')
   await page.locator('#send:enabled').waitFor()
@@ -852,63 +956,206 @@ test('expired continuation restores the original turn before manual resend', asy
 })
 
 for (const manual of [true, false]) {
-  test('slow model configuration respects first selection, manual=' + manual, async t => {
-    const { page, state } = await fixture(t)
-    let release
-    const pending = new Promise(resolve => { release = resolve })
-    await page.route('**/v2/chat/config', async r => {
-      if (r.request().method() === 'GET') await pending
-      return r.fallback()
-    })
-    await page.goto(origin + '/chat-lite/')
-    await page.waitForFunction(() => document.querySelector('#model').value === '')
-    if (manual) await page.selectOption('#model', 'gpt-6.2-sol')
-    await page.fill('#input', '第一条')
-    await page.click('#send')
-    if (manual) await page.locator('#send:enabled').waitFor()
-    else {
-      await page.getByText('正在加载默认模型…').waitFor()
-      assert.equal(state.body, undefined)
-    }
-    release()
-    await page.locator('#send:enabled').waitFor()
-    await page.waitForFunction(() => document.querySelector('#model').options.length === 2)
-    const expected = manual ? 'gpt-6.2-sol' : 'gpt-5.4-mini'
-    assert.equal(state.body.model, expected)
-    assert.equal(await page.inputValue('#model'), expected)
-    assert.equal(state.requests.filter(s => s.endsWith('/stream')).length, 1)
-    assert.equal(state.requests.filter(s => s.endsWith('/config')).length, 1)
-  })
+  test(
+    'slow model configuration respects first selection, manual=' + manual,
+    async (t) => {
+      const { page, state } = await fixture(t)
+      let release
+      const pending = new Promise((resolve) => {
+        release = resolve
+      })
+      await page.route('**/v2/chat/config', async (r) => {
+        if (r.request().method() === 'GET') await pending
+        return r.fallback()
+      })
+      await page.goto(origin + '/chat-lite/')
+      await page.waitForFunction(
+        () => document.querySelector('#model').value === '',
+      )
+      if (manual) await page.selectOption('#model', 'gpt-6.2-sol')
+      await page.fill('#input', '第一条')
+      await page.click('#send')
+      if (manual) await page.locator('#send:enabled').waitFor()
+      else {
+        await page.getByText('正在加载默认模型…').waitFor()
+        assert.equal(state.body, undefined)
+      }
+      release()
+      await page.locator('#send:enabled').waitFor()
+      await page.waitForFunction(
+        () => document.querySelector('#model').options.length === 2,
+      )
+      const expected = manual ? 'gpt-6.2-sol' : 'gpt-5.4-mini'
+      assert.equal(state.body.model, expected)
+      assert.equal(await page.inputValue('#model'), expected)
+      assert.equal(
+        state.requests.filter((s) => s.endsWith('/stream')).length,
+        1,
+      )
+      assert.equal(
+        state.requests.filter((s) => s.endsWith('/config')).length,
+        1,
+      )
+    },
+  )
 }
 
-test('reading earlier text stays put while streaming and resumes at the bottom', async t => {
+test('reading earlier text stays put while streaming and resumes at the bottom', async (t) => {
   const { page, submit } = await startTools(t)
   await page.evaluate(() => {
     const fetch = window.fetch
     window.fetch = (url, opts) => {
       if (!String(url).endsWith('/stream')) return fetch(url, opts)
-      return Promise.resolve(new Response(new ReadableStream({
-        start(out) {
-          const emit = obj => out.enqueue(new TextEncoder().encode(JSON.stringify(obj) + '\n'))
-          emit({ type: 'delta', text: '长段落\n'.repeat(80) })
-          window.nextChunk = last => {
-            emit({ type: 'delta', text: last ? '结尾\n'.repeat(10) : '中间段落\n' })
-            if (last) {
-              emit({ type: 'error', code: 'output_limit' })
-              out.close()
-            }
-          }
-        },
-      })))
+      return Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start(out) {
+              const emit = (obj) =>
+                out.enqueue(
+                  new TextEncoder().encode(JSON.stringify(obj) + '\n'),
+                )
+              emit({ type: 'delta', text: '长段落\n'.repeat(80) })
+              window.nextChunk = (last) => {
+                emit({
+                  type: 'delta',
+                  text: last ? '结尾\n'.repeat(10) : '中间段落\n',
+                })
+                if (last) {
+                  emit({ type: 'error', code: 'output_limit' })
+                  out.close()
+                }
+              }
+            },
+          }),
+        ),
+      )
     }
   })
   await submit('写文章')
   await page.getByText('正在回复…').waitFor()
   const thread = page.locator('#thread')
-  await thread.evaluate(el => { el.scrollTop = 100; window.nextChunk(false) })
+  await thread.evaluate((el) => {
+    el.scrollTop = 100
+    window.nextChunk(false)
+  })
   await page.getByText(/中间段落/).waitFor()
-  assert.equal(await thread.evaluate(el => el.scrollTop), 100)
-  await thread.evaluate(el => { el.scrollTop = el.scrollHeight; window.nextChunk(true) })
+  assert.equal(await thread.evaluate((el) => el.scrollTop), 100)
+  await thread.evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+    window.nextChunk(true)
+  })
   await page.locator('#more').waitFor()
-  assert.ok(await thread.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 3))
+  assert.ok(
+    await thread.evaluate(
+      (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 3,
+    ),
+  )
+})
+
+test('workspace sends images and text together, no search or video, no cloud files in temporary chat', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  const files = page.locator('input[type=file][multiple]').first()
+  const items = [
+    {
+      name: 'hello.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(png, 'base64'),
+    },
+    {
+      name: '文档.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('测试资料'),
+    },
+    { name: 'video.mp4', mimeType: 'video/mp4', buffer: Buffer.from('skip') },
+  ]
+  await page.click('#add-files')
+  assert.ok(await page.getByText('图片或文件', { exact: true }).isVisible())
+  await files.setInputFiles(items)
+  await page.locator('#entry .filebar button').first().waitFor()
+  assert.equal(await page.locator('#entry .filebar button').count(), 2)
+  await submit('解释附件')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(state.files?.length, 2)
+  assert.equal(state.body.web, undefined)
+  assert.match(state.body.parts[0].image, /^data:image\/jpeg;base64,/)
+  assert.match(state.body.parts[1].text, /测试资料/)
+  await submit('后续')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(state.body.parts, undefined)
+  assert.equal(state.body.messages.length, 3)
+  await page.click('#menu')
+  await page.click('#temp')
+  await files.setInputFiles(items.slice(0, 2))
+  await submit('临时')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(state.files.length, 2)
+  assert.equal(state.body.parts.length, 2)
+})
+test('workspace renders safe markdown, exports, labels and restores a typed draft', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  state.answer =
+    '# 标题\n\n|日期|数值|\n|---|---|\n|今天|12|\n\n```js\nalert(1)\n```\n\n<img src="x">\n![a](https://example.org/x)'
+  await submit('表格')
+  await page.locator('.rich table').waitFor()
+  assert.equal(await page.locator('.rich img').count(), 0)
+  assert.equal(await page.locator('.rich code').innerText(), 'alert(1)\n')
+  await page.click('#details')
+  await page.getByPlaceholder('对话名称').fill('新名称')
+  await page.getByPlaceholder('标签，用逗号分隔').fill('日报')
+  await page.getByText('收藏', { exact: true }).last().click()
+  await page.getByText('保存对话信息').click()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.locator('#books span').filter({ hasText: '新名称' }).waitFor()
+  await page.fill('#history-query', '日报')
+  assert.equal(await page.locator('#books span').count(), 1)
+  await page.fill('#input', '尚未发送')
+  await page.reload()
+  await page.waitForFunction(
+    () => document.querySelector('#input').value === '尚未发送',
+  )
+  await page.locator('.rich table').waitFor()
+  await page.click('#details')
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByText('导出 JSON').click(),
+  ])
+  assert.equal(download.suggestedFilename(), 'Xwork.json')
+})
+test('workspace assistant, persistent search, automatic tools and text import', async (t) => {
+  const { page, state, submit } = await startTools(t)
+  await page.click('#add-files')
+  await page.getByText('本对话持续联网').click()
+  await page.getByText('私人助手', { exact: true }).click()
+  await page.getByText('新建助手').click()
+  await page.getByPlaceholder('助手名称').fill('翻译官')
+  await page.getByPlaceholder('用途和指令').fill('只翻译')
+  await page.locator('dialog[open]').getByText('保存', { exact: true }).click()
+  await page.getByText('翻译官', { exact: true }).click()
+  for (const q of ['第一句', '第二句']) {
+    await submit(q)
+    await page.locator('#send:enabled').waitFor()
+    assert.equal(state.body.persona, '只翻译')
+    assert.equal(state.body.web, true)
+  }
+  await page.click('#menu')
+  await page.click('#new')
+  await submit('请画一只猫')
+  await page.locator('.artwork').waitFor()
+  await page.click('#menu')
+  await page.getByText('导入', { exact: true }).click()
+  await page.locator('dialog[open] textarea').fill(
+    JSON.stringify({
+      messages: [
+        ['我', '导入例子'],
+        ['ChatGPT', '已导入'],
+      ],
+    }),
+  )
+  await page.getByText('预览', { exact: true }).click()
+  await page.getByText('确认导入').click()
+  await page
+    .locator('#thread')
+    .getByText('已导入', { exact: false })
+    .first()
+    .waitFor()
 })
