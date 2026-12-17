@@ -131,6 +131,7 @@ async function fixture(t, signed = true, options = {}) {
       if (action) state.job = action
       return reply({
         alerts: state.alerts || [],
+        memory: state.memory,
         total: 30475000000,
         free: state.alerts?.includes('disk') ? 1500000000 : 24630000000,
         pulse: Date.now(),
@@ -231,6 +232,9 @@ test('main shortcut reuses persisted session with stalled sync and no legacy OAu
   assert.equal(state.body.model, 'gpt-5.4-mini')
   assert.deepEqual(state.requests, ['/v2/chat/config', '/v2/chat/stream'])
   assert.equal(await page.locator('#site-links').isVisible(), true)
+  assert.deepEqual(await page.locator('#site-links a').allTextContents(), ['返回工具站'])
+  assert.equal(await page.locator('link[rel=preconnect][crossorigin][href="https://chat.xyh.com.de"]').count(), 1)
+  assert.equal(await page.locator('script[defer][src]').count(), 5)
 })
 test('guests prompted for login without sending a message', async (t) => {
   const { page, state } = await fixture(t, false)
@@ -1383,7 +1387,10 @@ for (const width of [390, 1366])
       const { page, state } = await fixture(t, true, {
         viewport: { width, height: 844 },
       })
-      state.alerts = ['disk', 'backup']
+      state.memory = {
+        tunnel: { current: 155 * 1048576, limit: 160 * 1048576, peak: 160 * 1048576, oomKills: 1 },
+      }
+      state.alerts = ['disk', 'backup', 'memory', 'oom']
       await page.goto(origin + '/admin/#overview')
       await page
         .locator('#ops-banner')
@@ -1391,6 +1398,8 @@ for (const width of [390, 1366])
         .waitFor()
       assert.match(await page.locator('#ops-banner').innerText(), /备份失败/)
       await page.locator('#ops-summary a').click()
+      await page.getByText('155.0 / 160.0 MiB').waitFor()
+      assert.match(await page.locator('#ops-banner').innerText(), /内存不足/)
       await page.getByLabel('全站每日上限').fill('8')
       await page.getByText('恢复缺失附件', { exact: true }).click()
       await page.locator('#confirm-dialog[open]').waitFor()
