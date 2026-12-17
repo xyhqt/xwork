@@ -64,12 +64,13 @@ if (live) {
   $('#model').onchange = () => {
     modelPicked = true
   }
-  $('#input').addEventListener('input', () => {
-    if (Date.now() - lastCheck > 45000) warm()
-  })
-  window.addEventListener('focus', () => {
-    if (Date.now() - lastCheck > 45000) warm()
-  })
+  const refreshIfStale = () => {
+    if (!document.hidden && Date.now() - lastCheck > 45000) warm()
+  }
+  $('#input').addEventListener('input', refreshIfStale)
+  $('#input').addEventListener('focus', refreshIfStale)
+  window.addEventListener('focus', refreshIfStale)
+  document.addEventListener('visibilitychange', refreshIfStale)
 }
 function warm() {
   if (!live || owner === 'guest') return
@@ -1151,6 +1152,23 @@ const errors = {
   model_denied: '模型不可用',
   probe_only: '当前仅允许固定测速短句',
 }
+// Match the original serialized UTF-8 limit without repeatedly encoding
+// a shrinking conversation. Each retained pair adds two separating commas.
+function trimContext(input, limit) {
+  const { messages } = input
+  if (messages.length <= 1) return false
+  const encoder = new TextEncoder()
+  const size = (value) => encoder.encode(JSON.stringify(value)).length
+  let used = size({ ...input, messages: [messages.at(-1)] })
+  for (let i = messages.length - 3; i >= 0; i -= 2) {
+    used += size(messages[i]) + size(messages[i + 1]) + 2
+    if (used > limit) {
+      messages.splice(0, i + 2)
+      return true
+    }
+  }
+  return false
+}
 async function send(replaces, retryId) {
   const start = performance.now()
   if (busy) return
@@ -1209,15 +1227,7 @@ async function send(replaces, retryId) {
     ...(extra?.agent() ? { persona: extra.agent() } : {}),
     replaces: replaces || predecessor('text'),
   }
-  // Keep the newest complete pairs when earlier answers are very long.
-  const bytes = new TextEncoder()
-  while (
-    messages.length > 1 &&
-    bytes.encode(JSON.stringify(input)).length > (extra ? 170000 : 65000)
-  ) {
-    messages.splice(0, 2)
-    clipped = true
-  }
+  if (trimContext(input, extra ? 170000 : 65000)) clipped = true
   const ctrl = new AbortController()
   controller = ctrl
   state(true, '正在发送…')
@@ -1251,6 +1261,7 @@ async function send(replaces, retryId) {
     pendingText = '',
     timing = false,
     preparedAt,
+    acceptedAt,
     visibleAt,
     reportToken,
     replyNode
@@ -1341,6 +1352,7 @@ async function send(replaces, retryId) {
           state(true, '正在整理 ' + sources.length + ' 条来源…')
         }
         if (ev.type === 'accepted') {
+          acceptedAt = Math.round(performance.now() - start)
           prep = ev.prep
           timing =
             !!ev.timing && live && !probe && !ephemeral && !document.hidden
@@ -1469,6 +1481,7 @@ async function send(replaces, retryId) {
           body: JSON.stringify({
             id: input.id,
             prepare: preparedAt,
+            accepted: acceptedAt,
             arrival: first,
             paint: visibleAt,
           }),

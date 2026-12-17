@@ -132,6 +132,7 @@ async function fixture(t, signed = true, options = {}) {
       return reply({
         alerts: state.alerts || [],
         memory: state.memory,
+        latency: state.latency,
         total: 30475000000,
         free: state.alerts?.includes('disk') ? 1500000000 : 24630000000,
         pulse: Date.now(),
@@ -1387,6 +1388,11 @@ for (const width of [390, 1366])
       const { page, state } = await fixture(t, true, {
         viewport: { width, height: 844 },
       })
+      state.latency = [{
+        model: 'gpt-6.2-sol', kind: 'text', count: 3, failures: 0, timeouts: 0,
+        connections: { reused: 2, warmed: 1, cold: 0 },
+        connect: { p50: 10, p95: 20, n: 3 },
+      }]
       state.memory = {
         tunnel: { current: 155 * 1048576, limit: 160 * 1048576, peak: 160 * 1048576, oomKills: 1 },
       }
@@ -1399,6 +1405,9 @@ for (const width of [390, 1366])
       assert.match(await page.locator('#ops-banner').innerText(), /备份失败/)
       await page.locator('#ops-summary a').click()
       await page.getByText('155.0 / 160.0 MiB').waitFor()
+      await page.getByText(/聊天响应速度 · 3 次请求/).click()
+      await page.getByText(/复用 2 · 预热 1 · 新建 0/).waitFor()
+      await page.getByText('0.01 / 0.02', { exact: true }).waitFor()
       assert.match(await page.locator('#ops-banner').innerText(), /内存不足/)
       await page.getByLabel('全站每日上限').fill('8')
       await page.getByText('恢复缺失附件', { exact: true }).click()
@@ -1473,11 +1482,53 @@ test('stream updates are batched and anonymous timings follow a completed reply'
   assert.ok((await page.evaluate(() => window.appendCount)) < 30)
   await page.waitForTimeout(650)
   assert.deepEqual(Object.keys(state.timing).sort(), [
+    'accepted',
     'arrival',
     'id',
     'paint',
     'prepare',
   ])
+  assert.ok(state.timing.accepted >= state.timing.prepare)
+  assert.ok(state.timing.arrival >= state.timing.accepted)
   assert.ok(state.timing.paint >= state.timing.arrival)
   assert.equal(state.timing.id, state.body.id)
+})
+
+test('long contexts keep exactly the same complete pairs at UTF-8 boundaries', async (t) => {
+  const { page } = await startTools(t)
+  const exact = await page.evaluate(() => {
+    const bytes = new TextEncoder()
+    for (const n of [1, 2, 8, 24]) {
+      const messages = Array.from({ length: 2*n+1 }, (_, i) => ({
+        role: i % 2 ? 'assistant' : 'user',
+        content: ('中文🙂' + String.fromCharCode(34, 10, 92)).repeat(1700),
+      }))
+      const input = { messages, persona: '测试', replaces: undefined }
+      const length = bytes.encode(JSON.stringify(input)).length
+      for (const limit of [65000, 170000, length - 1, length, length + 1]) {
+        const expected = structuredClone(input), actual = structuredClone(input)
+        while (expected.messages.length > 1 && bytes.encode(JSON.stringify(expected)).length > limit)
+          expected.messages.splice(0, 2)
+        const changed = trimContext(actual, limit)
+        if (changed !== (expected.messages.length !== messages.length) ||
+            JSON.stringify(actual) !== JSON.stringify(expected)) return false
+      }
+    }
+    return true
+  })
+  assert.ok(exact)
+})
+
+test('returning to an idle composer refreshes once without changing a picked model', async (t) => {
+  const { page, state } = await startTools(t)
+  await page.selectOption('#model', 'gpt-6.2-sol')
+  await page.locator('#input').blur()
+  await page.clock.setFixedTime(new Date(Date.now() + 50000))
+  const ready = page.waitForResponse((r) => r.url().endsWith('/config'))
+  await page.focus('#input')
+  await page.fill('#input', 'draft')
+  await ready
+  assert.equal(state.requests.filter((v) => v.endsWith('/config')).length, 2)
+  assert.equal(await page.inputValue('#model'), 'gpt-6.2-sol')
+  assert.equal(await page.inputValue('#input'), 'draft')
 })
