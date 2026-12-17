@@ -445,7 +445,7 @@ window.createHistory = function createHistory(owner, ui) {
     if (!aborted()) ui.resume?.(items.get(ui.current?.()))
     show()
     notify(local ? '仅本机 · 登录后同步新对话' : '本机已就绪 · 待同步')
-    schedule(250)
+    schedule(ui.offline ? 120 : 250)
     review().catch(() => notify('未能读取中断记录，请刷新'))
   })()
   ready.catch(() => notify('本机存储不可用 · 未保存'))
@@ -985,20 +985,35 @@ window.createHistory = function createHistory(owner, ui) {
       }
     }
   }
-  function refresh() {
+  function refresh(delay = 300) {
     if (writeFailed) flush()
     const id = ui.current?.()
     if (id) pending.add(id)
     refreshLocal()
-    schedule(300)
+    schedule(typeof delay === 'number' ? delay : 300)
   }
   // The live app also handles network recovery after a failed navigation.
   if (!ui.offline) window.addEventListener('online', refresh, { signal: stop.signal })
   window.addEventListener('offline', () => {
     if (!local) notify('离线 · 联网后同步')
   }, { signal: stop.signal })
-  window.addEventListener('focus', refresh, { signal: stop.signal })
+  let lastResume = -Infinity
+  function resume() {
+    if (document.hidden || !ui.offline) return
+    const now = performance.now()
+    if (now - lastResume < 750 || syncing) return
+    lastResume = now
+    refresh(80)
+  }
+  window.addEventListener('focus', ui.offline ? resume : refresh, { signal: stop.signal })
+  if (ui.offline) {
+    document.addEventListener('visibilitychange', resume, { signal: stop.signal })
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) resume()
+    }, { signal: stop.signal })
+  }
   return {
+    hasUnsaved: () => writeFailed || outbox.length > 0 || [...items.values()].some((row) => row.dirty),
     checkpoint,
     recover,
     load,
