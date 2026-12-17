@@ -12,4 +12,4 @@ R4S 上的 xwork-lite-tunnel 通过 Cloudflare Tunnel 接入 chat.xyh.com.de。x
 
 ## Pages 默认域名
 
-`functions/_middleware.js` 仅对 `xyh-xwork-tools.pages.dev` 返回 403。主站和预览域名继续执行原有路由。发布时保留项目根目录下的 functions 目录，避免仅上传静态文件导致限制失效。发布后检查主站首页、聊天页、后台和脚本返回 200，主站旧授权地址返回 410，默认域名返回 403。
+`functions/_middleware.js` 对 `xyh-xwork-tools.pages.dev` 及其下的部署地址和分支别名返回 403。主站和本地预览继续执行原有路由。历史部署保留当时的代码，需使用项目级 Cloudflare Access 限制访问。发布时保留项目根目录下的 functions 目录，避免仅上传静态文件导致限制失效。发布后检查主站首页、聊天页、后台和脚本返回 200，主站旧授权地址返回 410，默认域名返回 403，新部署地址返回 403 或要求 Access 身份验证。

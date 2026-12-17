@@ -1,7 +1,8 @@
 // Match the requested hostname, never a client-supplied forwarding header.
 export function onRequest({ request, next }) {
     const host = new URL(request.url).hostname.replace(/\.$/, '');
-    if (host !== 'xyh-xwork-tools.pages.dev') return next();
+    const project = 'xyh-xwork-tools.pages.dev';
+    if (host !== project && !host.endsWith('.' + project)) return next();
     return new Response('Forbidden', {
         status: 403,
         headers: {
