@@ -54,7 +54,7 @@ export async function startServer({ directory = projectRoot, liveReload = true, 
             response.writeHead(302, { Location: '/admin/' }).end();
             return;
         }
-        const file = pathname === '/chat-lite/' ? 'chat-lite/index.html' : pathname === '/chat-authorize' ? 'chat-authorize.html' : pathname === '/' ? 'index.html' : pathname === '/admin/' ? 'admin/index.html' : pathname.slice(1);
+        const file = pathname === '/chat-lite/' ? 'chat-lite/index.html' : pathname === '/' ? 'index.html' : pathname === '/admin/' ? 'admin/index.html' : pathname.slice(1);
         if (!allowed.has(file)) { response.writeHead(404).end('Not found'); return; }
         try {
             let body = await readFile(path.join(directory, file));
