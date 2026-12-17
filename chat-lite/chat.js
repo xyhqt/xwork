@@ -776,6 +776,7 @@ all('#prompts button').forEach(
         ][i],
       )),
 )
+let activeCheckpoint
 let historyStore,
   owner,
   current,
@@ -834,7 +835,7 @@ function reset(row, temp = false, force = false) {
   $('#more').hidden = !continuation()
   return true
 }
-function snapshot(interrupted = false) {
+function snapshot(interrupted = false, turnId) {
   if (probe || temporary || !msgs.length || !historyStore) return
   // Pinning and parallel text replies can save while an image is pending.
   // Keep its prompt and placeholder in the UI until we have the actual result.
@@ -856,7 +857,7 @@ function snapshot(interrupted = false) {
   // Pair identity, unlike array length or content, also handles repeated prompts.
   const appended = snapshot.filter((_, i) => !savedMessages.has(messages[i]))
   savedMessages = new Set(messages)
-  historyStore.save(
+  return historyStore.save(
     {
       id: current,
       version,
@@ -866,6 +867,7 @@ function snapshot(interrupted = false) {
     },
     expected,
     appended,
+    turnId,
   )
 }
 let historyLimit = 40
@@ -1076,6 +1078,26 @@ function account() {
     current: () => !temporary && current,
     summary: extra?.summaryRow,
     draftID: extra?.draftID,
+    windowId: extra?.windowId,
+    interrupted: extra?.interrupted,
+    unprotected: () => toast('本机暂时无法保存进度，请勿关闭页面'),
+    recovered(row, expected) {
+      if (current === row.id && version === expected)
+        this.received(row, expected)
+      else if (
+        !busy &&
+        !imageJob &&
+        !temporary &&
+        !$('#input').value &&
+        !refBlob &&
+        !retryImage &&
+        !extra.files().length &&
+        !msgs.length
+      ) {
+        reset(row, false, true)
+      }
+      toast('已保存到历史，未自动发送')
+    },
     staleDelete: () => toast('对话已更新，未删除，请核对后再操作'),
     discard: (key) => {
       asset(id, key, 'delete').catch(() => {})
@@ -1151,12 +1173,19 @@ if (!probe) {
     snapshot()
   }
   window.addEventListener('xwork-auth-change', account)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) activeCheckpoint?.flush()
+  })
   window.addEventListener('pagehide', () => {
+    if (activeCheckpoint) {
+      activeCheckpoint.leaving = true
+      activeCheckpoint.flush()
+    }
     if (live) {
       if (busy) controller?.abort()
       imageJob?.controller.abort()
     }
-    if (busy && msgs.at(-1)?.[0] !== '我') snapshot(true)
+    if (busy && !activeCheckpoint && msgs.at(-1)?.[0] !== '我') snapshot(true)
   })
   if (live && window.createExtras) extra = createExtras()
   account()
@@ -1274,6 +1303,11 @@ async function send(replaces, retryId) {
   if (trimContext(input, extra ? 170000 : 65000)) clipped = true
   const ctrl = new AbortController()
   controller = ctrl
+  const protection =
+    live && !probe && !ephemeral && extra
+      ? historyStore?.checkpoint?.(current, version, q, batch.length > 0)
+      : null
+  activeCheckpoint = protection
   state(true, '正在发送…')
   $('#stats').hidden = true
   if (!probe) $('#input').value = ''
@@ -1343,6 +1377,9 @@ async function send(replaces, retryId) {
           throw e
         }
       }
+      // Overlap the initial local write with auth and attachment preparation.
+      if (protection) await protection.initial
+      if (turn !== run || ctrl.signal.aborted) throw Error('stopped')
       untrack = trackStop(ctrl, input.id, token, 'text')
       headers.Authorization = 'Bearer ' + token
     } else headers['X-Xwork-Chat'] = '1'
@@ -1410,6 +1447,7 @@ async function send(replaces, retryId) {
               ev.text,
             ]
             msgs.push(assistant)
+            protection?.update(assistant)
             render(true, true)
             state(true, '正在回复…')
             replyNode = $('#thread').lastChild.lastChild
@@ -1450,6 +1488,7 @@ async function send(replaces, retryId) {
             })
           } else {
             assistant[1] += ev.text
+            protection?.update(assistant)
             pendingText += ev.text
             if (!frame) frame = requestAnimationFrame(flushText)
           }
@@ -1532,6 +1571,8 @@ async function send(replaces, retryId) {
         }).catch(() => {})
       }, 350)
     }
+    if (activeCheckpoint === protection) activeCheckpoint = undefined
+    if (turn !== run) protection?.finish(null, false)
     if (turn === run) {
       submitting = undefined
       const resumable = assistant && !ended && !stoppedByUser
@@ -1545,7 +1586,20 @@ async function send(replaces, retryId) {
         render(true, true)
       }
       $('#more').hidden = !continuation()
-      if (assistant || artDirty) snapshot()
+      const saved =
+        (assistant || artDirty) && !protection?.leaving
+          ? snapshot(false, protection?.id)
+          : null
+      // Keep an uncertain question if a newer draft already owns the composer.
+      const keep =
+        protection?.leaving ||
+        (!assistant &&
+          !stoppedByUser &&
+          dispatched &&
+          !conflict &&
+          $('#input').value.trim() !== q)
+      protection?.finish(saved, !keep)
+
       if (
         !assistant &&
         !stoppedByUser &&

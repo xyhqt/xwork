@@ -218,6 +218,7 @@ function createExtras() {
   input.addEventListener('input', saveDraft)
   window.addEventListener('pagehide', saveDraft)
   function accountChange(old, id) {
+    interrupted([])
     pendingFiles.clear()
     remoteIds.clear()
     needsRepair = false
@@ -287,6 +288,7 @@ function createExtras() {
     updateHint()
   }
   function resetExtras(force) {
+    reviewButton.hidden = temporary || !unfinished.length
     clear()
     prefs.always = !!settings.defaultSearch
     try {
@@ -707,6 +709,57 @@ function createExtras() {
       const control = action('固定附件', () => pinBatch(usable), 'pin-files')
       a.prepend(control)
     }
+  }
+  // The recovery prompt is independent of the current composer and its draft.
+  let unfinished = []
+  let windowId = crypto.randomUUID()
+  try {
+    const key = 'xwork.turn.window'
+    windowId = sessionStorage.getItem(key) || windowId
+    sessionStorage.setItem(key, windowId)
+  } catch {}
+  const reviewButton = action(
+    '查看中断记录',
+    () => {
+      if (locked()) return
+      const store = historyStore
+      const content = [
+        note(
+          '中断记录保存在本机。保存到历史后将尝试同步，原对话有变动时会另存本轮。不会自动重发。',
+        ),
+      ]
+      for (const row of unfinished) {
+        const resolve = async (discard) => {
+          if (store !== historyStore || locked()) return
+          if (discard && !confirm('仅放弃这条本机中断记录？')) return
+          close()
+          await store.recover(row, discard)
+        }
+        const buttons = el('div', null, 'flex-actions')
+        buttons.append(
+          action('保存到历史', () => resolve(false), 'solid'),
+          action('复制问题', () => navigator.clipboard.writeText(row.question)),
+          action('放弃记录', () => resolve(true)),
+        )
+        content.push(
+          el('strong', new Date(row.at).toLocaleString()),
+          el('pre', row.question),
+          row.answer
+            ? el('pre', row.answer)
+            : note('发送结果未确认，重发可能再次消耗额度。'),
+        )
+        if (row.attachments) content.push(note('仅恢复文字，附件需重新选择。'))
+        content.push(buttons)
+      }
+      show('中断记录', ...content)
+    },
+    'asset-action',
+  )
+  reviewButton.hidden = true
+  $('#input').before(reviewButton)
+  function interrupted(records) {
+    unfinished = records
+    reviewButton.hidden = temporary || !records.length
   }
   let retryId, retryQuestion
   const retryButton = action(
@@ -1560,6 +1613,8 @@ function createExtras() {
     accountChange,
     saveDraft,
     restoreDraft,
+    windowId,
+    interrupted,
     draftID() {
       try {
         return JSON.parse(sessionStorage.getItem(tag()))?.id
