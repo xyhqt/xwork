@@ -164,7 +164,7 @@ all('[data-page]').forEach((b) => (b.onclick = () => page(b.dataset.page)))
 $('#menu').onclick = () => document.body.classList.add('open')
 $('#shade').onclick = () => document.body.classList.remove('open')
 document.onkeydown = (e) => {
-  if (e.key === 'Escape') $('#shade').click()
+  if (e.key === 'Escape' && !$('dialog[open]')) $('#shade').click()
 }
 // Images never enter the text prompt, the sync outbox or the URL.
 let mode = '',
