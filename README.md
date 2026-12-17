@@ -1,6 +1,6 @@
 # Xwork 前端
 
-主站为 [tools.xyh.com.de](https://tools.xyh.com.de/)，备用站为 [GitHub Pages](https://xyhqt.github.io/xwork/)。本仓库只维护和发布前端页面、登录界面及浏览器 SDK。
+主站为 [tools.xyh.com.de](https://tools.xyh.com.de/)。本仓库只维护和发布前端页面、登录界面及浏览器 SDK。
 
 图片下载后端已迁到私有仓库 [xyhqt/xwork-image-api](https://github.com/xyhqt/xwork-image-api)，需要仓库访问权限。后端继续运行在现有 Cloudflare Worker，无须自行搭建服务器。前端通过 `image-config.js` 中的 HTTPS 接口访问后端。
 
@@ -33,7 +33,7 @@ npm run preview
 | --- | --- | --- |
 | `codex/<功能名>` | 单个功能的开发与本地预览 | 推送和 PR 运行检查 |
 | `dev` | 汇总完成的功能，集中验收 | 运行检查，不发布正式网站 |
-| `main` | 已确认发布的正式版本 | 检查通过后同一份产物发布到 Cloudflare Pages 和 GitHub Pages |
+| `main` | 已确认发布的正式版本 | 检查通过后发布到 Cloudflare Pages |
 
 日常流程为：`codex/<功能名>` → PR 合入 `dev` → 集中验收 → 用户要求发布 → PR 合入 `main`。保存、提交和推送开发分支均可反复进行，不需要每次部署。功能分支合入后及时删除；不要跨多次发布持续复用旧功能分支。
 
@@ -75,7 +75,7 @@ npm run vendor:auth
 
 ## 管理后台
 
-后台地址：`https://xyhqt.github.io/xwork/admin/`。复用主站的 Supabase 邮箱验证码登录；服务端确认管理员身份后，主站右上角才显示“管理后台”入口。知道后台地址不会获得管理权限。
+后台地址：`https://tools.xyh.com.de/admin/`。复用主站的 Supabase 邮箱验证码登录；服务端确认管理员身份后，主站右上角才显示“管理后台”入口。知道后台地址不会获得管理权限。
 
 第一版提供资源总览、图片下载权限名单、今日请求及最近 30 天的每日统计、个人/全站每日额度、最近 100 条操作记录。修改额度不清空已有下载计数，设置为 0 会暂停对应范围的下载；停用下载权限不会注销账号或停止聊天登录。尚未接入监控的外部服务会如实标示，并提供对应控制台入口。
 

@@ -94,14 +94,12 @@
         const projectId = (() => { try { return new URL(authURL).hostname.split('.')[0]; } catch { return ''; } })();
         const services = [
             ['Cloudflare Pages', '主站与新版文字聊天', 'tools.xyh.com.de', 'https://tools.xyh.com.de/chat-lite/', '未接入监控', '打开'],
-            ['GitHub Pages', '备用工具站', 'xyhqt.github.io/xwork', 'https://xyhqt.github.io/xwork/', '未接入监控', '打开'],
             ['Cloudflare Workers', '图片下载接口', new URL(apiOrigin).hostname, `${apiOrigin}/health`, '管理接口已连接', '检查'],
             ['Cloudflare R2', '旧版聊天图片存储与用量', 'R2 用量控制台', 'https://dash.cloudflare.com/?to=/:account/r2/overview', '未接入监控', '查看用量'],
             ['Supabase', '账号与统一登录', authURL ? new URL(authURL).hostname : '未配置', `https://supabase.com/dashboard/project/${projectId}/auth/users`, '身份已验证', '控制台'],
             ['LibreChat', '旧版 R4S 聊天服务', chatURL ? new URL(chatURL).hostname : '未配置', chatURL, '未接入监控', '打开'],
             ['MongoDB Atlas', '旧版聊天记录', 'LibreChat', 'https://cloud.mongodb.com/', '未接入监控', '控制台'],
             ['OpenAI API', '聊天模型', 'OpenAI', 'https://platform.openai.com/usage', '未接入监控', '控制台'],
-            ['ngrok', 'R4S 公网 HTTPS 隧道', 'ngrok', 'https://dashboard.ngrok.com/', '未接入监控', '控制台']
         ];
         for (const [name, purpose, address, url, status, action] of services) {
             const state = node('span', status, `state${status === '管理接口已连接' || status === '身份已验证' ? ' good' : ''}`);
