@@ -1532,3 +1532,141 @@ test('returning to an idle composer refreshes once without changing a picked mod
   assert.equal(await page.inputValue('#model'), 'gpt-6.2-sol')
   assert.equal(await page.inputValue('#input'), 'draft')
 })
+
+test('legacy threads keep full text, draft and DOM identity through lazy history and cache failure', async (t) => {
+  const { page } = await startTools(t)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const id = await page.evaluate(async (uid) => {
+    const db = await new Promise((resolve) => {
+      const req = indexedDB.open('xwork.threads.v2.' + uid)
+      req.onsuccess = () => resolve(req.result)
+    })
+    const tx = db.transaction('threads', 'readwrite')
+    const store = tx.objectStore('threads')
+    const id = crypto.randomUUID()
+    for (const key of [id, crypto.randomUUID()]) {
+      const version = crypto.randomUUID()
+      store.put({
+        id: key,
+        owner_id: uid,
+        edited_ms: Date.now(),
+        version,
+        base: version,
+        pinned: key === id,
+        messages:
+          key === id
+            ? [
+                ['设置', JSON.stringify({ title: '保留的标题', star: true })],
+                ...Array.from({ length: 120 }, (_, i) => [
+                  i % 2 ? 'gpt-5.4-mini' : '我',
+                  i === 2 ? '深处的关键词' : '第' + i + '条',
+                ]),
+              ]
+            : [['我', '无关对话']],
+      })
+    }
+    await new Promise((resolve) => (tx.oncomplete = resolve))
+    db.close()
+    return id
+  }, user.id)
+  const title = page.locator('#books span').filter({ hasText: '★ 保留的标题' })
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (value, ...args) {
+      if (sessionStorage.failIndex && Array.isArray(value.id)) {
+        // Duplicate keys abort the entire optional index transaction.
+        this.add(value)
+        return this.add(value)
+      }
+      return put.call(this, value, ...args)
+    }
+    const get = IDBObjectStore.prototype.get
+    window.bodyReads = []
+    IDBObjectStore.prototype.get = function (key) {
+      if (this.name === 'threads' && typeof key === 'string')
+        window.bodyReads.push(key)
+      return get.call(this, key)
+    }
+  })
+  await page.evaluate(() => (sessionStorage.failIndex = '1'))
+  await page.reload()
+  await title.waitFor()
+  await page.evaluate(() => sessionStorage.removeItem('failIndex'))
+  await page.reload()
+  await title.waitFor()
+  await page.reload()
+  await title.waitFor()
+  assert.deepEqual(await page.evaluate(() => window.bodyReads), [])
+  await page.fill('#history-query', '关键词')
+  await page.waitForFunction(
+    () => document.querySelectorAll('#books span').length === 1,
+  )
+  await title.click()
+  await page.locator('#older').waitFor()
+  assert.ok(
+    await page.evaluate(
+      (key) => window.bodyReads.filter((k) => k === key).length >= 2,
+      id,
+    ),
+  )
+  const tail = await page.locator('#thread article').last().elementHandle()
+  await page.click('#older')
+  assert.ok(await tail.evaluate((node) => node.isConnected))
+  assert.equal(await page.locator('#thread article').count(), 120)
+  await page.getByText('深处的关键词', { exact: true }).waitFor()
+  await page.fill('#input', '未发送草稿')
+  await page.reload()
+  await page.waitForFunction(
+    () => document.querySelector('#input').value === '未发送草稿',
+  )
+  await page.locator('#older').waitFor()
+  assert.equal(await page.locator('#thread article').count(), 60)
+})
+
+test('version checks continue past a server cap and detect a later deletion', async (t) => {
+  const { page } = await fixture(t)
+  const rows = Array.from({ length: 101 }, (_, i) => ({
+    owner_id: user.id,
+    id: '10000000-0000-4000-8000-' + String(i).padStart(12, '0'),
+    version: crypto.randomUUID(),
+    edited_ms: i,
+    pinned: false,
+    removed: false,
+    messages: [['我', '分页记录' + i]],
+  }))
+  const limits = []
+  let details = 0
+  await page.route('**/rest/v1/xwork_chat_history*', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const query = new URL(route.request().url()).searchParams
+    const id = query.get('id')
+    let json
+    if (query.get('select') === 'id,version') {
+      limits.push(query.get('limit'))
+      json = rows
+        .filter((row) => !id || row.id > id.slice(3))
+        .slice(0, 100)
+        .map(({ id, version }) => ({ id, version }))
+    } else {
+      details++
+      json = rows.filter((row) => id.includes(row.id))
+    }
+    return route.fulfill({ json, headers: { 'Access-Control-Allow-Origin': origin } })
+  })
+  await page.goto(origin + '/chat-lite/')
+  await page.getByText('云端已同步').waitFor()
+  const last = page.getByText('分页记录100', { exact: true })
+  await last.waitFor()
+  assert.deepEqual(limits, ['1000', '1000'])
+  assert.equal(details, 11)
+  Object.assign(rows.at(-1), {
+    version: crypto.randomUUID(),
+    removed: true,
+    messages: [],
+  })
+  await page.reload()
+  await page.getByText('云端已同步').waitFor()
+  assert.equal(await last.count(), 0)
+  assert.equal(limits.length, 4)
+  assert.equal(details, 12)
+})

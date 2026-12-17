@@ -72,6 +72,109 @@ window.createHistory = function createHistory(owner, ui) {
       work(store)
     })
   }
+  // Real IDs are strings. Array keys form a disjoint, disposable index in
+  // the same transaction domain, without upgrading or replacing the database.
+  const indexKey = (id) => ['list-v1', id]
+  function compact(row) {
+    if (
+      !ui.summary ||
+      row.dirty ||
+      row.removed ||
+      row.messages.some(([kind]) => kind === '附件' || kind === '图片')
+    )
+      return row
+    const { id, version, base, pinned, edited_ms } = row
+    return {
+      id,
+      version,
+      base,
+      pinned,
+      edited_ms,
+      summary: ui.summary(row.messages),
+    }
+  }
+  async function readList() {
+    const active = new Set([ui.current?.(), ui.draftID?.()])
+    const strings = IDBKeyRange.upperBound([], true)
+    await transaction('readwrite', (store) => {
+      const keys = store.getAllKeys(strings)
+      const index = store.getAll(IDBKeyRange.bound(indexKey(''), indexKey([])))
+      index.onsuccess = () => {
+        const cached = new Map()
+        for (const { id, value } of index.result) {
+          if (
+            value?.id === id[1] &&
+            typeof value.version === 'string' &&
+            Number.isSafeInteger(value.edited_ms) &&
+            typeof value.summary?.title === 'string'
+          )
+            cached.set(value.id, value)
+        }
+        function accept(row) {
+          if (!valid(row)) return
+          const entry = compact(row)
+          if (entry === row && cached.has(row.id))
+            store.delete(indexKey(row.id))
+          if (entry !== row && cached.get(row.id)?.version !== row.version)
+            store.put({ id: indexKey(row.id), value: entry })
+          items.set(row.id, active.has(row.id) ? row : entry)
+        }
+        if (!cached.size) {
+          store.getAll(strings).onsuccess = (e) =>
+            e.target.result.forEach(accept)
+          return
+        }
+        for (const id of keys.result) {
+          if (cached.has(id) && !active.has(id)) items.set(id, cached.get(id))
+          else store.get(id).onsuccess = (e) => accept(e.target.result)
+        }
+      }
+    })
+  }
+  async function load(entry) {
+    if (entry.messages) return entry
+    let row
+    await transaction('readonly', (store) => {
+      store.get(entry.id).onsuccess = (e) => {
+        row = e.target.result
+      }
+    })
+    if (aborted() || !valid(row)) throw Error('storage')
+    if (
+      row.version !== entry.version ||
+      row.removed ||
+      items.get(entry.id)?.version !== entry.version
+    ) {
+      pending.add(entry.id)
+      refreshLocal()
+      throw Error('changed')
+    }
+    return row
+  }
+  async function search(rows, query, cancelled) {
+    const matches = []
+    for (let i = 0; i < rows.length; i += 40) {
+      if (aborted() || cancelled()) return []
+      const batch = rows.slice(i, i + 40)
+      const found = new Set()
+      await transaction('readonly', (store) => {
+        function test(row) {
+          if (
+            valid(row) &&
+            !row.removed &&
+            row.messages.some((pair) => pair[1].toLowerCase().includes(query))
+          )
+            found.add(row.id)
+        }
+        for (const row of batch) {
+          if (row.messages) test(row)
+          else store.get(row.id).onsuccess = (e) => test(e.target.result)
+        }
+      })
+      matches.push(...batch.filter((row) => found.has(row.id)))
+    }
+    return matches
+  }
   const ready = (async () => {
     db = await new Promise((resolve, reject) => {
       const open = indexedDB.open('xwork.threads.v2.' + owner, 1)
@@ -108,11 +211,22 @@ window.createHistory = function createHistory(owner, ui) {
         }
       }
     }
-    await transaction('readonly', (s) => {
-      s.getAll().onsuccess = (e) => {
-        for (const r of e.target.result) if (valid(r)) items.set(r.id, r)
+    let indexed = false
+    if (ui.summary) {
+      try {
+        await readList()
+        indexed = true
+      } catch {
+        // A quota failure building the optional index must never hide history.
+        items.clear()
       }
-    })
+    }
+    if (!indexed)
+      await transaction('readonly', (s) => {
+        s.getAll().onsuccess = (e) => {
+          for (const r of e.target.result) if (valid(r)) items.set(r.id, r)
+        }
+      })
     if (!aborted()) ui.resume?.(items.get(ui.current?.()))
     show()
     notify(local ? '仅本机 · 登录后同步新对话' : '本机已就绪 · 待同步')
@@ -189,6 +303,9 @@ window.createHistory = function createHistory(owner, ui) {
           )
         }
         if (fork) store.add(fork)
+        // Invalidate atomically. Index creation is optional and must never
+        // compete for quota in the transaction saving a real message.
+        store.delete(indexKey(row.id))
         store.put(row)
         ok = true
       }
@@ -205,14 +322,14 @@ window.createHistory = function createHistory(owner, ui) {
             (r) =>
               r.id !== row.id &&
               !r.removed &&
-              r.messages.some(([kind, id]) => kind === '图片' && id === key),
+              r.messages?.some(([kind, id]) => kind === '图片' && id === key),
           )
         )
           ui.discard?.(key)
       }
     }
     if (ok) {
-      items.set(row.id, row)
+      items.set(row.id, ui.current?.() === row.id ? row : compact(row))
       if (!aborted() && (expected !== row.version || actual?.base !== row.base))
         channel?.postMessage(row.id)
     } else if (actual) {
@@ -350,7 +467,7 @@ window.createHistory = function createHistory(owner, ui) {
   async function ack(row) {
     const task = writes.then(async () => {
       const current = items.get(row.id)
-      if (!current || current.base !== row.base) return
+      if (!current?.messages || current.base !== row.base) return
       const parents = current.parents || []
       const index = parents.indexOf(row.version)
       if (current.version !== row.version && index < 0) return
@@ -443,7 +560,7 @@ window.createHistory = function createHistory(owner, ui) {
           row.removed ||
           row.id === active ||
           row.id === ui.current?.() ||
-          !row.messages.some(([k, v]) => k === '附件' && v.includes('local:'))
+          !row.messages?.some(([k, v]) => k === '附件' && v.includes('local:'))
         )
           continue
         const messages = structuredClone(row.messages)
@@ -556,7 +673,7 @@ window.createHistory = function createHistory(owner, ui) {
         const page = await cloud({
           select: 'id,version',
           order: 'id.asc',
-          limit: 100,
+          limit: 1000,
           ...(after ? { id: 'gt.' + after } : {}),
         })
         // Fetch only changed documents. A page of identifiers still catches
@@ -566,6 +683,7 @@ window.createHistory = function createHistory(owner, ui) {
         for (const remote of page) {
           check()
           const here = items.get(remote.id)
+          if (!here?.dirty && here?.version === remote.version) continue
           if (
             here?.version === remote.version ||
             here?.base === remote.version ||
@@ -600,7 +718,9 @@ window.createHistory = function createHistory(owner, ui) {
             await reconcile(remote, detail)
           }
         }
+        // Keep the previous minimum page size for servers with a lower cap.
         if (page.length < 100) break
+        if (page.at(-1).id === after) throw Error('pagination')
         after = page.at(-1).id
       }
       const rows = [...items.values()]
@@ -642,6 +762,8 @@ window.createHistory = function createHistory(owner, ui) {
   window.addEventListener('online', refresh, { signal: stop.signal })
   window.addEventListener('focus', refresh, { signal: stop.signal })
   return {
+    load,
+    search,
     resolveFiles,
     save,
     refresh,
