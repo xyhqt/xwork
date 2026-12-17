@@ -1,4 +1,8 @@
 :root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
   --ink: #141817;
   --green: #00554d;
   --mint: #d5eae5;
@@ -22,6 +26,7 @@ body {
   margin: 0;
   height: 100vh;
   height: 100dvh;
+  padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
   display: flex;
 }
 button,
@@ -74,7 +79,8 @@ aside {
   border-right: 1px solid #ddd;
   display: flex;
   flex-direction: column;
-  padding: 0 1vw;
+  padding: 0 1vw var(--safe-bottom);
+  overflow-y: auto;
 }
 aside button {
   font-size: clamp(16px, 1.45vw, 22px);
@@ -122,6 +128,7 @@ aside small {
   font-size: 0.96em;
 }
 #books {
+  min-height: 60px;
   flex: 1;
   overflow: auto;
 }
@@ -149,7 +156,7 @@ main {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--safe-bottom);
 }
 header {
   display: flex;
@@ -299,14 +306,14 @@ article small {
 }
 #toast {
   position: fixed;
-  bottom: 18px;
+  bottom: calc(18px + var(--safe-bottom));
   left: 50%;
   transform: translateX(-50%);
   background: #143832;
   color: white;
   padding: 10px 18px;
   border-radius: 12px;
-  max-width: 90vw;
+  max-width: min(90vw, calc(100vw - var(--safe-left) - var(--safe-right)));
   width: max-content;
   font-size: 14px;
 }
@@ -322,9 +329,10 @@ article small {
     display: none;
     position: fixed;
     inset: 0 auto 0 0;
-    width: min(82vw, 295px);
     z-index: 3;
-    padding: 12px;
+    padding: calc(12px + var(--safe-top)) 12px calc(12px + var(--safe-bottom))
+      calc(12px + var(--safe-left));
+    width: min(calc(82vw + var(--safe-left)), calc(295px + var(--safe-left)), calc(100vw - var(--safe-right)));
   }
   body.open aside {
     display: flex;
@@ -408,12 +416,6 @@ article small {
   }
   textarea {
     height: 44px;
-  }
-  aside {
-    overflow: auto;
-  }
-  #books {
-    min-height: 60px;
   }
   footer {
     padding: 6px;
@@ -538,8 +540,24 @@ html[data-mode='probe'] #books {
 #site-links:not([hidden]) {
   display: flex;
   justify-content: space-between;
-  padding: 12px 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 0 10px;
   font-size: 13px;
+}
+#site-links a,
+#install-chat {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+#install-chat {
+  color: var(--green);
+  font-size: inherit;
+  margin: 0;
+  padding: 0 4px;
+  gap: 4px;
+  font-weight: 600;
 }
 #site-links a {
   color: inherit;
@@ -1247,6 +1265,14 @@ html[data-chat-tight] .thumb-wrap button:first-child {
   display: none;
 }
 .sheet.photo-view {
-  padding: max(env(safe-area-inset-top), 16px) 14px
-    max(env(safe-area-inset-bottom), 16px);
+  padding: max(var(--safe-top), 16px) max(var(--safe-right), 14px)
+    max(var(--safe-bottom), 16px) max(var(--safe-left), 14px);
+}
+
+/* Fixed drawers and top-layer dialogs do not inherit the body's safe padding. */
+.sheet:not(.photo-view),
+#auth-dialog {
+  max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 16px);
+  max-height: min(84dvh, calc(100dvh - var(--safe-top) - var(--safe-bottom) - 16px));
+  inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
 }

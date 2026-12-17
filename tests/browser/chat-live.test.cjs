@@ -1670,3 +1670,340 @@ test('version checks continue past a server cap and detect a later deletion', as
   assert.equal(limits.length, 4)
   assert.equal(details, 12)
 })
+
+async function interruptibleStream(page, partial) {
+  await page.evaluate((partial) => {
+    const fetch = window.fetch
+    window.fetch = (url, options) => {
+      if (!String(url).endsWith('/stream')) return fetch(url, options)
+      return Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start(out) {
+              const emit = (value) =>
+                out.enqueue(
+                  new TextEncoder().encode(JSON.stringify(value) + '\n'),
+                )
+              emit({ type: 'accepted', prep: 1 })
+              if (partial) emit({ type: 'delta', text: '已收到第一段' })
+              window.addDelta = () => emit({ type: 'delta', text: '第二段' })
+            },
+          }),
+        ),
+      )
+    }
+  }, partial)
+}
+async function checkpoints(page) {
+  return page.evaluate(async (uid) => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('xwork.threads.v2.' + uid)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    const rows = await new Promise((resolve, reject) => {
+      const req = db.transaction('threads').objectStore('threads').getAll()
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    db.close()
+    return rows.filter((r) => r.id[0] === 'turn-v1')
+  }, user.id)
+}
+test('reload before first token keeps the sent question and a separate draft without replay', async (t) => {
+  const { page, submit, state } = await startTools(t)
+  await interruptibleStream(page, false)
+  await submit('未收到回答的问题')
+  await page.getByText(/正在等待 gpt/).waitFor()
+  assert.equal((await checkpoints(page))[0].question, '未收到回答的问题')
+  await page.fill('#input', '下一条草稿')
+  await page.reload()
+  await page.getByText('查看中断记录').click()
+  await page.getByText('未收到回答的问题', { exact: true }).waitFor()
+  await page.getByText('保存到历史', { exact: true }).click()
+  await page
+    .locator('#books span')
+    .filter({ hasText: '未收到回答的问题' })
+    .waitFor({ state: 'attached' })
+  assert.equal(await page.inputValue('#input'), '下一条草稿')
+  assert.deepEqual(await checkpoints(page), [])
+  assert.equal(state.requests.includes('/v2/chat/stream'), false)
+})
+test('partial answer survives reload and only continues manually; active sibling is protected', async (t) => {
+  const { page, submit, state } = await startTools(t)
+  await interruptibleStream(page, true)
+  await submit('中断示例')
+  await page.getByText('正在回复…').waitFor()
+  const other = await page.context().newPage()
+  await other.goto(origin + '/chat-lite/')
+  await other.getByText('正在同步…').waitFor()
+  assert.equal(await other.getByText('查看中断记录').isVisible(), false)
+  await other.close()
+  await page.evaluate(() => window.addDelta())
+  await page.getByText('已收到第一段第二段').waitFor()
+  await page.reload()
+  await page.getByText('查看中断记录').click()
+  await page.getByText('已收到第一段第二段').waitFor()
+  await page.getByText('保存到历史', { exact: true }).click()
+  await page.locator('#more').waitFor()
+  assert.deepEqual(await checkpoints(page), [])
+  assert.equal(state.requests.includes('/v2/chat/stream'), false)
+  await page.click('#more')
+  await page.locator('#send:enabled').waitFor()
+  assert.equal(state.body.messages[1].content, '已收到第一段第二段')
+  assert.equal(state.requests.filter((p) => p === '/v2/chat/stream').length, 1)
+  await page.reload()
+  await page.locator('#books span').first().waitFor({ state: 'attached' })
+  assert.deepEqual(await checkpoints(page), [])
+})
+test('temporary messages never create recovery records', async (t) => {
+  const { page, submit } = await startTools(t)
+  await page.click('#menu')
+  await page.click('#temp')
+  await interruptibleStream(page, true)
+  await submit('临时问题')
+  await page.getByText('已收到第一段').waitFor()
+  assert.deepEqual(await checkpoints(page), [])
+  await page.reload()
+  await page.getByText('正在同步…').waitFor({ state: 'attached' })
+  assert.deepEqual(await checkpoints(page), [])
+})
+test('a changed or deleted base cannot be overwritten by recovery from two tabs', async (t) => {
+  const { page, submit, state } = await startTools(t)
+  await submit('旧记录')
+  await page.locator('#books span').waitFor({ state: 'attached' })
+  await interruptibleStream(page, true)
+  await submit('中断问题')
+  await page.getByText('正在回复…').waitFor()
+  await page.reload()
+  const review = page.getByText('查看中断记录')
+  await review.waitFor()
+  const other = await page.context().newPage()
+  await other.goto(origin + '/chat-lite/')
+  await other.getByText('查看中断记录').click()
+  await page.click('#menu')
+  page.once('dialog', (d) => d.accept())
+  await page.locator('#books .del').click()
+  await page.locator('#books span').waitFor({ state: 'detached' })
+  await page.click('#new')
+  await review.click()
+  await page.getByText('保存到历史', { exact: true }).click()
+  await page.locator('#more').waitFor()
+  assert.doesNotMatch(await page.locator('#thread').innerText(), /旧记录/)
+  await other.getByText('保存到历史', { exact: true }).click()
+  await other.getByText('查看中断记录').waitFor({ state: 'hidden' })
+  await page.reload()
+  await page.locator('#books span').first().waitFor({ state: 'attached' })
+  assert.equal(await page.locator('#books span').count(), 1)
+  assert.deepEqual(await checkpoints(page), [])
+  assert.equal(state.requests.filter((p) => p === '/v2/chat/stream').length, 1)
+})
+test('storage errors warn without blocking an ordinary reply or changing its content', async (t) => {
+  const { page, submit } = await startTools(t)
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (value, ...args) {
+      if (value.id?.[0] === 'turn-v1') {
+        this.transaction.abort()
+        return
+      }
+      return put.call(this, value, ...args)
+    }
+  })
+  await submit('本机存储异常')
+  await page.getByText('本机暂时无法保存进度，请勿关闭页面').waitFor()
+  await page.locator('#thread article').filter({ hasText: 'OK' }).waitFor()
+  await page.locator('#books span').waitFor({ state: 'attached' })
+  assert.deepEqual(await checkpoints(page), [])
+})
+
+test('closed tab recovers only its own pending turn, appending to unchanged history once', async (t) => {
+  const { page, submit, state } = await startTools(t)
+  const context = page.context()
+  await submit('已完成问题')
+  await page.locator('#books span').waitFor({ state: 'attached' })
+  await interruptibleStream(page, true)
+  await submit('继续追问')
+  await page.getByText('正在回复…').waitFor()
+  assert.equal((await checkpoints(page))[0].answer, '已收到第一段')
+  await page.close()
+  const reopened = await context.newPage()
+  reopened.setDefaultTimeout(7000)
+  await reopened.goto(origin + '/chat-lite/')
+  await reopened.getByText('查看中断记录').click()
+  await reopened.getByText('保存到历史', { exact: true }).click()
+  await reopened.locator('#more').waitFor()
+  assert.deepEqual(await reopened.locator('article.user').allTextContents(), [
+    '已完成问题',
+    '继续追问',
+  ])
+  assert.equal(await reopened.locator('#books span').count(), 1)
+  assert.deepEqual(await checkpoints(reopened), [])
+  assert.equal(state.requests.filter((p) => p === '/v2/chat/stream').length, 1)
+})
+test('discarding a pending turn clears only its checkpoint and keeps prior messages', async (t) => {
+  const { page, submit } = await startTools(t)
+  await submit('保留问题')
+  await page.locator('#books span').waitFor({ state: 'attached' })
+  await interruptibleStream(page, false)
+  await submit('不保留问题')
+  await page.getByText(/正在等待 gpt/).waitFor()
+  await page.reload()
+  await page.getByText('查看中断记录').click()
+  page.once('dialog', (d) => d.accept())
+  await page.getByText('放弃记录', { exact: true }).click()
+  await page.getByText('查看中断记录').waitFor({ state: 'hidden' })
+  await page.reload()
+  await page.click('#menu')
+  await page.locator('#books span').click()
+  assert.deepEqual(await page.locator('article.user').allTextContents(), [
+    '保留问题',
+  ])
+  assert.deepEqual(await checkpoints(page), [])
+})
+
+test('interrupted review is scoped to its owner and hidden in a temporary conversation', async (t) => {
+  const { page, submit } = await startTools(t)
+  await interruptibleStream(page, false)
+  await submit('原账号待确认问题')
+  await page.getByText(/正在等待 gpt/).waitFor()
+  await page.reload()
+  const review = page.getByText('查看中断记录')
+  await review.waitFor()
+  await page.click('#menu')
+  await page.click('#temp')
+  assert.equal(await review.isVisible(), false)
+  await page.click('#menu')
+  await page.click('#new')
+  await review.click()
+  await page.getByText('原账号待确认问题', { exact: true }).waitFor()
+  await page.evaluate(() => {
+    window.XworkAuth.getUser = () => ({
+      id: '00000000-0000-4000-8000-000000000002',
+    })
+    window.dispatchEvent(new Event('xwork-auth-change'))
+  })
+  await page.getByText('正在同步…').waitFor({ state: 'attached' })
+  assert.equal(await review.isVisible(), false)
+  assert.equal(
+    await page.getByText('原账号待确认问题', { exact: true }).count(),
+    0,
+  )
+  await page.reload()
+  await review.click()
+  await page.getByText('原账号待确认问题', { exact: true }).waitFor()
+})
+
+test('Chat install is opt-in, consumes each prompt once and preserves the draft and thread', async (t) => {
+  const { page, submit, state } = await startTools(t)
+  await submit('安装前的对话')
+  await page.locator('#books span').waitFor({ state: 'attached' })
+  await page.fill('#input', '安装时保留的草稿')
+  await page.click('#menu')
+  const install = page.getByRole('button', { name: '安装 Chat' })
+  await install.click()
+  await page.getByText('安装 Xwork Chat', { exact: true }).waitFor()
+  await page.getByText(/Safari 打开此页/).waitFor()
+  await page.getByRole('button', { name: '关闭', exact: true }).click()
+  assert.equal(
+    await page.evaluate(() => {
+      window.promptCount = 0
+      const event = new Event('beforeinstallprompt', { cancelable: true })
+      event.prompt = async () => {
+        window.promptCount++
+        return { outcome: 'dismissed' }
+      }
+      window.dispatchEvent(event)
+      return event.defaultPrevented && window.promptCount === 0
+    }),
+    true,
+  )
+  await install.click()
+  assert.equal(await page.evaluate(() => window.promptCount), 1)
+  await install.click()
+  await page.getByText('安装 Xwork Chat', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '关闭', exact: true }).click()
+  await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')))
+  assert.ok(await install.isHidden())
+  assert.equal(await page.inputValue('#input'), '安装时保留的草稿')
+  assert.deepEqual(await page.locator('article.user').allTextContents(), [
+    '安装前的对话',
+  ])
+  assert.equal(state.requests.filter((p) => p === '/v2/chat/stream').length, 1)
+  await page.reload()
+  await page.waitForFunction(
+    () => document.querySelector('#input').value === '安装时保留的草稿',
+  )
+  assert.deepEqual(await page.locator('article.user').allTextContents(), [
+    '安装前的对话',
+  ])
+})
+
+test('standalone and Apple home screen hide install, keep navigation and respect theme and safe insets', async (t) => {
+  const { page } = await fixture(t, true, {
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  })
+  await page.addInitScript(() => {
+    const media = window.matchMedia.bind(window)
+    window.matchMedia = (q) =>
+      q === '(display-mode: standalone)' && location.hash === '#standalone'
+        ? { matches: true }
+        : media(q)
+    Object.defineProperty(navigator, 'standalone', {
+      value: location.hash === '#apple',
+    })
+  })
+  for (const kind of ['standalone', 'apple']) {
+    await page.goto(origin + '/chat-lite/#' + kind)
+    await page.reload()
+    await page.waitForFunction(() => document.querySelector('#install-chat'))
+    await page.evaluate(() => {
+      const root = document.documentElement
+      root.style.setProperty('--safe-top', '54px')
+      root.style.setProperty('--safe-bottom', '34px')
+    })
+    await page.click('#menu')
+    assert.ok(await page.locator('#install-chat').isHidden())
+    assert.ok(await page.getByText('返回工具站').isVisible())
+    const theme = page.locator('meta[name=theme-color]')
+    const previous = await theme.getAttribute('content')
+    await page.getByRole('button', { name: '外观' }).click()
+    assert.notEqual(await theme.getAttribute('content'), previous)
+    const auth = await page.locator('#auth-open').boundingBox()
+    assert.ok(auth.y + auth.height <= 844 - 34)
+    await page.locator('#shade').click({ position: { x: 380, y: 120 } })
+    assert.ok((await page.locator('#menu').boundingBox()).y >= 54)
+    await page.setViewportSize({ width: 844, height: 390 })
+    await page.evaluate(() => {
+      for (const [edge, value] of Object.entries({
+        top: 0,
+        bottom: 21,
+        left: 48,
+        right: 48,
+      }))
+        document.documentElement.style.setProperty(
+          '--safe-' + edge,
+          value + 'px',
+        )
+    })
+    assert.ok(
+      await page.evaluate(() =>
+        ['#input', '#send', '#model', '#save'].every((selector) => {
+          const target = document.querySelector(selector)
+          const r = target.getBoundingClientRect()
+          return (
+            r.x >= 48 &&
+            r.right <= innerWidth - 48 &&
+            r.bottom <= innerHeight - 21 &&
+            target.contains(
+              document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+            )
+          )
+        }),
+      ),
+    )
+    await page.setViewportSize({ width: 390, height: 844 })
+  }
+})

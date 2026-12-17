@@ -175,6 +175,221 @@ window.createHistory = function createHistory(owner, ui) {
     }
     return matches
   }
+  // Per-request checkpoints live outside the thread key range and outbox.
+  // Never put tokens, attachment bytes, or an old copy of the thread here.
+  const turnKey = (id) => ['turn-v1', id]
+  const lockName = (id) => 'xwork.turn.' + id
+  const tailKey = 'xwork.turn.tail.' + owner
+  // A pagehide transaction can be cancelled by navigation. The synchronous
+  // tail can extend a matching live checkpoint, never recreate a removed one.
+  async function recoverTail() {
+    let tail
+    try {
+      tail = JSON.parse(sessionStorage.getItem(tailKey))
+    } catch {
+      return
+    }
+    if (!tail || typeof tail.id !== 'string' || typeof tail.answer !== 'string')
+      return
+    await transaction('readwrite', (store) => {
+      store.get(turnKey(tail.id)).onsuccess = (e) => {
+        const row = e.target.result
+        if (
+          row?.owner_id === owner &&
+          tail.answer.length > row.answer.length &&
+          tail.answer.startsWith(row.answer) &&
+          typeof tail.model === 'string'
+        )
+          store.put({ ...row, answer: tail.answer, model: tail.model })
+      }
+    })
+    try {
+      sessionStorage.removeItem(tailKey)
+    } catch {}
+  }
+  async function review() {
+    if (local || aborted() || !ui.interrupted) return
+    await recoverTail().catch(() => {
+      if (!aborted()) ui.unprotected()
+    })
+    let rows
+    await transaction('readonly', (store) => {
+      store.getAll(IDBKeyRange.bound(turnKey(''), turnKey([]))).onsuccess = (
+        e,
+      ) => {
+        rows = e.target.result
+      }
+    })
+    const available = []
+    for (const row of rows) {
+      if (
+        row.owner_id !== owner ||
+        typeof row.thread !== 'string' ||
+        typeof row.id[1] !== 'string' ||
+        typeof row.question !== 'string' ||
+        typeof row.answer !== 'string'
+      )
+        continue
+      // A sibling tab may still be streaming this request.
+      if (navigator.locks) {
+        const idle = await navigator.locks
+          .request(lockName(row.id[1]), { ifAvailable: true }, (lock) => !!lock)
+          .catch(() => row.windowId === ui.windowId)
+        if (!idle) continue
+      } else if (Date.now() - row.at < 330000 && row.windowId !== ui.windowId)
+        continue
+      available.push(row)
+    }
+    if (!aborted()) ui.interrupted(available.sort((a, b) => b.at - a.at))
+  }
+  function checkpoint(thread, version, question, attachments) {
+    const id = newID()
+    const record = {
+      id: turnKey(id),
+      owner_id: owner,
+      thread,
+      version,
+      question,
+      attachments,
+      answer: '',
+      model: '',
+      at: Date.now(),
+      windowId: ui.windowId,
+    }
+    let unlock,
+      warned = false,
+      finished = false
+    const held = new Promise((resolve) => {
+      unlock = resolve
+    })
+    const warn = () => {
+      if (!aborted() && !warned) ui.unprotected()
+      warned = true
+    }
+    const write = () =>
+      transaction('readwrite', (store) => store.put(record)).catch(warn)
+    // Slow browser storage must not indefinitely block sending or stopping.
+    const initial = new Promise((resolve) => {
+      const timeout = setTimeout(() => {
+        warn()
+        resolve()
+      }, 350)
+      const start = async () => {
+        try {
+          await ready
+          if (!aborted() && !finished) await write()
+        } catch {
+          warn()
+        } finally {
+          clearTimeout(timeout)
+          resolve()
+        }
+        await held
+      }
+      if (navigator.locks)
+        navigator.locks.request(lockName(id), start).catch(start)
+      else start()
+    })
+    let timer,
+      last = 0
+    function persist() {
+      clearTimeout(timer)
+      timer = undefined
+      last = Date.now()
+      return write()
+    }
+    return {
+      id,
+      initial,
+      update(pair) {
+        record.model = pair[0]
+        record.answer = pair[1]
+        if (!last) persist()
+        else if (!timer)
+          timer = setTimeout(persist, Math.max(0, 1000 - (Date.now() - last)))
+      },
+      flush() {
+        if (finished) return
+        if (this.leaving && record.answer) {
+          try {
+            sessionStorage.setItem(
+              tailKey,
+              JSON.stringify({
+                id,
+                answer: record.answer,
+                model: record.model,
+              }),
+            )
+          } catch {
+            warn()
+          }
+        }
+        if (timer) persist()
+      },
+      finish(saved, discard) {
+        finished = true
+        clearTimeout(timer)
+        const done =
+          saved ||
+          initial.then(() =>
+            discard
+              ? transaction('readwrite', (s) => s.delete(record.id))
+              : persist(),
+          )
+        done.catch(warn).finally(() => {
+          unlock()
+          if (!saved && !discard && !aborted()) review().catch(warn)
+        })
+      },
+    }
+  }
+  // An interrupted turn only enters normal history after explicit approval.
+  // If a different tab changed the original, save only the new exchange.
+  async function recover(record, discard = false) {
+    await writes
+    if (aborted() || ui.busy()) return
+    let previous
+    await transaction('readonly', (store) => {
+      store.get(record.thread).onsuccess = (e) => {
+        previous = e.target.result
+      }
+    })
+    if (aborted() || ui.busy()) return
+    if (discard) {
+      await transaction('readwrite', (store) => store.delete(record.id))
+    } else {
+      const same = previous?.version === record.version && !previous?.removed
+      const additions = [['我', record.question]]
+      if (record.answer)
+        additions.push([record.model, record.answer], ['续写', 'interrupted'])
+      else additions.push(['提示', '发送结果未确认，未自动重发'])
+      const row = {
+        id: same ? record.thread : newID(),
+        owner_id: owner,
+        version: newID(),
+        edited_ms: Date.now(),
+        dirty: true,
+        removed: false,
+        pinned: same && !!previous?.pinned,
+        messages: [
+          ...(same && previous ? previous.messages : []),
+          ...additions,
+        ],
+      }
+      if (!valid(row)) throw Error('恢复记录格式异常')
+      const ok = await commit(
+        row,
+        same ? record.version : undefined,
+        new Set(additions),
+        { turn: record.id[1], recovering: true },
+      )
+      if (ok) {
+        schedule(700)
+        if (!aborted()) ui.recovered(row, same ? record.version : undefined)
+      } else if (!aborted()) notify('记录已更新，请重新检查')
+    }
+    await review()
+  }
   const ready = (async () => {
     db = await new Promise((resolve, reject) => {
       const open = indexedDB.open('xwork.threads.v2.' + owner, 1)
@@ -231,6 +446,7 @@ window.createHistory = function createHistory(owner, ui) {
     show()
     notify(local ? '仅本机 · 登录后同步新对话' : '本机已就绪 · 待同步')
     schedule(250)
+    review().catch(() => notify('未能读取中断记录，请刷新'))
   })()
   ready.catch(() => notify('本机存储不可用 · 未保存'))
   async function refreshLocal() {
@@ -264,11 +480,18 @@ window.createHistory = function createHistory(owner, ui) {
     }
   }
   // Compare inside a read/write transaction so late responses cannot clobber a newer edit.
-  async function commit(row, expected, additions, fork) {
+  async function commit(
+    row,
+    expected,
+    additions,
+    { fork, turn, recovering } = {},
+  ) {
     let ok = false,
       actual
     await transaction('readwrite', (store) => {
+      const original = recovering && store.get(turnKey(turn))
       store.get(row.id).onsuccess = (e) => {
+        if (recovering && !original.result) return
         actual = e.target.result
         if (actual?.version !== expected) return
         // A sibling tab may have acknowledged this same version since render.
@@ -307,6 +530,7 @@ window.createHistory = function createHistory(owner, ui) {
         // compete for quota in the transaction saving a real message.
         store.delete(indexKey(row.id))
         store.put(row)
+        if (turn) store.delete(turnKey(turn))
         ok = true
       }
     })
@@ -339,11 +563,11 @@ window.createHistory = function createHistory(owner, ui) {
     show()
     return ok
   }
-  function save(snapshot, expected, appended = []) {
+  function save(snapshot, expected, appended = [], turn) {
     const legacy = arguments.length === 1
-    outbox.push({ snapshot, expected, appended, legacy })
+    outbox.push({ snapshot, expected, appended, legacy, turn })
     notify('正在保存到本机…')
-    flush()
+    return flush()
   }
   function flush() {
     writes = writes
@@ -351,7 +575,7 @@ window.createHistory = function createHistory(owner, ui) {
         if (!outbox.length) return
         await ready
         while (outbox.length) {
-          let { snapshot, expected, appended, legacy } = outbox[0]
+          let { snapshot, expected, appended, legacy, turn } = outbox[0]
           const prior = items.get(snapshot.id)
           // Older callers did not pass the version displayed by the editor.
           if (legacy && !prior?.removed) expected = prior?.version
@@ -364,7 +588,11 @@ window.createHistory = function createHistory(owner, ui) {
           }
           if (!valid(row)) throw Error('format')
           // Use the version the editor actually displayed, not a newer cache entry.
-          if (!(await commit(row, expected, new Set(appended)))) {
+          if (
+            !(await commit(row, expected, new Set(appended), {
+              turn,
+            }))
+          ) {
             const latest = items.get(row.id)
             if (row.removed) {
               if (latest && !latest.removed && !aborted()) ui.staleDelete?.()
@@ -380,7 +608,7 @@ window.createHistory = function createHistory(owner, ui) {
                 base: null,
                 messages: latest?.removed ? appended : row.messages,
               }
-              await commit(fork, undefined)
+              await commit(fork, undefined, undefined, { turn })
               if (!aborted()) ui.fork(row, fork, latest?.removed)
             }
           }
@@ -631,7 +859,7 @@ window.createHistory = function createHistory(owner, ui) {
     }
     const clean = { ...row, dirty: false, base: row.version }
     // Commit the fork and the remote version together, even across tabs.
-    if (await commit(clean, prior?.version, undefined, fork)) {
+    if (await commit(clean, prior?.version, undefined, { fork })) {
       if (fork && !aborted()) ui.fork(prior, fork, row.removed)
       if (!aborted()) ui.received(clean, prior?.version)
     } else await refreshLocal()
@@ -762,6 +990,8 @@ window.createHistory = function createHistory(owner, ui) {
   window.addEventListener('online', refresh, { signal: stop.signal })
   window.addEventListener('focus', refresh, { signal: stop.signal })
   return {
+    checkpoint,
+    recover,
     load,
     search,
     resolveFiles,

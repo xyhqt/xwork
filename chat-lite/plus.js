@@ -118,6 +118,10 @@ function createExtras() {
   }
   function theme(value) {
     document.documentElement.classList.toggle('night', value === 'dark')
+    $('meta[name="theme-color"]')?.setAttribute(
+      'content',
+      value === 'dark' ? '#151b1b' : '#00554d',
+    )
     try {
       localStorage.setItem('xwork.theme', value)
     } catch {}
@@ -125,6 +129,47 @@ function createExtras() {
   try {
     theme(localStorage.getItem('xwork.theme') || 'light')
   } catch {}
+  // Installation is optional. Keep the live composer and session in place.
+  const standalone = matchMedia('(display-mode: standalone)')
+  let installEvent,
+    installed = false
+  const install = action('安装 Chat', async () => {
+    if (installEvent) {
+      const event = installEvent
+      installEvent = null
+      try {
+        await event.prompt()
+        return
+      } catch {
+        // A browser can revoke a previously offered installation prompt.
+      }
+    }
+    show(
+      '安装 Xwork Chat',
+      el('strong', 'iPhone 或 iPad'),
+      note('用 Safari 打开此页，点“分享” → “添加到主屏幕”。如果有“作为网页 App 打开”，请开启后点“添加”。'),
+      el('strong', 'Android 或电脑'),
+      note('打开浏览器菜单，选择“安装应用”或“添加到主屏幕”。电脑也可以使用地址栏的安装图标。'),
+      note('安装后仍需联网。首次打开时如需登录，请使用原账号查看已同步的对话。'),
+    )
+  })
+  install.id = 'install-chat'
+  $('#site-links').append(install)
+  function updateInstall() {
+    install.hidden =
+      installed || standalone.matches || navigator.standalone === true
+  }
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault()
+    installEvent = event
+  })
+  window.addEventListener('appinstalled', () => {
+    installed = true
+    installEvent = null
+    updateInstall()
+  })
+  standalone.addEventListener?.('change', updateInstall)
+  updateInstall()
   const errorText = {
     storage_full: '文件空间不足，请先清理文件',
     tool_disabled: '此功能尚未开放',
@@ -218,6 +263,7 @@ function createExtras() {
   input.addEventListener('input', saveDraft)
   window.addEventListener('pagehide', saveDraft)
   function accountChange(old, id) {
+    interrupted([])
     pendingFiles.clear()
     remoteIds.clear()
     needsRepair = false
@@ -287,6 +333,7 @@ function createExtras() {
     updateHint()
   }
   function resetExtras(force) {
+    reviewButton.hidden = temporary || !unfinished.length
     clear()
     prefs.always = !!settings.defaultSearch
     try {
@@ -707,6 +754,57 @@ function createExtras() {
       const control = action('固定附件', () => pinBatch(usable), 'pin-files')
       a.prepend(control)
     }
+  }
+  // The recovery prompt is independent of the current composer and its draft.
+  let unfinished = []
+  let windowId = crypto.randomUUID()
+  try {
+    const key = 'xwork.turn.window'
+    windowId = sessionStorage.getItem(key) || windowId
+    sessionStorage.setItem(key, windowId)
+  } catch {}
+  const reviewButton = action(
+    '查看中断记录',
+    () => {
+      if (locked()) return
+      const store = historyStore
+      const content = [
+        note(
+          '中断记录保存在本机。保存到历史后将尝试同步，原对话有变动时会另存本轮。不会自动重发。',
+        ),
+      ]
+      for (const row of unfinished) {
+        const resolve = async (discard) => {
+          if (store !== historyStore || locked()) return
+          if (discard && !confirm('仅放弃这条本机中断记录？')) return
+          close()
+          await store.recover(row, discard)
+        }
+        const buttons = el('div', null, 'flex-actions')
+        buttons.append(
+          action('保存到历史', () => resolve(false), 'solid'),
+          action('复制问题', () => navigator.clipboard.writeText(row.question)),
+          action('放弃记录', () => resolve(true)),
+        )
+        content.push(
+          el('strong', new Date(row.at).toLocaleString()),
+          el('pre', row.question),
+          row.answer
+            ? el('pre', row.answer)
+            : note('发送结果未确认，重发可能再次消耗额度。'),
+        )
+        if (row.attachments) content.push(note('仅恢复文字，附件需重新选择。'))
+        content.push(buttons)
+      }
+      show('中断记录', ...content)
+    },
+    'asset-action',
+  )
+  reviewButton.hidden = true
+  $('#input').before(reviewButton)
+  function interrupted(records) {
+    unfinished = records
+    reviewButton.hidden = temporary || !records.length
   }
   let retryId, retryQuestion
   const retryButton = action(
@@ -1560,6 +1658,8 @@ function createExtras() {
     accountChange,
     saveDraft,
     restoreDraft,
+    windowId,
+    interrupted,
     draftID() {
       try {
         return JSON.parse(sessionStorage.getItem(tag()))?.id

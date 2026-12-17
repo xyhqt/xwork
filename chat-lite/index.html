@@ -7,11 +7,19 @@
   />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'none'; img-src blob:; style-src 'self'; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/; connect-src 'self' https://chat.xyh.com.de https://wkwnfzspbwvjieqojhhg.supabase.co; form-action 'none'"
+    content="default-src 'none'; manifest-src 'self'; img-src 'self' blob:; style-src 'self'; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/; connect-src 'self' https://chat.xyh.com.de https://wkwnfzspbwvjieqojhhg.supabase.co; form-action 'none'"
   />
   <link rel="preconnect" href="https://chat.xyh.com.de" crossorigin />
   <title>Xwork · 轻量聊天</title>
-  <link rel="stylesheet" href="chat.css?v=20261217-flow" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+  <meta name="theme-color" content="#00554d" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Xwork Chat" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="stylesheet" href="chat.css?v=20261217-pwa" />
   <body>
     <div id="shade"></div>
     <aside>
@@ -160,7 +168,7 @@
     <script defer src="/image-config.js"></script>
     <script defer src="/image-auth.js"></script>
     <script defer src="history.js?v=20261217-flow"></script>
-    <script defer src="plus.js?v=20261217-archive"></script>
+    <script defer src="plus.js?v=20261217-pwa"></script>
     <script defer src="chat.js?v=20261217-flow"></script>
   </body>
 </html>
