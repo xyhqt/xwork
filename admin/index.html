@@ -8,7 +8,7 @@
     <title>管理后台 · Xwork</title>
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="../image-auth.css?v=3">
-    <link rel="stylesheet" href="admin.css?v=10">
+    <link rel="stylesheet" href="admin.css?v=11">
 </head>
 <body>
     <a class="skip-link" href="#main">跳到内容</a>
@@ -34,16 +34,23 @@
                 <div id="mail-alert" role="alert" hidden></div>
                 <div id="ops-banner" role="alert" hidden></div>
                 <section data-panel="overview">
-                    <div class="page-heading"><h1>资源总览</h1><p>集中查看 Xwork 的服务与访问入口。</p></div>
+                    <div class="page-heading ai-heading"><h1>后台总览</h1><button type="button" class="primary" data-invite>邀请用户</button></div>
+                    <div id="dashboard"></div>
+                    <div id="ops-summary" class="ops-row" hidden></div>
+                    <section id="alert-center" class="ai-box">
+                        <div class="ai-heading"><h2>智能邮件告警</h2><button id="alert-test" type="button" disabled>发送测试邮件</button></div>
+                        <div id="alert-state" aria-live="polite"></div>
+                        <p class="muted">每 5 分钟检查一次。AI 预算和邮件额度达到 80%、95%、100% 时提醒。服务或备份连续两次异常、连续两次恢复时通知。每天最多 8 封自动提醒。发信额度耗尽时请查看后台。</p>
+                    </section>
+                    <div id="overview-mail"></div>
                     <section id="mail-panel" aria-labelledby="mail-title">
                         <div class="ops-row"><h2 id="mail-title">邮件用量</h2><span id="mail-time" class="muted"></span><button id="mail-refresh" type="button">刷新用量</button></div>
                         <div id="mail-cards"></div>
                         <div id="mail-note" class="muted">正在查询邮件用量…</div>
                     </section>
-                    <div id="ops-summary" class="ops-row" hidden></div>
-                    <dl class="metrics"><div><dt>下载权限账号</dt><dd id="metric-users">—</dd></div><div><dt>今日下载请求</dt><dd id="metric-downloads">—</dd></div><div><dt>全站每日额度</dt><dd id="metric-limit">—</dd></div></dl>
+                    <div class="overview-downloads"><span>下载权限账号 <strong id="metric-users">—</strong></span><span>今日下载请求 <strong id="metric-downloads">—</strong></span><span>每日下载额度 <strong id="metric-limit">—</strong></span><a href="#downloads">下载统计 →</a></div>
                     <section class="section"><div class="section-heading"><div><h2>服务与资源</h2><p>HTTP 检查仅代表接口可达；外部服务请在对应控制台查看详情。</p></div></div><div class="table-wrap"><table class="resources"><thead><tr><th scope="col">服务</th><th scope="col">用途</th><th scope="col">地址</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead><tbody id="resource-rows"></tbody></table></div></section>
-                    <div class="overview-bottom"><section><h2>常用操作</h2><div class="actions"><button class="primary" type="button" data-invite>邀请用户</button><button type="button" data-add-user>添加用户权限</button><a href="#images">管理聊天图片</a><a href="#settings">配置下载额度</a></div></section><section><h2>当前部署</h2><p>R4S 4GB · Docker · AI 聊天网关</p><p class="muted">AI 聊天自动保存到本机，并在后台同步至 Supabase。旧版使用 MongoDB Atlas。</p></section></div>
+                    <div class="overview-bottom"><section><h2>常用操作</h2><div class="actions"><a href="#lite">AI 管理</a><button type="button" data-add-user>添加用户权限</button><a href="#images">管理聊天图片</a><a href="#settings">配置下载额度</a></div></section><section><h2>当前部署</h2><p>R4S 4GB · Docker · AI 聊天网关</p><p class="muted">AI 聊天自动保存到本机，并在后台同步至 Supabase。旧版使用 MongoDB Atlas。</p></section></div>
                 </section>
                 <section data-panel="users" hidden>
                     <div class="page-heading heading-actions"><div><h1>用户与权限</h1><p>管理受邀账号、有效期、下载与聊天权限。</p></div><button class="primary" type="button" data-invite>邀请用户</button><button type="button" data-add-user>添加用户权限</button></div>
@@ -117,6 +124,6 @@
         <div class="auth-heading"><h2 id="auth-title">登录账号</h2><button type="button" id="auth-close" class="header-icon" aria-label="关闭登录">×</button></div><p id="auth-hint">仅限受邀邮箱登录。</p><p id="auth-account" hidden></p>
         <form id="auth-form"><div id="auth-email-field"><label for="auth-email">邮箱</label><input id="auth-email" class="input-field" type="email" autocomplete="email" maxlength="254" required></div><div id="auth-code-field" hidden><label for="auth-code">邮件验证码</label><input id="auth-code" class="input-field" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" placeholder="输入邮件中的验证码"></div><div class="auth-actions"><button id="auth-submit" class="btn-primary primary" type="submit">发送验证码</button><button id="auth-resend" class="copy-btn" type="button" hidden>重新发送</button><button id="auth-signout" class="copy-btn" type="button" hidden>退出登录</button></div></form><p id="auth-message" role="status" aria-live="polite"></p>
     </dialog>
-    <script src="../image-config.js"></script><script src="../chat-config.js?v=20261204-1"></script><script src="../image-auth.js?v=20261212-recovery"></script><script src="images.js?v=3"></script><script src="lite.js?v=6"></script><script src="ops.js?v=2"></script><script src="accounts.js?v=4"></script><script src="admin.js?v=12"></script>
+    <script src="../image-config.js"></script><script src="../chat-config.js?v=20261204-1"></script><script src="../image-auth.js?v=20261212-recovery"></script><script src="images.js?v=3"></script><script src="lite.js?v=6"></script><script src="ops.js?v=3"></script><script src="accounts.js?v=4"></script><script src="dashboard.js?v=1"></script><script src="admin.js?v=13"></script>
 </body>
 </html>
