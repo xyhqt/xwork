@@ -227,3 +227,82 @@ dialog{width:min(480px,calc(100% - 32px));max-height:calc(100dvh - 40px);overflo
 #dashboard h2,#alert-center h2{font-size:16px}
 #alert-test{padding:8px 10px}
 }
+
+/* 用户与权限 */
+[data-panel=users]{container-type:inline-size}
+#member-overview{grid-template-columns:repeat(4,minmax(0,1fr))}
+.member-filters{display:grid;grid-template-columns:1.6fr repeat(4,1fr) 1.2fr;gap:12px}
+.member-filters label,.member-filters select,.member-filters input{min-width:0}
+.member-count{margin:16px 0}
+.member-bulk,.member-pages{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.member-bulk{background:var(--soft);padding:12px;border-radius:8px}
+.member-bulk label{margin-right:auto}
+.member-bulk select{margin:0;width:auto}
+.member-pages{justify-content:center;font-size:14px;margin-top:16px}
+.member-models{padding:12px;background:var(--soft);border-radius:6px;overflow-wrap:anywhere}
+.member-models summary{cursor:pointer;font-weight:600}
+[data-panel=users] table{white-space:normal;overflow-wrap:anywhere}
+[data-panel=users] th,#user-rows td{padding:12px 8px;font-size:13px}
+#user-rows td:first-child>div,#user-rows td:last-child>div{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#user-rows td:first-child small{width:100%;margin:0 0 0 30px}
+#user-rows td:first-child button{border:none;text-align:left;max-width:calc(100% - 34px);white-space:normal;overflow-wrap:anywhere;font-size:14px}
+#user-rows td:last-child button{padding:6px 9px;white-space:nowrap}
+#user-rows .cost-warn{color:#975500}
+@container (max-width:1000px){
+.member-filters{grid-template-columns:repeat(3,minmax(0,1fr))}
+[data-panel=users] .table-wrap{border:0}
+[data-panel=users] table,#user-rows{display:block}
+[data-panel=users] thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#user-rows tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:10px;gap:16px;margin-bottom:12px;padding:16px}
+#user-rows td{display:block;border:0;padding:0;font-size:14px}
+#user-rows td:first-child{grid-column:1/-1;min-width:0}
+#user-rows td:not(:first-child):not(:last-child)::before{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
+#user-rows td:nth-child(2)::before{content:'状态与有效期'}
+#user-rows td:nth-child(3)::before{content:'最近登录'}
+#user-rows td:nth-child(4)::before{content:'聊天 / 今日调用'}
+#user-rows td:nth-child(5)::before{content:'本月预估'}
+#user-rows td:nth-child(6)::before{content:'下载 / 今日次数'}
+}
+@container (max-width:620px){
+#member-overview,.member-filters,#user-rows tr{grid-template-columns:repeat(2,minmax(0,1fr))}
+#member-overview div{padding:0 14px}
+#member-overview div:nth-child(odd){border:0}
+.member-bulk label{width:100%}
+.member-bulk select{flex:1;min-width:0}
+.member-filters select,.member-filters input:not([type=checkbox]){font-size:16px;padding-left:8px}
+#user-rows td:last-child{grid-column:1/-1}
+[data-panel=users] .heading-actions{display:block}
+[data-panel=users] .heading-actions button{margin:14px 8px 0 0}
+}
+
+/* 浏览器绘制的使用趋势 */
+.cost-nav{flex-wrap:wrap}
+.trend-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:18px 0}
+.trend-cards button{text-align:left;padding:14px;font-weight:400;color:#53637a;overflow-wrap:anywhere}
+.trend-cards button[aria-pressed=true]{background:#eff5ff;border-color:#87aaf7;color:#164ba9}
+.trend-cards strong{display:block;font-size:20px;margin-top:6px}
+.trend-chart{padding:0 9px}
+.trend-plot{position:relative;margin:12px 0 0;height:160px;cursor:crosshair;background:repeating-linear-gradient(0deg,#edf1f7 0 1px,transparent 1px 36px);background-position:0 -8px}
+.trend-plot svg{width:100%;height:100%;overflow:visible;fill:var(--blue)}
+.trend-plot path{fill:none;stroke:var(--blue);stroke-width:2.5;stroke-linejoin:round}
+.trend-cursor{position:absolute;top:0;bottom:0;border-left:1px dashed #6089c8}
+#cost-root .trend-chart input[type=range]{width:calc(100% + 16px);margin:0 -8px;padding:0;min-height:24px;accent-color:var(--blue);cursor:pointer}
+.trend-chart .ai-heading,.trend-day{color:#53637a;font-size:13px}
+.trend-day{margin-top:12px;padding:12px;background:var(--soft);border-radius:6px;overflow-wrap:anywhere}
+.trend-models{margin-top:24px}
+.trend-models>div{display:grid;grid-template-columns:1fr 2fr 130px;align-items:center;gap:14px;font-size:14px;margin-top:14px}
+.trend-models span:last-child{text-align:right}
+@container (max-width:640px){
+.trend-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+.trend-cards button{padding:10px}
+.trend-cards strong{font-size:17px}
+.trend-models>div{grid-template-columns:1fr auto;gap:6px}
+.trend-models progress{grid-column:1/-1;grid-row:2}
+.cost-nav{gap:0;justify-content:space-between}
+.cost-nav button{font-size:13px;padding:9px 1px}
+}
+@container (max-width:350px){.cost-nav button{font-size:12px;letter-spacing:-.4px}}
+[data-panel=users] .page-heading{justify-content:flex-start;gap:12px;margin-bottom:22px}
+[data-panel=users] .page-heading>div{margin-right:auto}
+[data-panel=users] #mail-panel{margin-top:24px}
+[data-panel=users] .table-wrap{margin-top:14px}

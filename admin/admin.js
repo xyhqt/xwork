@@ -153,7 +153,7 @@
         if (current === 'overview') {
             $('overview-mail').append(mailPanel);
             if (snapshot) dashboard.load();
-        } else if (current === 'users') document.querySelector('[data-panel="users"] .page-heading').after(mailPanel);
+        } else if (current === 'users') document.querySelector('[data-panel="users"]').append(mailPanel);
         scrollNavigation();
         if (snapshot && ['users','costs'].includes(current)) accounts.load(current);
         if (current === 'images') images.open();
