@@ -1,13 +1,12 @@
 (() => {
     'use strict';
     const $ = id => document.getElementById(id);
-    const names = { overview: '总览', users: '用户与权限', costs: 'AI 成本与预算', downloads: '下载统计', images: '图片管理', ai: '旧版 AI 管理', lite: '新版聊天', settings: '下载额度', audit: '操作记录' };
+    const names = { overview: '总览', users: '用户与权限', costs: 'AI 成本与预算', downloads: '下载统计', images: '图片管理', lite: '新版聊天', settings: '下载额度', audit: '操作记录' };
     const apiOrigin = String(window.XWORK_IMAGE_API || '').replace(/\/$/, '');
     let snapshot = null, identity = '', generation = 0, loading = false, saving = false, dirty = false, toastTimer;
     const images = window.XworkAdminImages({ api, notify, confirmChange, accessFailure,
         context: () => ({ identity, generation, ready: !!snapshot, enabled: !!snapshot?.capabilities.manageImages }),
         refreshAudit: loadData });
-    const ai = window.XworkAdminAI({ api, notify, confirmChange, accessFailure, context: () => ({ generation, ready: !!snapshot }) });
     const number = value => value == null ? '—' : Number(value).toLocaleString('zh-CN');
     const limit = value => value === null ? '不限' : `${number(value)} 次`;
     const time = value => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'medium', hour12: false }).format(new Date(value));
@@ -103,7 +102,7 @@
         $('mail-cards').replaceChildren(); $('mail-time').textContent = '';
         $('mail-note').textContent = '正在查询邮件用量…';
         images.reset();
-        ai.reset(); lite.reset(); ops.reset(); accounts.reset();
+        lite.reset(); ops.reset(); accounts.reset();
         $('admin-content').hidden = true; $('access-gate').hidden = false;
         $('gate-title').textContent = title; $('gate-message').textContent = message;
         $('gate-action').hidden = !action; $('gate-action').dataset.action = action;
@@ -144,6 +143,7 @@
         if (nav && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = active.offsetLeft - nav.offsetLeft - (nav.clientWidth - active.clientWidth) / 2;
     }
     function view() {
+        if (location.hash === '#ai') window.history.replaceState(null, '', '#lite');
         const id = location.hash.slice(1), current = Object.hasOwn(names, id) ? id : 'overview';
         document.querySelectorAll('[data-panel]').forEach(el => { el.hidden = el.dataset.panel !== current; });
         document.querySelectorAll('[data-view]').forEach(el => { if (el.dataset.view === current) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); });
@@ -154,18 +154,16 @@
         if (snapshot && ['users','costs'].includes(current)) accounts.load(current);
         if (current === 'images') images.open();
         if (current === 'lite' && snapshot) lite.open();
-        if (current === 'ai' && snapshot) ai.open();
     }
     function resources() {
         const body = $('resource-rows'); body.replaceChildren();
-        const authURL = window.XWORK_AUTH?.url || '', chatURL = window.XWORK_CHAT?.url || '';
+        const authURL = window.XWORK_AUTH?.url || '';
         const projectId = (() => { try { return new URL(authURL).hostname.split('.')[0]; } catch { return ''; } })();
         const services = [
             ['Cloudflare Pages', '主站与新版文字聊天', 'tools.xyh.com.de', 'https://tools.xyh.com.de/chat-lite/', '未接入监控', '打开'],
             ['Cloudflare Workers', '图片下载接口', new URL(apiOrigin).hostname, `${apiOrigin}/health`, '管理接口已连接', '检查'],
             ['Cloudflare R2', '旧版聊天图片存储与用量', 'R2 用量控制台', 'https://dash.cloudflare.com/?to=/:account/r2/overview', '未接入监控', '查看用量'],
             ['Supabase', '账号与统一登录', authURL ? new URL(authURL).hostname : '未配置', `https://supabase.com/dashboard/project/${projectId}/auth/users`, '身份已验证', '控制台'],
-            ['LibreChat', '旧版 R4S 聊天服务', chatURL ? new URL(chatURL).hostname : '未配置', chatURL, '未接入监控', '打开'],
             ['MongoDB Atlas', '旧版聊天记录', 'LibreChat', 'https://cloud.mongodb.com/', '未接入监控', '控制台'],
             ['OpenAI API', '聊天模型', 'OpenAI', 'https://platform.openai.com/usage', '未接入监控', '控制台'],
         ];
@@ -320,7 +318,7 @@
         if (accepted && version === generation && snapshot) await mutate('settings', { ...values, version: settingsVersion }, '每日下载额度已保存。');
     });
     $('settings-form').addEventListener('input', () => { dirty = true; syncLimits(); });
-    $('refresh').addEventListener('click', async () => { if (saving || loading) return; if (location.hash === '#lite' && snapshot) { ops.refresh(); await lite.refresh(); return; } if (location.hash === '#ai' && snapshot) { await ai.refresh(); return; } if (dirty && !await confirmChange('刷新将放弃尚未保存的额度设置，是否继续？')) return; await loadData(); });
+    $('refresh').addEventListener('click', async () => { if (saving || loading) return; if (location.hash === '#lite' && snapshot) { ops.refresh(); await lite.refresh(); return; } if (dirty && !await confirmChange('刷新将放弃尚未保存的额度设置，是否继续？')) return; await loadData(); });
     $('gate-action').addEventListener('click', () => { if ($('gate-action').dataset.action === 'retry') loadData(); else window.XworkAuth.open(); });
     document.querySelectorAll('[data-add-user], [data-invite]').forEach(el => el.addEventListener('click', addUser));
     document.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', () => { if (!saving) $(el.dataset.close).close(); }));
@@ -328,7 +326,7 @@
     $('user-search').addEventListener('input', users); $('access-filter').addEventListener('change', users);
     window.addEventListener('hashchange', view);
     window.addEventListener('resize', scrollNavigation);
-    window.addEventListener('beforeunload', event => { if (dirty || images.busy() || ai.busy() || lite.busy()) { event.preventDefault(); event.returnValue = ''; } });
+    window.addEventListener('beforeunload', event => { if (dirty || images.busy() || lite.busy()) { event.preventDefault(); event.returnValue = ''; } });
     function authChanged() {
         const user = window.XworkAuth.getUser(), next = user?.id || '';
         if (next === identity && (snapshot || loading)) return;
