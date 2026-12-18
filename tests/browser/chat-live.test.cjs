@@ -2346,3 +2346,19 @@ for(const width of [360,768,1366])test('reconcile UTC and manual statements '+wi
  assert.equal(state.org,3)
  assert.equal(state.saved,undefined)
 })
+test('monthly organization response supplies daily costs without extra upstream calls',async t=>{
+ const {page,state}=await fixture(t,true,{viewport:{width:390,height:810}})
+ let times=0
+ await page.route('**/api/admin/openai-costs',route=>{
+ if(route.request().method()==='OPTIONS')return route.fallback()
+ times++
+ const day=new Date().toISOString().slice(0,10)
+ return route.fulfill({headers:{'Access-Control-Allow-Origin':origin},json:{configured:true,micros:1234,total:1234,days:{[day]:500},through:day,checkedAt:Date.now()}})
+ })
+ await page.goto(origin+'/admin/#costs')
+ await page.getByRole('button',{name:'消费对账'}).click()
+ await page.getByText(/查询结果缓存/).waitFor()
+ await page.getByLabel('账期类型').selectOption('date')
+ await page.getByText('$0.0005',{exact:true}).waitFor()
+ assert.equal(times,1)
+})
