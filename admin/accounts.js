@@ -433,7 +433,7 @@ window.XworkAccounts = ({
       }
       body.append(form)
     }
-    body.append(node('h3', '新版聊天'))
+    body.append(node('h3', 'AI 聊天'))
     if (!chat) body.append(node('p', '暂时无法读取聊天权限。'))
     else {
       if (u.registered)

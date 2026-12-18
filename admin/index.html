@@ -8,7 +8,7 @@
     <title>管理后台 · Xwork</title>
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="../image-auth.css?v=3">
-    <link rel="stylesheet" href="admin.css?v=8">
+    <link rel="stylesheet" href="admin.css?v=9">
 </head>
 <body>
     <a class="skip-link" href="#main">跳到内容</a>
@@ -17,10 +17,10 @@
         <nav aria-label="后台导航">
             <a href="#overview" data-view="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10H15v-7H9v7H3z"/></svg>总览</a>
             <a href="#users" data-view="users"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-3a7 7 0 0 1 14 0v3M17 3a4 4 0 0 1 0 8m2 3a6 6 0 0 1 3 5v2"/></svg>用户与权限</a>
+            <a href="#lite" data-view="lite"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v13H9l-5 4zM8 9h8M8 13h5"/></svg>AI 管理</a>
             <a href="#costs" data-view="costs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M7 16v-5m5 5V5m5 11V8"/></svg>AI 成本与预算</a>
             <a href="#downloads" data-view="downloads"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>下载统计</a>
             <a href="#images" data-view="images"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="2"/><path d="m3 17 6-6 4 4 3-3 5 5"/></svg>图片管理</a>
-            <a href="#lite" data-view="lite"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v13H9l-5 4zM8 9h8M8 13h5"/></svg>新版聊天</a>
             <a href="#settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5"/></svg>下载额度</a>
             <a href="#audit" data-view="audit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h9l5 5v15H5zM14 2v6h5M8 12h8M8 16h8"/></svg>操作记录</a>
         </nav>
@@ -43,7 +43,7 @@
                     <div id="ops-summary" class="ops-row" hidden></div>
                     <dl class="metrics"><div><dt>下载权限账号</dt><dd id="metric-users">—</dd></div><div><dt>今日下载请求</dt><dd id="metric-downloads">—</dd></div><div><dt>全站每日额度</dt><dd id="metric-limit">—</dd></div></dl>
                     <section class="section"><div class="section-heading"><div><h2>服务与资源</h2><p>HTTP 检查仅代表接口可达；外部服务请在对应控制台查看详情。</p></div></div><div class="table-wrap"><table class="resources"><thead><tr><th scope="col">服务</th><th scope="col">用途</th><th scope="col">地址</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead><tbody id="resource-rows"></tbody></table></div></section>
-                    <div class="overview-bottom"><section><h2>常用操作</h2><div class="actions"><button class="primary" type="button" data-invite>邀请用户</button><button type="button" data-add-user>添加用户权限</button><a href="#images">管理聊天图片</a><a href="#settings">配置下载额度</a></div></section><section><h2>当前部署</h2><p>R4S 4GB · Docker · 新版聊天网关</p><p class="muted">新版聊天自动保存到本机，并在后台同步至 Supabase。旧版使用 MongoDB Atlas。</p></section></div>
+                    <div class="overview-bottom"><section><h2>常用操作</h2><div class="actions"><button class="primary" type="button" data-invite>邀请用户</button><button type="button" data-add-user>添加用户权限</button><a href="#images">管理聊天图片</a><a href="#settings">配置下载额度</a></div></section><section><h2>当前部署</h2><p>R4S 4GB · Docker · AI 聊天网关</p><p class="muted">AI 聊天自动保存到本机，并在后台同步至 Supabase。旧版使用 MongoDB Atlas。</p></section></div>
                 </section>
                 <section data-panel="users" hidden>
                     <div class="page-heading heading-actions"><div><h1>用户与权限</h1><p>管理受邀账号、有效期、下载与聊天权限。</p></div><button class="primary" type="button" data-invite>邀请用户</button><button type="button" data-add-user>添加用户权限</button></div>
@@ -54,7 +54,7 @@
                     <p class="footnote">点击邮箱查看详情。管理员由服务端指定，批量操作会跳过管理员和未注册邮箱。日期与时间均为日本时间。</p>
                 </section>
                 <section data-panel="costs" hidden>
-                    <div class="page-heading"><h1>AI 成本与预算</h1><p>新版聊天网关 · 美元估算 · 日本时间每日及每月 1 日零点重置</p></div>
+                    <div class="page-heading"><h1>AI 成本与预算</h1><p>AI 聊天网关 · 美元估算 · 日本时间每日及每月 1 日零点重置</p></div>
                     <div id="cost-root"></div>
                 </section>
                 <section data-panel="downloads" hidden>
@@ -76,9 +76,19 @@
                     <div class="image-pagination"><button id="image-more" type="button" hidden>加载更多</button></div>
                 </section>
                 <section data-panel="lite" hidden>
-                    <div class="page-heading"><h1>新版聊天</h1><p>管理主站聊天、图片与联网搜索。费用和调用明细见“AI 成本与预算”。</p></div>
-                    <section id="ops-panel" hidden></section>
+                    <div class="page-heading ai-heading"><h1>AI 管理</h1><a class="table-action" href="#costs">查看成本与预算 →</a></div>
+                    <div id="ai-today"></div>
+                    <div id="ai-nav" role="group" aria-label="AI 管理分区">
+                        <button type="button" data-area="general" aria-pressed="true">全站设置</button>
+                        <button type="button" data-area="models">模型与密钥</button>
+                        <button type="button" data-area="people">账号权限</button>
+                        <button type="button" data-area="monitor">监控与备份</button>
+                    </div>
                     <div id="lite-root"></div>
+                    <div id="ai-monitor" hidden>
+                        <section id="ops-panel" hidden></section>
+                        <div id="ai-files"></div>
+                    </div>
                 </section>
                 <section data-panel="settings" hidden>
                     <div class="page-heading"><h1>下载额度</h1><p>保存后对新的下载请求生效，保留今日已经使用的次数。聊天额度请在对应版本的管理页设置。</p></div>
@@ -89,7 +99,7 @@
                         <button id="settings-save" class="primary" type="submit">保存额度设置</button>
                     </form>
                 </section>
-                <section data-panel="audit" hidden><div class="page-heading"><h1>操作记录</h1><p>保留最近 100 条下载权限、下载额度及图片变更。聊天设置记录见“新版聊天”的最近变更。</p></div><div class="table-wrap"><table><thead><tr><th scope="col">时间 · 日本时间</th><th scope="col">操作人</th><th scope="col">操作</th><th scope="col">变更内容</th></tr></thead><tbody id="audit-rows"></tbody></table></div></section>
+                <section data-panel="audit" hidden><div class="page-heading"><h1>操作记录</h1><p>保留最近 100 条下载权限、下载额度及图片变更。聊天设置记录见“AI 管理”下的“监控与备份”。</p></div><div class="table-wrap"><table><thead><tr><th scope="col">时间 · 日本时间</th><th scope="col">操作人</th><th scope="col">操作</th><th scope="col">变更内容</th></tr></thead><tbody id="audit-rows"></tbody></table></div></section>
                 <footer class="data-footer"><span id="updated-at"></span><span>仅管理员可访问业务数据</span></footer>
             </div>
             <p id="page-message" role="status" aria-live="polite" hidden></p>
@@ -97,7 +107,7 @@
     </main>
     <dialog id="account-dialog" aria-labelledby="account-title"><div class="dialog-heading"><h2 id="account-title"></h2><button type="button" aria-label="关闭详情" id="account-close">×</button></div><div id="account-body"></div><p id="account-error" role="alert" class="error"></p></dialog>
     <dialog id="user-dialog" aria-labelledby="user-dialog-title"><form id="user-form"><div class="dialog-heading"><h2 id="user-dialog-title">添加用户权限</h2><button type="button" data-close="user-dialog" aria-label="关闭">×</button></div><p id="user-summary" class="muted">为指定邮箱开通或停用图片下载。</p><label for="new-email">邮箱<input id="new-email" type="email" maxlength="254" required autocomplete="off" placeholder="you@example.com"></label><label class="check-label"><input id="new-access" type="checkbox" checked>开通图片下载权限</label><div id="invite-fields" hidden>
-        <label class="check-label"><input id="invite-chat" type="checkbox" checked>开通新版聊天</label>
+        <label class="check-label"><input id="invite-chat" type="checkbox" checked>开通 AI 聊天</label>
         <label for="invite-limit">个人每日聊天次数</label>
         <input id="invite-limit" type="number" min="0" max="1000000" step="1" placeholder="留空不设个人上限">
     </div><label class="check-label" id="create-user-label" hidden><input id="create-user" type="checkbox">同时创建新的受邀账号</label><p id="new-user-hint" class="notice">已有账号可直接设置权限。新账号需先在 Supabase 创建，再使用邮箱验证码登录。</p><p id="user-error" class="error" role="alert" hidden></p><div class="dialog-actions"><button type="button" data-close="user-dialog">取消</button><button id="user-submit" class="primary" type="submit">保存权限</button></div></form></dialog>
@@ -107,6 +117,6 @@
         <div class="auth-heading"><h2 id="auth-title">登录账号</h2><button type="button" id="auth-close" class="header-icon" aria-label="关闭登录">×</button></div><p id="auth-hint">仅限受邀邮箱登录。</p><p id="auth-account" hidden></p>
         <form id="auth-form"><div id="auth-email-field"><label for="auth-email">邮箱</label><input id="auth-email" class="input-field" type="email" autocomplete="email" maxlength="254" required></div><div id="auth-code-field" hidden><label for="auth-code">邮件验证码</label><input id="auth-code" class="input-field" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" placeholder="输入邮件中的验证码"></div><div class="auth-actions"><button id="auth-submit" class="btn-primary primary" type="submit">发送验证码</button><button id="auth-resend" class="copy-btn" type="button" hidden>重新发送</button><button id="auth-signout" class="copy-btn" type="button" hidden>退出登录</button></div></form><p id="auth-message" role="status" aria-live="polite"></p>
     </dialog>
-    <script src="../image-config.js"></script><script src="../chat-config.js?v=20261204-1"></script><script src="../image-auth.js?v=20261212-recovery"></script><script src="images.js?v=3"></script><script src="lite.js?v=5"></script><script src="ops.js?v=1"></script><script src="accounts.js?v=2"></script><script src="admin.js?v=11"></script>
+    <script src="../image-config.js"></script><script src="../chat-config.js?v=20261204-1"></script><script src="../image-auth.js?v=20261212-recovery"></script><script src="images.js?v=3"></script><script src="lite.js?v=6"></script><script src="ops.js?v=2"></script><script src="accounts.js?v=3"></script><script src="admin.js?v=12"></script>
 </body>
 </html>
