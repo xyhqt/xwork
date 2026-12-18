@@ -92,6 +92,10 @@ async function fixture(t, signed = true, options = {}) {
       if(req.method()==='POST')state.testMail=req.postDataJSON()
       return reply({ready:true,checked:Date.now(),recipient:'u***@example.org',active:[],lastTest:state.testMail?Date.now():null})
     }
+    if(p==='/api/admin/openai-costs'){
+      state.org=(state.org||0)+1
+      return reply({configured:true,micros:state.actual,checkedAt:Date.now()})
+    }
     if (p === '/api/admin/mail-usage') {
       if (state.mailError) return route.fulfill({ status: 503, headers, json: {} })
       const resetsAt = '2026-12-19T00:00:00Z'
@@ -171,6 +175,11 @@ async function fixture(t, signed = true, options = {}) {
     }
     if (p === '/v2/chat/admin') {
       if (req.method() === 'POST') {
+        if(req.postDataJSON().reconcile){
+          const input=req.postDataJSON().reconcile
+          if(input.amount!=null) state.statement={amount:input.amount,revision:1}
+          return reply({rows:[{source:'usage',calls:2,tracked:1,cached:10,saved:19,micros:700,fee:0}],statement:state.statement})
+        }
         if (req.postDataJSON().trendDays) {
           const days=req.postDataJSON().trendDays
           ;(state.trends??=[]).push(days)
@@ -2306,4 +2315,34 @@ for(const width of [360,768,1366]) test('on-demand trends and member filters '+w
   await page.locator('input[type=range][max="6"]').waitFor()
   assert.deepEqual(state.trends,[7,30])
   assert.equal(state.saved,undefined)
+})
+
+for(const width of [360,768,1366])test('reconcile UTC and manual statements '+width,async t=>{
+ const {page,state}=await fixture(t,true,{viewport:{width,height:840}})
+ await page.goto(origin+'/admin/#costs')
+ await page.getByText('用户消费排行').waitFor()
+ assert.equal(state.org,undefined)
+ state.actual=1000
+ const click=name=>page.getByRole('button',{name,exact:true}).click()
+ await click('消费对账')
+ await page.getByText('占实际消费 30.00%').waitFor()
+ await page.getByText('+$0.0003',{exact:true}).waitFor()
+ const fits=async()=>assert.ok(await page.locator('#cost-root').evaluate(el=>el.scrollWidth<=el.clientWidth))
+ await fits()
+ state.actual=0
+ await click('刷新对账')
+ await page.getByText(/实际消费为零/).waitFor()
+ state.actual=null
+ await click('刷新对账')
+ await page.getByText(/未取得完整账单/).waitFor()
+ await page.getByLabel('账单范围').selectOption('JST')
+ await page.getByText('录入实际消费').click()
+ await page.getByLabel('实际消费（美元）').fill('0.002')
+ await fits()
+ await click('保存账单')
+ await page.locator('#confirm-dialog [value=confirm]').click()
+ await page.getByText('手动账单已保存。').waitFor()
+ assert.equal(state.statement.amount,2000)
+ assert.equal(state.org,3)
+ assert.equal(state.saved,undefined)
 })

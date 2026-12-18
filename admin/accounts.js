@@ -861,6 +861,22 @@ window.XworkAccounts = ({
         block.append(
           node('small', number(value.missing) + ' 次未计价', 'cost-warn'),
         )
+      if (value.calls)
+        block.append(
+          node(
+            'small',
+            '计价覆盖率 ' +
+              (((value.calls - value.missing) * 100) / value.calls).toFixed(1) +
+              '% · 回执 ' +
+              number(
+                (label === '今日预估' ? today : rows).reduce(
+                  (n, r) => n + (r.receipts || 0),
+                  0,
+                ),
+              ) +
+              ' 次',
+          ),
+        )
       metrics.append(block)
     }
     const tokens = node('div')
@@ -892,6 +908,18 @@ window.XworkAccounts = ({
       accessFailure,
       current: () => root.contains(trend.panel) && !!context(),
     })
+    const ledger = window.XworkReconcile({
+      node,
+      button,
+      api,
+      price,
+      number,
+      table,
+      row,
+      confirmChange,
+      accessFailure,
+      current: () => root.contains(ledger.panel) && !!context(),
+    })
     const budget = budgetForm()
     const history = node('div')
     function display() {
@@ -901,7 +929,13 @@ window.XworkAccounts = ({
       history.hidden = costView !== 'history'
       trend.panel.hidden = costView !== 'trend'
       if (!trend.panel.hidden) trend.open()
-      rank.hidden = !budget.hidden || !history.hidden || !trend.panel.hidden
+      ledger.panel.hidden = costView !== 'reconcile'
+      if (!ledger.panel.hidden) ledger.open()
+      rank.hidden =
+        !ledger.panel.hidden ||
+        !budget.hidden ||
+        !history.hidden ||
+        !trend.panel.hidden
       if (rank.hidden) return
       for (const el of periods.children)
         el.setAttribute('aria-pressed', String(el.value === period))
@@ -987,6 +1021,7 @@ window.XworkAccounts = ({
           ['uid', '用户排行'],
           ['model', '模型排行'],
           ['trend', '使用趋势'],
+          ['reconcile', '消费对账'],
           ['history', '调用明细'],
           ['budget', '预算与定价'],
         ],
@@ -1018,7 +1053,16 @@ window.XworkAccounts = ({
       '金额为美元估算，以服务商账单为准。每日和每月 1 日按日本时间零点重置。',
       'muted cost-note',
     )
-    root.replaceChildren(metrics, note, nav, rank, trend.panel, history, budget)
+    root.replaceChildren(
+      metrics,
+      note,
+      nav,
+      rank,
+      trend.panel,
+      ledger.panel,
+      history,
+      budget,
+    )
     history.className = 'ai-box'
     const historyHead = node('div', null, 'ai-heading')
     const historyTabs = node('div', null, 'cost-period')
