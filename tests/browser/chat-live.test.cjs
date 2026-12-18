@@ -42,6 +42,8 @@ async function fixture(t, signed = true, options = {}) {
   const models = ['gpt-6.2-sol', 'gpt-5.4-mini']
   let settings = {
     billing:{daily:null,monthly:10,search:0,rates:{'gpt-6.2-sol':[2,0.1,10]},people:{}},
+    daily:[{day:'2026-12-16',calls:2,micros:700,missing:0}],
+    recent:[{day:'2026-12-16',uid:user.id,model:'gpt-6.2-sol',micros:700,source:'usage'}],
     costs:[{uid:user.id,model:'gpt-6.2-sol',today:1,calls:2,input:100,output:50,micros:700,images:0,searches:0,missing:0,estimated:0,pending:0}],
     enabled: true,
     users: [{ ...user, limit: null, enabled: true, used: 1 }],
@@ -2189,6 +2191,7 @@ for (const width of [390,1366]) test('directory, model scope and global budget '
   await page.locator('[data-view=costs]').click()
   await page.getByText('用户消费排行').waitFor()
   assert.match(await page.locator('#cost-root').innerText(),/0\.0007/)
+  await page.getByRole('button',{name:'预算与定价'}).click()
   await page.locator('#cost-root').getByLabel('每月预算（美元）').fill('0')
   await page.getByRole('button',{name:'保存预算及价格'}).click()
   await page.locator('#confirm-dialog [value=confirm]').click()
@@ -2201,3 +2204,36 @@ for (const width of [390,1366]) test('directory, model scope and global budget '
   await page.locator('#account-dialog').waitFor({state:'hidden'})
   assert.equal(state.account.action,'disable')
 })
+
+for (const width of [360, 768, 1366]) {
+  test('cost layout, history and pricing drafts ' + width, async t => {
+    const {page,state} = await fixture(t,true,{viewport:{width,height:800}})
+    await page.goto(origin+'/admin/#costs')
+    const root = page.locator('#cost-root')
+    const choose = name => root.getByRole('button',{name,exact:true}).click()
+    await root.getByText('用户消费排行').waitFor()
+    assert.match(await root.innerText(), /剩余 \$9\.9993/)
+    await choose('今日')
+    await choose('模型排行')
+    assert.equal(await root.getByRole('button',{name:'今日',exact:true}).getAttribute('aria-pressed'),'true')
+    for (const name of ['模型排行','用户排行','调用明细','预算与定价']) {
+      await choose(name)
+      if (name === '调用明细') {
+        await root.getByText('用量回执',{exact:true}).waitFor()
+        await choose('每日汇总')
+        await root.getByText('近 30 天有调用的日期').waitFor()
+      }
+      assert.ok(await root.evaluate(el=>el.scrollWidth<=el.clientWidth &&
+        Array.from(el.querySelectorAll('.table-wrap')).every(t=>t.scrollWidth<=t.clientWidth)),name)
+    }
+    const field = root.getByLabel('gpt-6.2-sol 输入')
+    await field.fill('3.25')
+    await choose('用户排行')
+    await choose('预算与定价')
+    assert.equal(await field.inputValue(),'3.25')
+    await choose('保存预算及价格')
+    await page.locator('#confirm-dialog [value=cancel]').click()
+    assert.equal(state.saved,undefined)
+    assert.equal(await field.inputValue(),'3.25')
+  })
+}
