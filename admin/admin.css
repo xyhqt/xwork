@@ -306,3 +306,20 @@ dialog{width:min(480px,calc(100% - 32px));max-height:calc(100dvh - 40px);overflo
 [data-panel=users] .page-heading>div{margin-right:auto}
 [data-panel=users] #mail-panel{margin-top:24px}
 [data-panel=users] .table-wrap{margin-top:14px}
+.ledger-controls,.ledger-stats{display:grid;gap:12px;margin:18px 0;grid-template-columns:repeat(3,minmax(0,1fr))}
+.ledger-controls{grid-template-columns:1.5fr 1fr 1.2fr}
+.ledger-controls>*{width:100%;min-width:0;margin:0}
+.ledger-stats>div{padding:16px;background:#f5f8fd;border-radius:10px;font-size:14px;font-variant-numeric:tabular-nums}
+.ledger-stats dd{font-size:clamp(17px,2vw,24px);font-weight:650;margin:6px 0}
+.ledger-stats small{color:var(--muted)}
+.ledger p{font-size:13px;line-height:1.65;margin:8px 0}
+.ledger details{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+.ledger summary{cursor:pointer;color:var(--blue)}
+.ledger details .ledger-controls{grid-template-columns:minmax(0,1fr) auto;max-width:420px}
+@container (max-width:620px){
+.ledger-controls,.ledger-stats{grid-template-columns:1fr 1fr;gap:8px}
+.ledger-controls>select:first-child,.ledger-stats>div:last-child{grid-column:1/-1}
+.ledger-stats>div{padding:10px}
+.ledger-controls>input[type=date],.ledger-controls>input[type=month]{padding-inline:4px!important}
+.cost-nav{display:grid;grid-template-columns:repeat(3,1fr)}
+}
