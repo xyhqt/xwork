@@ -88,6 +88,10 @@ async function fixture(t, signed = true, options = {}) {
       state.account=req.postDataJSON()
       return reply({ok:true})
     }
+    if (p === '/api/admin/alerts' || p === '/api/admin/alerts/test') {
+      if(req.method()==='POST')state.testMail=req.postDataJSON()
+      return reply({ready:true,checked:Date.now(),recipient:'u***@example.org',active:[],lastTest:state.testMail?Date.now():null})
+    }
     if (p === '/api/admin/mail-usage') {
       if (state.mailError) return route.fulfill({ status: 503, headers, json: {} })
       const resetsAt = '2026-12-19T00:00:00Z'
@@ -2237,3 +2241,22 @@ for (const width of [360, 768, 1366]) {
     assert.equal(await field.inputValue(),'3.25')
   })
 }
+
+for(const width of [360,1366]) test('dashboard metrics, trend and confirmed test mail '+width,async t=>{
+  const {page,state}=await fixture(t,true,{viewport:{width,height:844}})
+  await page.goto(origin+'/admin/#overview')
+  const dash=page.locator('#dashboard')
+  await dash.getByText('注册用户').waitFor()
+  assert.equal(await dash.locator('li').count(),7)
+  assert.match(await dash.innerText(),/0\.0007/)
+  assert.match(await dash.innerText(),/合计 2 次/)
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  const test=page.getByRole('button',{name:'发送测试邮件'})
+  await test.click()
+  await page.locator('#confirm-dialog [value=cancel]').click()
+  assert.equal(state.testMail,undefined)
+  await test.click()
+  await page.locator('#confirm-dialog [value=confirm]').click()
+  await page.getByText('测试邮件已提交至发信服务。').waitFor()
+  assert.deepEqual(state.testMail,{})
+})

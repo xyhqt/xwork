@@ -10,6 +10,7 @@
     const number = value => value == null ? '—' : Number(value).toLocaleString('zh-CN');
     const limit = value => value === null ? '不限' : `${number(value)} 次`;
     const time = value => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'medium', hour12: false }).format(new Date(value));
+    const dashboard = window.XworkDashboard({ api, notify, confirmChange, node, number, time, accessFailure, context: () => snapshot });
     const lite = window.XworkAdminLite({ api, notify, confirmChange, accessFailure, node, row, time, context: () => ({ generation, ready: !!snapshot }) });
     const ops = window.XworkOperations({ api, notify, confirmChange, accessFailure, node, context: () => ({ ready: !!snapshot }) });
     const accounts = window.XworkAccounts({ api, notify, confirmChange, node, row, time, button, number,
@@ -67,7 +68,7 @@
             }
         }
         $('mail-cards').replaceChildren(...cards);
-        $('mail-note').textContent = '验证码与邀请邮件共用 Resend 额度，收信也计入用量。时间为日本时间。';
+        $('mail-note').textContent = '验证码、邀请与告警邮件共用 Resend 额度，收信也计入用量。时间为日本时间。';
         $('mail-time').textContent = time(data.checkedAt) + ' 更新';
         const message = warnings.length ? warnings.join('，') + '。额度用完后验证码和邀请邮件将暂停发送。' : '';
         mailAlert.classList.toggle('urgent', critical);
@@ -102,7 +103,7 @@
         $('mail-cards').replaceChildren(); $('mail-time').textContent = '';
         $('mail-note').textContent = '正在查询邮件用量…';
         images.reset();
-        lite.reset(); ops.reset(); accounts.reset();
+        lite.reset(); ops.reset(); accounts.reset(); dashboard.reset();
         $('admin-content').hidden = true; $('access-gate').hidden = false;
         $('gate-title').textContent = title; $('gate-message').textContent = message;
         $('gate-action').hidden = !action; $('gate-action').dataset.action = action;
@@ -149,7 +150,10 @@
         document.querySelectorAll('[data-view]').forEach(el => { if (el.dataset.view === current) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); });
         $('breadcrumb').textContent = names[current]; document.title = `${names[current]} · Xwork 管理后台`;
         mailPanel.hidden = !['overview', 'users'].includes(current);
-        if (!mailPanel.hidden) document.querySelector('[data-panel="' + current + '"] .page-heading').after(mailPanel);
+        if (current === 'overview') {
+            $('overview-mail').append(mailPanel);
+            if (snapshot) dashboard.load();
+        } else if (current === 'users') document.querySelector('[data-panel="users"] .page-heading').after(mailPanel);
         scrollNavigation();
         if (snapshot && ['users','costs'].includes(current)) accounts.load(current);
         if (current === 'images') images.open();
@@ -160,7 +164,7 @@
         const authURL = window.XWORK_AUTH?.url || '';
         const projectId = (() => { try { return new URL(authURL).hostname.split('.')[0]; } catch { return ''; } })();
         const services = [
-            ['Cloudflare Pages', '主站与新版文字聊天', 'tools.xyh.com.de', 'https://tools.xyh.com.de/chat-lite/', '未接入监控', '打开'],
+            ['Cloudflare Pages', '主站与 AI 聊天', 'tools.xyh.com.de', 'https://tools.xyh.com.de/chat-lite/', '未接入监控', '打开'],
             ['Cloudflare Workers', '图片下载接口', new URL(apiOrigin).hostname, `${apiOrigin}/health`, '管理接口已连接', '检查'],
             ['Cloudflare R2', '旧版聊天图片存储与用量', 'R2 用量控制台', 'https://dash.cloudflare.com/?to=/:account/r2/overview', '未接入监控', '查看用量'],
             ['Supabase', '账号与统一登录', authURL ? new URL(authURL).hostname : '未配置', `https://supabase.com/dashboard/project/${projectId}/auth/users`, '身份已验证', '控制台'],
