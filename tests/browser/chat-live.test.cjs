@@ -41,6 +41,8 @@ async function fixture(t, signed = true, options = {}) {
     }, user)
   const models = ['gpt-6.2-sol', 'gpt-5.4-mini']
   let settings = {
+    billing:{daily:null,monthly:10,search:0,rates:{'gpt-6.2-sol':[2,0.1,10]},people:{}},
+    costs:[{uid:user.id,model:'gpt-6.2-sol',today:1,calls:2,input:100,output:50,micros:700,images:0,searches:0,missing:0,estimated:0,pending:0}],
     enabled: true,
     users: [{ ...user, limit: null, enabled: true, used: 1 }],
     limit: null,
@@ -78,6 +80,11 @@ async function fixture(t, signed = true, options = {}) {
     if (p.startsWith('/rest/v1/')) {
       state.history++
       return
+    }
+    if (p === '/api/admin/directory') return reply({users:[{...user, registered:'2026-12-01T00:00:00Z',group:'VIP',confirmed:true}]})
+    if (p === '/api/admin/account') {
+      state.account=req.postDataJSON()
+      return reply({ok:true})
     }
     if (p === '/api/admin/mail-usage') {
       if (state.mailError) return route.fulfill({ status: 503, headers, json: {} })
@@ -2133,3 +2140,31 @@ for (const width of [390, 1366]) {
     assert.equal(await alert.isVisible(), false)
   })
 }
+
+for (const width of [390,1366]) test('directory, model scope and global budget '+width,async t=>{
+  const {page,state}=await fixture(t,true,{viewport:{width,height:844}})
+  await page.goto(origin+'/admin/#users')
+  await page.getByRole('button',{name:user.email,exact:true}).click()
+  await page.getByText(/本月 2 次/).waitFor()
+  await page.getByLabel('跟随全站可用模型').uncheck()
+  await page.locator('#account-body').getByLabel('gpt-5.4-mini').uncheck()
+  await page.locator('#account-body').getByLabel('每日预算（美元）').fill('1')
+  await page.getByRole('button',{name:'保存个人预算和模型'}).click()
+  await page.locator('#confirm-dialog [value=confirm]').click()
+  await page.locator('#account-dialog').waitFor({state:'hidden'})
+  assert.deepEqual(state.saved.budget,{email:user.email,models:['gpt-6.2-sol'],daily:1,monthly:null})
+  await page.locator('[data-view=costs]').click()
+  await page.getByText('用户消费排行').waitFor()
+  assert.match(await page.locator('#cost-root').innerText(),/0\.0007/)
+  await page.locator('#cost-root').getByLabel('每月预算（美元）').fill('0')
+  await page.getByRole('button',{name:'保存预算及价格'}).click()
+  await page.locator('#confirm-dialog [value=confirm]').click()
+  await page.waitForResponse(r=>r.url().endsWith('/api/admin/overview'))
+  assert.equal(state.saved.budget.monthly,0)
+  await page.locator('[data-view=users]').click()
+  await page.getByRole('button',{name:user.email,exact:true}).click()
+  await page.getByRole('button',{name:'停用账号',exact:true}).click()
+  await page.locator('#confirm-dialog [value=confirm]').click()
+  await page.locator('#account-dialog').waitFor({state:'hidden'})
+  assert.equal(state.account.action,'disable')
+})

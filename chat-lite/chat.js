@@ -1443,6 +1443,8 @@ if (!probe) {
 } else reset()
 const errors = {
   invalid_file: '附件格式不支持',
+  budget: 'AI 预算不足，请联系管理员或等待额度重置',
+  unpriced: '当前模型或本期用量未定价，请联系管理员',
   search_limit: '今日搜索上限已用完',
   storage_full: '附件空间不足',
   limit: '本次额度已用完',
