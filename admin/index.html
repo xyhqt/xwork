@@ -8,7 +8,7 @@
     <title>管理后台 · Xwork</title>
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="../image-auth.css?v=3">
-    <link rel="stylesheet" href="admin.css?v=9">
+    <link rel="stylesheet" href="admin.css?v=10">
 </head>
 <body>
     <a class="skip-link" href="#main">跳到内容</a>
@@ -54,7 +54,7 @@
                     <p class="footnote">点击邮箱查看详情。管理员由服务端指定，批量操作会跳过管理员和未注册邮箱。日期与时间均为日本时间。</p>
                 </section>
                 <section data-panel="costs" hidden>
-                    <div class="page-heading"><h1>AI 成本与预算</h1><p>AI 聊天网关 · 美元估算 · 日本时间每日及每月 1 日零点重置</p></div>
+                    <div class="page-heading ai-heading"><h1>AI 成本与预算</h1><a class="table-action" href="#lite">AI 管理 →</a></div>
                     <div id="cost-root"></div>
                 </section>
                 <section data-panel="downloads" hidden>
@@ -117,6 +117,6 @@
         <div class="auth-heading"><h2 id="auth-title">登录账号</h2><button type="button" id="auth-close" class="header-icon" aria-label="关闭登录">×</button></div><p id="auth-hint">仅限受邀邮箱登录。</p><p id="auth-account" hidden></p>
         <form id="auth-form"><div id="auth-email-field"><label for="auth-email">邮箱</label><input id="auth-email" class="input-field" type="email" autocomplete="email" maxlength="254" required></div><div id="auth-code-field" hidden><label for="auth-code">邮件验证码</label><input id="auth-code" class="input-field" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" placeholder="输入邮件中的验证码"></div><div class="auth-actions"><button id="auth-submit" class="btn-primary primary" type="submit">发送验证码</button><button id="auth-resend" class="copy-btn" type="button" hidden>重新发送</button><button id="auth-signout" class="copy-btn" type="button" hidden>退出登录</button></div></form><p id="auth-message" role="status" aria-live="polite"></p>
     </dialog>
-    <script src="../image-config.js"></script><script src="../chat-config.js?v=20261204-1"></script><script src="../image-auth.js?v=20261212-recovery"></script><script src="images.js?v=3"></script><script src="lite.js?v=6"></script><script src="ops.js?v=2"></script><script src="accounts.js?v=3"></script><script src="admin.js?v=12"></script>
+    <script src="../image-config.js"></script><script src="../chat-config.js?v=20261204-1"></script><script src="../image-auth.js?v=20261212-recovery"></script><script src="images.js?v=3"></script><script src="lite.js?v=6"></script><script src="ops.js?v=2"></script><script src="accounts.js?v=4"></script><script src="admin.js?v=12"></script>
 </body>
 </html>

@@ -23,7 +23,8 @@ window.XworkAccounts = ({
     version = 0,
     busy = false,
     visible = [],
-    period = 'month'
+    period = 'month',
+    costView = 'uid'
   const admin = (u) => context().administrators.includes(u.email)
   const group = (u) =>
     admin(u) ? '管理员' : u.registered ? u.group || '普通用户' : '仅权限记录'
@@ -50,6 +51,10 @@ window.XworkAccounts = ({
       t = node('table')
     const tr = t.createTHead().insertRow()
     headings.forEach((h) => tr.append(node('th', h)))
+    for (const tr of rows) {
+      for (const [i, cell] of Array.from(tr.cells).entries())
+        cell.dataset.label = headings[i]
+    }
     t.createTBody().append(...rows)
     wrap.append(t)
     return wrap
@@ -91,6 +96,8 @@ window.XworkAccounts = ({
   function reset() {
     version++
     picked.clear()
+    costView = 'uid'
+    period = 'month'
     records = []
     chat = null
     busy = false
@@ -526,39 +533,31 @@ window.XworkAccounts = ({
           c.disabled = follow.checked
         })
     } else {
-      const details = node('details'),
-        rows = []
+      const details = node('section', null, 'cost-rates')
       details.append(
-        node('summary', '模型价格与搜索成本'),
+        node('h3', '模型价格与搜索成本'),
         node(
           'p',
-          '每百万 Token 的美元价格。新模型未定价时，启用预算将阻止其调用。价格调整仅影响后续请求。',
-          'notice',
+          '单价单位为美元 / 百万 Token。启用预算后，未定价模型无法调用。调价只影响后续请求。',
+          'muted',
         ),
       )
       for (const [id, rate] of Object.entries(data.rates)) {
         rates[id] = ['输入', '缓存', '输出', '图片输入']
           .slice(0, rate?.length || 3)
           .map((label, i) => {
-            const { input, read } = money(label, rate?.[i], 10000)
+            const { el, input, read } = money(label, rate?.[i], 10000)
             input.setAttribute('aria-label', id + ' ' + label)
             input.placeholder = '未定价'
-            return { input, read }
+            return { el, input, read }
           })
-        rows.push(
-          row([
-            id,
-            ...rates[id].map((f) => f.input),
-            ...(rates[id].length === 3 ? ['—'] : []),
-          ]),
-        )
+        const line = node('div', null, 'cost-rate')
+        line.append(node('strong', id), ...rates[id].map((f) => f.el))
+        details.append(line)
       }
       search = money('每次联网搜索附加费（美元）', data.search)
       search.input.required = true
-      details.append(
-        table(['模型', '输入', '缓存', '输出', '图片输入'], rows),
-        search.el,
-      )
+      details.append(search.el)
       form.append(details)
     }
     const save = node(
@@ -566,7 +565,20 @@ window.XworkAccounts = ({
       email ? '保存个人预算和模型' : '保存预算及价格',
       'primary',
     )
-    form.append(save)
+    if (email) form.append(save)
+    else {
+      form.className = 'ai-box'
+      const footer = node('div', null, 'ai-save')
+      const status = node('span', '设置已同步', 'muted')
+      status.setAttribute('role', 'status')
+      save.disabled = true
+      form.oninput = () => {
+        save.disabled = false
+        status.textContent = '有未保存的修改'
+      }
+      footer.append(status, save)
+      form.append(footer)
+    }
     form.onsubmit = (e) => {
       e.preventDefault()
       const budget = { daily: daily.read(), monthly: monthly.read() }
@@ -588,9 +600,15 @@ window.XworkAccounts = ({
           const values = fields.map((f) => f.read())
           if (values.every((v) => v === null) && !data.rates[id])
             budget.rates[id] = null
-          else if (values.includes(null) || !values[0] || !values[2])
-            return warn('请填写完整价格，输入和输出单价应大于零。')
-          else budget.rates[id] = values
+          else if (values.includes(null) || !values[0] || !values[2]) {
+            fields
+              .find(
+                (f, i) =>
+                  values[i] === null || ((i === 0 || i === 2) && !values[i]),
+              )
+              .input.focus()
+            return warn(id + ' 请填写完整价格，输入和输出单价应大于零。')
+          } else budget.rates[id] = values
         }
       }
       run(
@@ -615,25 +633,57 @@ window.XworkAccounts = ({
       today = rows.filter((r) => r.today),
       totals = sum(rows),
       now = sum(today)
-    const metrics = node('dl', undefined, 'metrics')
+    const metrics = node('dl', null, 'cost-summary')
     for (const [label, value, limit] of [
       ['今日预估', now, chat.billing.daily],
       ['本月预估', totals, chat.billing.monthly],
     ]) {
       const block = node('div')
-      block.append(
-        node('dt', label),
-        node('dd', price(value.micros)),
-        node('small', number(value.calls) + ' 次 · 预算 ' + cap(limit)),
+      const heading = node('dt', label)
+      heading.append(node('span', number(value.calls) + ' 次调用'))
+      const amount = node(
+        'dd',
+        value.calls && value.calls === value.missing
+          ? '未计价'
+          : price(value.micros),
       )
-      if (limit != null)
+      block.append(heading, amount)
+      if (limit == null) block.append(node('small', '预算不限'))
+      else if (limit === 0)
+        block.append(node('small', '预算为 $0 · 已暂停', 'cost-alert'))
+      else {
+        const max = Math.round(limit * 1e6)
+        const spent = value.micros
+        const progress = node('progress')
+        progress.setAttribute('aria-label', label + '预算使用比例')
+        progress.max = Math.max(1, max)
+        progress.value = Math.min(spent, max)
+        const tone =
+          spent >= max ? 'cost-alert' : spent >= max * 0.8 ? 'cost-warn' : ''
+        progress.className = tone
+        if (tone === 'cost-warn')
+          heading.append(
+            node(
+              'span',
+              '已用 ' + Math.floor((100 * spent) / max) + '%',
+              'cost-warn',
+            ),
+          )
         block.append(
+          progress,
           node(
             'small',
-            value.micros >= limit * 1e6
-              ? '预算已用完'
-              : '剩余 ' + price(Math.round(limit * 1e6) - value.micros),
+            '预算 ' +
+              cap(limit) +
+              ' · ' +
+              (spent >= max ? '预算已用完' : '剩余 ' + price(max - spent)),
+            tone,
           ),
+        )
+      }
+      if (value.missing)
+        block.append(
+          node('small', number(value.missing) + ' 次未计价', 'cost-warn'),
         )
       metrics.append(block)
     }
@@ -647,101 +697,150 @@ window.XworkAccounts = ({
       ),
     )
     metrics.append(tokens)
-    const rank = node('div'),
-      tabs = node('div', undefined, 'toolbar')
-    function drawRank() {
-      const selected = period === 'day' ? today : rows,
-        overall = sum(selected)
-      rank.replaceChildren(
+    const nav = node('div', null, 'cost-nav')
+    nav.setAttribute('role', 'group')
+    nav.setAttribute('aria-label', '费用分区')
+    const rank = node('section', null, 'ai-box')
+    const heading = node('div', null, 'ai-heading')
+    const title = node('h2')
+    const periods = node('div', null, 'cost-period')
+    const breakdown = node('div')
+    heading.append(title, periods)
+    rank.append(heading, breakdown)
+    const budget = budgetForm()
+    const history = node('div')
+    function display() {
+      for (const tab of nav.children)
+        tab.setAttribute('aria-pressed', String(tab.value === costView))
+      budget.hidden = costView !== 'budget'
+      history.hidden = costView !== 'history'
+      rank.hidden = !budget.hidden || !history.hidden
+      if (rank.hidden) return
+      for (const el of periods.children)
+        el.setAttribute('aria-pressed', String(el.value === period))
+      const selected = period === 'day' ? today : rows
+      const overall = sum(selected)
+      const users = costView === 'uid'
+      title.textContent = users ? '用户消费排行' : '模型用量与费用占比'
+      breakdown.replaceChildren()
+      if (!selected.length) {
+        breakdown.append(node('p', '本期还没有调用记录。', 'muted'))
+        return
+      }
+      breakdown.append(
         node(
           'p',
-          '估算用量 ' +
+          '共 ' +
+            number(overall.calls) +
+            ' 次调用 · 估算用量 ' +
             overall.estimated +
             ' 次 · 未计价 ' +
             overall.missing +
             ' 次 · 预留中 ' +
             overall.pending +
             ' 次',
-          'notice',
+          'muted',
         ),
       )
-      for (const [key, title] of [
-        ['uid', '用户消费排行'],
-        ['model', '模型用量与费用占比'],
-      ]) {
-        const grouped = new Map()
-        for (const r of selected) {
-          if (!grouped.has(r[key])) grouped.set(r[key], [])
-          grouped.get(r[key]).push(r)
-        }
-        const sorted = [...grouped]
-          .map(([id, list]) => [id, sum(list)])
-          .sort((a, b) => b[1].micros - a[1].micros)
-        rank.append(node('h2', title))
-        if (!sorted.length) {
-          rank.append(node('p', '本期还没有调用记录。', 'muted'))
-          continue
-        }
-        rank.append(
-          table(
-            [
-              key === 'uid' ? '用户' : '模型',
-              '调用',
-              '图片 / 搜索',
-              '输入 Token',
-              '输出 Token',
-              '预估费用',
-              '费用占比',
-              '未计价',
-            ],
-            sorted.map(([id, t]) => {
-              const name =
-                key === 'uid'
-                  ? byUid.get(id)?.email || '未关联 · ' + id.slice(0, 8)
-                  : id
-              return row([
-                name,
-                number(t.calls),
-                t.images + ' / ' + t.searches,
-                number(t.input),
-                number(t.output),
-                t.calls === t.missing ? '—' : price(t.micros),
-                overall.micros
-                  ? ((100 * t.micros) / overall.micros).toFixed(1) + '%'
-                  : '—',
-                t.missing,
-              ])
-            }),
-          ),
-        )
+      const grouped = new Map()
+      for (const r of selected) {
+        const id = r[costView]
+        if (!grouped.has(id)) grouped.set(id, [])
+        grouped.get(id).push(r)
       }
-      for (const el of tabs.children)
-        el.setAttribute('aria-pressed', String(el.value === period))
+      const sorted = [...grouped]
+        .map(([id, list]) => [id, sum(list)])
+        .sort((a, b) => b[1].micros - a[1].micros)
+      breakdown.append(
+        table(
+          [
+            users ? '用户' : '模型',
+            '预估费用',
+            '费用占比',
+            '调用',
+            '图片 / 搜索',
+            '输入 Token',
+            '输出 Token',
+            '未计价',
+          ],
+          sorted.map(([id, t]) => {
+            const name = users
+              ? byUid.get(id)?.email || '未关联 · ' + id.slice(0, 8)
+              : id
+            const unpriced = t.calls === t.missing
+            const share = node('div', '—', 'cost-share')
+            if (overall.micros && !unpriced) {
+              const bar = node('progress')
+              bar.max = overall.micros
+              bar.value = t.micros
+              bar.setAttribute('aria-hidden', 'true')
+              share.replaceChildren(
+                ((100 * t.micros) / overall.micros).toFixed(1) + '%',
+                bar,
+              )
+            }
+            return row([
+              name,
+              unpriced ? '—' : price(t.micros),
+              share,
+              number(t.calls),
+              t.images + ' / ' + t.searches,
+              number(t.input),
+              number(t.output),
+              t.missing,
+            ])
+          }),
+        ),
+      )
     }
-    for (const [id, title] of [
-      ['month', '本月'],
-      ['day', '今日'],
-    ]) {
-      const el = button(title, () => {
-        period = id
-        drawRank()
-      })
-      el.value = id
-      tabs.append(el)
-    }
-    root.replaceChildren(
-      metrics,
-      node(
-        'p',
-        '含自动标题、联网与图片请求。历史未计价调用只计次数。缺少 Token 回执时按内容长度或图片估算，搜索附加费默认 0。按预估费用控制预算，实际账单以服务商为准。',
-        'notice',
-      ),
-      tabs,
-      rank,
-      budgetForm(),
-    )
-    for (const [title, headers, items] of [
+    for (const [container, items] of [
       [
+        nav,
+        [
+          ['uid', '用户排行'],
+          ['model', '模型排行'],
+          ['history', '调用明细'],
+          ['budget', '预算与定价'],
+        ],
+      ],
+      [
+        periods,
+        [
+          ['month', '本月'],
+          ['day', '今日'],
+        ],
+      ],
+    ]) {
+      for (const [id, label] of items) {
+        const tab = button(
+          label,
+          () => {
+            if (container === nav) costView = id
+            else period = id
+            display()
+          },
+          '',
+        )
+        tab.value = id
+        container.append(tab)
+      }
+    }
+    const note = node(
+      'p',
+      '金额为美元估算，以服务商账单为准。每日和每月 1 日按日本时间零点重置。',
+      'muted cost-note',
+    )
+    root.replaceChildren(metrics, note, nav, rank, history, budget)
+    history.className = 'ai-box'
+    const historyHead = node('div', null, 'ai-heading')
+    const historyTabs = node('div', null, 'cost-period')
+    const historyTitle = node('h2')
+    const records = node('div')
+    historyHead.append(historyTitle, historyTabs)
+    history.append(historyHead, records)
+    for (const [label, title, headers, items] of [
+      [
+        '每日汇总',
         '近 30 天有调用的日期',
         ['日期', '调用', '已计价部分（估算）', '未计价次数'],
         chat.daily?.map((r) =>
@@ -754,6 +853,7 @@ window.XworkAccounts = ({
         ),
       ],
       [
+        '最近调用',
         '最近 20 次调用',
         ['日期', '用户', '模型或操作', '预估费用', '计价依据'],
         chat.recent?.map((r) =>
@@ -774,15 +874,31 @@ window.XworkAccounts = ({
         ),
       ],
     ]) {
-      if (!items) continue
-      const detail = node('details', null, 'section')
-      detail.append(
-        node('summary', title),
-        items.length ? table(headers, items) : node('p', '暂无调用记录。'),
+      const tab = button(
+        label,
+        () => {
+          historyTitle.textContent = title
+          records.replaceChildren(
+            items?.length
+              ? table(headers, items)
+              : node('p', '暂无调用记录。', 'muted'),
+          )
+          for (const other of historyTabs.children)
+            other.setAttribute('aria-pressed', String(other === tab))
+        },
+        '',
       )
-      root.append(detail)
+      historyTabs.append(tab)
     }
-    drawRank()
+    historyTabs.lastElementChild.click()
+    root.append(
+      node(
+        'p',
+        '统计包含自动标题、联网与图片请求。未计价调用只计次数，缺少 Token 回执时按内容长度或图片估算。预算按预估费用控制。',
+        'muted cost-note',
+      ),
+    )
+    display()
   }
   return { load, reset, draw }
 }
