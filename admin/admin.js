@@ -1,7 +1,7 @@
 (() => {
     'use strict';
     const $ = id => document.getElementById(id);
-    const names = { overview: '总览', users: '用户与权限', costs: 'AI 成本与预算', downloads: '下载统计', images: '图片管理', lite: '新版聊天', settings: '下载额度', audit: '操作记录' };
+    const names = { overview: '总览', users: '用户与权限', costs: 'AI 成本与预算', downloads: '下载统计', images: '图片管理', lite: 'AI 管理', settings: '下载额度', audit: '操作记录' };
     const apiOrigin = String(window.XWORK_IMAGE_API || '').replace(/\/$/, '');
     let snapshot = null, identity = '', generation = 0, loading = false, saving = false, dirty = false, toastTimer;
     const images = window.XworkAdminImages({ api, notify, confirmChange, accessFailure,

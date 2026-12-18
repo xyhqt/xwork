@@ -66,3 +66,75 @@ dialog{width:min(480px,calc(100% - 32px));max-height:calc(100dvh - 40px);overflo
 #cost-root form>.primary,#account-body form>.primary{margin-top:14px}
 #cost-root input{width:105px}
 #cost-root .toolbar input{width:158px}
+
+/* AI 管理 */
+.ai-heading,.ai-save,.ai-options,.ai-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.ai-heading,.ai-save{justify-content:space-between}
+.ai-heading h1,.ai-heading h2,#lite-root .check-label{margin:0}
+.ai-heading.page-heading{margin-bottom:20px}
+.ai-heading a{padding:7px 12px}
+.ai-summary{display:grid;grid-template-columns:repeat(4,1fr);padding:18px 0;margin:0 0 22px;background:var(--soft);border-radius:10px;row-gap:18px}
+.ai-summary div{padding:0 24px;border-left:1px solid var(--line)}
+.ai-summary div:first-child{border:0}
+.ai-summary dt{color:#536177;font-size:14px}
+.ai-summary dd{margin:4px 0 0;font-size:26px;font-weight:650;line-height:1.25;font-variant-numeric:tabular-nums}
+#ai-nav{display:flex;gap:24px;border-bottom:1px solid var(--line);margin-bottom:22px}
+#ai-nav button{border:0;border-radius:0;border-bottom:3px solid transparent;padding:10px 4px;color:#566379;font-size:15px}
+#ai-nav [aria-pressed=true]{color:var(--blue);border-color:currentColor;font-weight:650}
+.ai-box{border:1px solid var(--line);padding:22px 24px;border-radius:10px;margin-bottom:18px;overflow-wrap:anywhere}
+.ai-box h2,.ai-box summary{font-size:17px;font-weight:650}
+.ai-box summary{cursor:pointer}
+.ai-box .muted{font-size:13px;margin-bottom:0}
+.ai-box input,.ai-box select,.ai-box label,.ai-user strong{min-width:0}
+.ai-limits,.ai-fields,.ai-model,.ai-key{display:grid;align-items:end;gap:16px}
+.ai-limits{grid-template-columns:repeat(4,minmax(0,1fr))}
+.ai-fields{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}
+.ai-options{gap:10px 24px;margin:16px 0}
+.ai-options:last-child{margin-bottom:0}
+.ai-box textarea{display:block;resize:vertical;font:inherit;color:inherit;min-height:108px;width:100%;margin-top:6px;padding:12px;border:1px solid #cbd3df;border-radius:6px}
+.ai-box .toolbar{align-items:center;flex-wrap:wrap;gap:10px;margin:16px 0}
+.ai-box .toolbar:last-child{margin-bottom:0}
+.ai-box .toolbar input,.ai-box .toolbar select,.ai-key input:not([type=checkbox]),.ai-heading input[type=search]{margin:0;flex:1 1 140px}
+.ai-box .toolbar select{max-width:190px}
+.ai-box .table-action{min-height:38px}
+.ai-box .table-action:disabled,.ai-save button:disabled{cursor:default}
+.ai-heading input[type=search]{max-width:360px}
+.ai-model,.ai-user,.ai-key{padding:18px 0;border-top:1px solid var(--line)}
+.ai-user:last-child,.ai-key:last-child{padding-bottom:0}
+.ai-user:first-child,.ai-models{margin-top:18px}
+.ai-model{grid-template-columns:1.1fr 1fr 1.4fr auto}
+.ai-model .check-label{align-self:center}
+.ai-actions{gap:6px}
+.ai-actions button:last-child{color:#b2382e;border-color:#ecd1cc}
+.ai-key{grid-template-columns:95px 1fr auto;align-items:center;gap:10px;margin-top:12px;padding-bottom:0}
+.ai-key .check-label{grid-column:2}
+.ai-key .muted:empty{display:none}
+.ai-key .muted{grid-column:2/-1}
+.ai-save{padding:14px 0;background:white;border-top:1px solid var(--line);z-index:1}
+.ai-save:has(button:enabled){position:sticky;bottom:0;box-shadow:0 -8px 14px #17202e08}
+.ai-save:has(button:enabled) span{color:#99520b}
+.ai-box :is(input,select,textarea,button){scroll-margin-bottom:96px}
+@media(max-width:1120px){
+.ai-model,.ai-limits{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ai-model .check-label{grid-column:1/-1}
+.ai-model .ai-actions{grid-column:1/-1;justify-content:flex-end}
+.ai-summary div{padding:0 14px}
+.ai-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:650px){
+.ai-summary{grid-template-columns:repeat(2,1fr);padding:14px 0;row-gap:14px;margin-bottom:12px}
+.ai-summary div:nth-child(odd){border:none}
+.ai-summary dd{font-size:22px}
+.ai-summary dt{font-size:13px}
+#ai-nav{gap:0;margin-bottom:16px;justify-content:space-between}
+#ai-nav button{padding:10px 1px;font-size:13px}
+.ai-box{padding:16px}
+.ai-fields,.ai-limits,.ai-model{gap:12px}
+.ai-options{gap:12px 16px}
+.ai-box input:not([type=checkbox]),.ai-box select{font-size:16px;padding-left:8px}
+.ai-box label{font-size:13px}
+.ai-key{grid-template-columns:1fr auto}
+.ai-key strong,.ai-key .muted,.ai-key .check-label{grid-column:1/-1}
+.ai-box .toolbar select{max-width:none}
+.ai-save{padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+}

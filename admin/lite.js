@@ -4,7 +4,6 @@ window.XworkAdminLite = ({
   confirmChange,
   accessFailure,
   node,
-  row,
   time,
   context,
 }) => {
@@ -12,7 +11,34 @@ window.XworkAdminLite = ({
   let dirty = false,
     loading = false,
     loaded = false
+  const today = document.getElementById('ai-today')
+  const monitor = document.getElementById('ai-monitor')
+  const files = document.getElementById('ai-files')
+  const tabs = document.querySelectorAll('#ai-nav button')
+  let area = 'general'
+  function show(next) {
+    area = next
+    for (const tab of tabs)
+      tab.setAttribute('aria-pressed', String(tab.dataset.area === area))
+    for (const section of root.querySelectorAll('[data-settings]'))
+      section.hidden = section.dataset.settings !== area
+    monitor.hidden = area !== 'monitor'
+    const bar = root.querySelector('.ai-save')
+    if (bar) bar.hidden = area === 'monitor' && !dirty
+  }
+  for (const tab of tabs) tab.onclick = () => show(tab.dataset.area)
+  document.getElementById('ops-summary').addEventListener('click', (e) => {
+    if (e.target.closest('a')) show('monitor')
+  })
+  function field(title, control) {
+    const label = node('label', title)
+    label.append(control)
+    return label
+  }
   const reset = () => {
+    today.replaceChildren()
+    files.replaceChildren()
+    show('general')
     dirty = loading = loaded = false
     root.replaceChildren()
   }
@@ -38,8 +64,8 @@ window.XworkAdminLite = ({
     return input
   }
   const limit = (input) => (input.value === '' ? null : input.valueAsNumber)
-  function controls(data, label) {
-    const group = node('div', undefined, 'toolbar')
+  function controls(data, label, quota) {
+    const group = node('div', undefined, 'ai-options')
     const fields = {}
     for (const [name, title] of [
       ['generate', '生图'],
@@ -54,16 +80,20 @@ window.XworkAdminLite = ({
       fields[name] = entry.box
     }
     const images = cap(data.imageLimit, label + ' 图片每日上限')
-    const text = node('label', '图片每日上限 ')
-    text.append(images)
-    group.append(text)
     const searches = cap(data.searchLimit, label + ' 搜索每日上限'),
       storage = cap(data.storageMB ?? 250, label + ' 文件空间 MB')
     storage.max = 4096
     storage.required = true
-    group.append('搜索每日上限', searches, '文件空间 MB', storage)
+    const limits = node('div', null, 'ai-limits')
+    limits.append(
+      field('每日总次数', quota),
+      field('图片每日上限', images),
+      field('搜索每日上限', searches),
+      field('文件空间（MB）', storage),
+    )
     return {
       group,
+      limits,
       values: () => ({
         imageLimit: limit(images),
         searchLimit: limit(searches),
@@ -78,38 +108,40 @@ window.XworkAdminLite = ({
   }
   function draw(data) {
     dirty = false
-    const form = node('form'),
-      heading = node('section', undefined, 'section')
-    const enabled = check('开放新版聊天', data.enabled)
+    const form = node('form')
+    const heading = node('div')
+    heading.dataset.settings = 'general'
+    const summary = node('dl', null, 'ai-summary')
+    for (const [label, value] of [
+      ['今日总调用', data.used],
+      ['图片调用', data.images || 0],
+      ['联网搜索', data.searches || 0],
+      ['可用模型', data.models.length],
+    ]) {
+      const metric = node('div')
+      metric.append(node('dt', label), node('dd', value))
+      summary.append(metric)
+    }
+    today.replaceChildren(summary)
+    const enabled = check('开放 AI 聊天', data.enabled)
     const global = cap(data.limit, '全站每日上限')
-    const toolbar = node('div', undefined, 'toolbar')
-    const label = node('label', '全站每日上限 ')
-    label.append(global)
-    toolbar.append(enabled.label, label)
-    heading.append(
-      node('h2', data.day + ' · 全站已用 ' + data.used + ' 次'),
-      toolbar,
-      node(
-        'p',
-        '按东京时间零点重置。留空不限，填 0 暂停。每次获准提交记一次，中断或模型报错也计入。',
-        'muted',
-      ),
-    )
-    const tools = controls(data, '全站')
-    heading.append(
-      node('h2', '图片与联网搜索'),
+    const tools = controls(data, '全站', global)
+    const bar = node('div', null, 'ai-heading')
+    bar.append(node('h2', '功能与额度'), enabled.label)
+    const access = node('section', null, 'ai-box')
+    access.append(
+      bar,
       tools.group,
+      tools.limits,
       node(
         'p',
-        '今日图片 ' +
-          (data.images || 0) +
-          ' 次 · 联网 ' +
-          (data.searches || 0) +
-          ' 次。生图与改图共用图片上限。所有工具请求也计入每日总次数，个人设置不能覆盖全站停用。',
+        data.day +
+          ' · 每日次数按日本时间零点重置，留空不限，填 0 暂停。生图与改图共用图片上限。工具请求计入总次数，提交后中断或报错也计次。',
         'muted',
       ),
     )
-    const models = node('div', undefined, 'toolbar'),
+    heading.append(access)
+    const models = node('div', undefined, 'ai-models'),
       select = node('select')
     select.setAttribute('aria-label', '默认模型')
     function btn(text, fn) {
@@ -138,7 +170,7 @@ window.XworkAdminLite = ({
       const value = select.value
       models.replaceChildren()
       for (const [i, c] of choices.entries()) {
-        const group = node('div', null, 'toolbar')
+        const group = node('div', null, 'ai-model')
         const e = check(c.provider + ' · ' + c.id, c.on)
         e.box.onchange = () => {
           c.on = e.box.checked
@@ -152,7 +184,7 @@ window.XworkAdminLite = ({
         name.oninput = () => (c.label = name.value.trim())
         const note = node('input')
         note.value = c.description || ''
-        note.placeholder = '模型说明（可选）'
+        note.placeholder = '可选'
         note.setAttribute('aria-label', c.id + ' 模型说明')
         note.maxLength = 300
         note.oninput = () => (c.description = note.value.trim())
@@ -160,20 +192,31 @@ window.XworkAdminLite = ({
           if (i + k < 0 || i + k >= choices.length) return
           choices.splice(i, 1)
           choices.splice(i + k, 0, c)
-          dirty = true
+          changed()
           redraw()
         }
-        group.append(
-          e.label,
-          name,
-          note,
-          btn('↑', () => move(-1)),
-          btn('↓', () => move(1)),
+        const actions = node('div', null, 'ai-actions')
+        for (const [symbol, step, title] of [
+          ['↑', -1, '上移'],
+          ['↓', 1, '下移'],
+        ]) {
+          const button = btn(symbol, () => move(step))
+          button.setAttribute('aria-label', title + ' ' + c.id)
+          button.disabled = !choices[i + step]
+          actions.append(button)
+        }
+        actions.append(
           btn('移除', () => {
             choices.splice(i, 1)
-            dirty = true
+            changed()
             redraw()
           }),
+        )
+        group.append(
+          e.label,
+          field('显示名称', name),
+          field('模型说明', note),
+          actions,
         )
         models.append(group)
       }
@@ -186,6 +229,7 @@ window.XworkAdminLite = ({
       identifier = node('input')
     for (const p of ['openai', 'anthropic', 'google'])
       provider.add(new Option(p, p))
+    provider.setAttribute('aria-label', '模型服务商')
     identifier.placeholder = '模型 ID'
     addModel.append(
       provider,
@@ -199,11 +243,12 @@ window.XworkAdminLite = ({
           return notify('请填写未重复的模型 ID。', true)
         choices.push({ id, label: id, provider: provider.value, on: true })
         identifier.value = ''
-        dirty = true
+        changed()
         redraw()
       }),
     )
-    const config = node('div', null, 'toolbar'),
+    const toggles = node('div', null, 'ai-options')
+    const config = node('div', null, 'ai-fields'),
       settings = {},
       secrets = {}
     function setting(name, label, values, initial) {
@@ -211,7 +256,7 @@ window.XworkAdminLite = ({
       for (const v of values) n.add(new Option(String(v), String(v)))
       n.value = data[name] ?? initial
       n.setAttribute('aria-label', label)
-      config.append(label, n)
+      config.append(field(label, n))
       settings[name] = () =>
         Number.isInteger(initial) ? Number(n.value) : n.value
     }
@@ -230,14 +275,21 @@ window.XworkAdminLite = ({
       ['defaultSearch', '默认持续联网'],
     ]) {
       const c = check(label, !!data[key])
-      config.append(c.label)
+      toggles.append(c.label)
       settings[key] = () => c.box.checked
     }
     const system = node('textarea')
     system.maxLength = 4000
-    system.placeholder = '通用助手指令'
+    system.placeholder = '例如，优先用中文回答，先给结论再说明原因。'
     system.value = data.instructions || ''
-    config.append('标题模型', naming, system)
+    const assistant = node('section', null, 'ai-box')
+    assistant.append(node('h2', '图片与搜索'), config, toggles)
+    const defaults = node('div', null, 'ai-fields')
+    defaults.append(field('默认模型', select), field('标题模型', naming))
+    const prompts = node('section', null, 'ai-box')
+    system.setAttribute('aria-label', '通用助手指令')
+    prompts.append(node('h2', '通用助手指令'), system)
+    heading.append(assistant, prompts)
     const creds = node('details')
     creds.append(node('summary', '服务商密钥 · 留空保留原值'))
     creds.append(
@@ -251,18 +303,15 @@ window.XworkAdminLite = ({
       const n = node('input')
       n.type = 'password'
       n.autocomplete = 'new-password'
-      n.placeholder =
-        key +
-        ' · ' +
-        (data.keys?.[key]
-          ? '已配置'
-          : key === 'image'
-            ? '跟随 OpenAI'
-            : key === 'openai'
-              ? '沿用设备配置'
-              : '未配置')
+      n.placeholder = data.keys?.[key]
+        ? '已配置'
+        : key === 'image'
+          ? '跟随 OpenAI'
+          : key === 'openai'
+            ? '沿用设备配置'
+            : '未配置'
       n.setAttribute('aria-label', key + ' 密钥')
-      const line = node('div', null, 'toolbar')
+      const line = node('div', null, 'ai-key')
       const reset = check(
         key === 'image'
           ? '跟随 OpenAI'
@@ -302,23 +351,33 @@ window.XworkAdminLite = ({
         }
       })
       test.setAttribute('aria-label', key + ' 测试连接')
-      line.append(n, test)
+      line.append(
+        node(
+          'strong',
+          {
+            openai: 'OpenAI',
+            image: '图片',
+            anthropic: 'Anthropic',
+            google: 'Google',
+            tavily: 'Tavily',
+          }[key],
+        ),
+        n,
+        test,
+      )
       if (data.keys?.[key]) line.append(reset.label)
       line.append(result)
       creds.append(line)
       secrets[key] = n
     }
-    heading.append(
-      node('h2', '可用模型'),
-      models,
-      addModel,
-      '默认模型',
-      select,
-      node('h2', '助手、生成与搜索'),
-      config,
-      creds,
-    )
-    const group = node('section', undefined, 'section')
+    const catalog = node('div')
+    catalog.dataset.settings = 'models'
+    const modelBox = node('section', null, 'ai-box')
+    modelBox.append(node('h2', '可用模型'), defaults, models, addModel)
+    creds.className = 'ai-box'
+    catalog.append(modelBox, creds)
+    const group = node('section', null, 'ai-box')
+    group.dataset.settings = 'people'
     const email = node('input')
     Object.assign(email, {
       type: 'email',
@@ -327,45 +386,66 @@ window.XworkAdminLite = ({
       autocomplete: 'off',
     })
     email.setAttribute('aria-label', '新增账号邮箱')
-    const table = node('table'),
-      head = node('thead'),
-      tr = node('tr'),
-      body = node('tbody'),
-      wrap = node('div', '', 'table-wrap')
-    for (const h of [
-      '账号',
-      '允许聊天',
-      '今日已用',
-      '每日上限',
-      '工具权限与图片上限',
-    ])
-      tr.append(node('th', h))
-    head.append(tr)
-    table.append(head, body)
-    wrap.append(table)
+    const wrap = node('div', null, 'ai-members')
+    const filter = node('input')
+    filter.type = 'search'
+    filter.placeholder = '按邮箱筛选'
+    filter.setAttribute('aria-label', filter.placeholder)
     const fields = []
+    const count = node('span', null, 'muted')
+    function matchUsers() {
+      let n = 0
+      for (const user of fields) {
+        user.card.hidden = !user.email
+          .toLowerCase()
+          .includes(filter.value.trim().toLowerCase())
+        if (!user.card.hidden) n++
+      }
+      count.textContent = n + ' / ' + fields.length + ' 个账号'
+    }
+    filter.oninput = matchUsers
+    filter.onkeydown = (e) => {
+      if (e.key === 'Enter') e.preventDefault()
+    }
+    const search = node('div', null, 'ai-heading')
+    search.append(filter, count)
     function add(u) {
-      const enabled = check('允许', u.enabled),
+      const enabled = check('允许聊天', u.enabled),
         quota = cap(u.limit, u.email + ' 每日上限')
       enabled.box.setAttribute('aria-label', u.email + ' 允许聊天')
-      const permissions = controls(u, u.email)
-      body.append(
-        row([
-          u.email + (u.id ? '' : ' · 待关联'),
-          enabled.label,
-          String(u.used || 0) +
-            ' 次（图片 ' +
+      const permissions = controls(u, u.email, quota)
+      const card = node('article', null, 'ai-user')
+      const top = node('div', null, 'ai-heading')
+      top.append(
+        node('strong', u.email + (u.id ? '' : ' · 待关联')),
+        enabled.label,
+      )
+      card.append(
+        top,
+        node(
+          'div',
+          '今日 ' +
+            (u.used || 0) +
+            ' 次 · 图片 ' +
             (u.images || 0) +
             ' · 联网 ' +
-            (u.searches || 0) +
-            '）',
-          quota,
-          permissions.group,
-        ]),
+            (u.searches || 0),
+          'muted',
+        ),
+        permissions.group,
+        permissions.limits,
       )
-      fields.push({ email: u.email, enabled: enabled.box, quota, permissions })
+      wrap.append(card)
+      fields.push({
+        card,
+        email: u.email,
+        enabled: enabled.box,
+        quota,
+        permissions,
+      })
     }
     data.users.forEach(add)
+    matchUsers()
     const invite = node('div', undefined, 'toolbar'),
       button = node('button', '加入名单', 'table-action')
     button.type = 'button'
@@ -380,28 +460,59 @@ window.XworkAdminLite = ({
       if (fields.some((x) => x.email === value))
         return notify('账号已在名单中。', true)
       add({ email: value, enabled: true, limit: null })
+      filter.value = value
+      matchUsers()
       email.value = ''
-      dirty = true
+      changed()
     }
     invite.append(email, button)
     group.append(
-      node('h2', '账号权限'),
+      node('h2', '账号名单'),
       node(
         'p',
-        '新增账号须先在主站开通登录。这里只设置聊天权限，不发送邮件。保存后生效。',
+        '仅管理已受邀账号的 AI 权限，不发送邮件。个人设置不能覆盖全站停用。',
         'muted',
       ),
       invite,
+      search,
       wrap,
     )
-    const save = node('button', '保存聊天设置', 'primary')
+    const save = node('button', '保存设置', 'primary')
     save.type = 'submit'
-    form.append(heading, group, save)
-    form.oninput = () => (dirty = true)
+    const footer = node('div', null, 'ai-save')
+    const status = node('span', '设置已同步', 'muted')
+    status.setAttribute('role', 'status')
+    footer.append(status, save)
+    save.disabled = true
+    function changed() {
+      dirty = true
+      save.disabled = false
+      status.textContent = '有未保存的修改'
+    }
+    form.append(heading, catalog, group, footer)
+    form.oninput = (e) => {
+      if (e.target !== filter) changed()
+    }
+    form.noValidate = true
     form.onsubmit = async (e) => {
       e.preventDefault()
-      if (loading) return
-      if (email.value) return notify('请先将输入的邮箱加入名单或清空。', true)
+      if (loading || !dirty) return
+      const invalid = form.querySelector(':invalid')
+      if (invalid) {
+        show(invalid.closest('[data-settings]').dataset.settings)
+        if (invalid.closest('.ai-user')) {
+          filter.value = ''
+          matchUsers()
+        }
+        invalid.reportValidity()
+        return
+      }
+      if (email.value) {
+        show('people')
+        email.focus()
+        return notify('请先将输入的邮箱加入名单或清空。', true)
+      }
+      if (identifier.value.trim() || !allowed().length) show('models')
       if (identifier.value.trim())
         return notify('请先添加模型或清空输入。', true)
       if (!allowed().length) return notify('请至少保留一个模型。', true)
@@ -441,13 +552,13 @@ window.XworkAdminLite = ({
             .filter(([, v]) => v === null)
             .map(([k]) => '将移除 ' + k + ' 的自定义密钥。')
             .join('') +
-            '保存新版聊天权限、模型和额度？设置对后续请求生效，今日用量保留。',
+            '保存AI 权限、模型和额度？设置对后续请求生效，今日用量保留。',
         )) &&
         form.isConnected
       )
         await request(payload)
     }
-    const log = node('section', undefined, 'section')
+    const log = node('section', undefined, 'ai-box')
     log.append(node('h2', '最近变更'))
     for (const v of data.changes)
       log.append(
@@ -458,7 +569,7 @@ window.XworkAdminLite = ({
         ),
       )
     if (!data.changes.length) log.append(node('p', '暂无变更', 'muted'))
-    const storage = node('section', null, 'section')
+    const storage = node('section', null, 'ai-box')
     function display(info) {
       const current = context().generation
       const stats = info.storage || {}
@@ -531,7 +642,7 @@ window.XworkAdminLite = ({
       storage.replaceChildren(
         node(
           'h2',
-          '新版附件 · ' +
+          '本机附件 · ' +
             (stats.n || 0) +
             ' 个 · ' +
             Math.ceil((stats.bytes || 0) / 1048576) +
@@ -563,12 +674,14 @@ window.XworkAdminLite = ({
         )
     }
     display(data)
-    root.replaceChildren(form, storage, log)
+    root.replaceChildren(form)
+    files.replaceChildren(storage, log)
+    show(area)
   }
   async function request(payload) {
     if (loading || !context().ready) return
     if (location.origin !== 'https://tools.xyh.com.de') {
-      const a = node('a', '在主站管理新版聊天', 'table-action')
+      const a = node('a', '打开主站 AI 管理', 'table-action')
       a.href = 'https://tools.xyh.com.de/admin/#lite'
       root.replaceChildren(a)
       return
@@ -582,7 +695,7 @@ window.XworkAdminLite = ({
       if (generation !== context().generation) return
       draw(data)
       loaded = true
-      if (payload) notify('新版聊天设置已保存。')
+      if (payload) notify('AI 设置已保存。')
     } catch (e) {
       if (e.stale || generation !== context().generation) return
       if ([401, 403].includes(e.status)) return accessFailure(e)

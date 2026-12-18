@@ -89,7 +89,7 @@ window.XworkOperations = ({
     const link = node('a', '查看监控', 'table-action')
     link.href = '#lite'
     summary.replaceChildren(
-      node('strong', '新版聊天'),
+      node('strong', 'AI 管理'),
       badge(),
       node(
         'span',
