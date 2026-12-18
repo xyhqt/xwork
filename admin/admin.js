@@ -35,8 +35,70 @@
         clearTimeout(toastTimer); $('page-message').textContent = message; $('page-message').classList.toggle('error', error); $('page-message').hidden = false;
         if (!error) toastTimer = setTimeout(() => { $('page-message').hidden = true; }, 6000);
     }
+    let mailRequest = 0;
+    const mailPanel = $('mail-panel'), mailAlert = $('mail-alert');
+    function displayUsage(data) {
+        const cards = [], warnings = [];
+        let critical = false;
+        for (const [key, title] of [['daily', '今日'], ['monthly', '本月']]) {
+            const { sent, used, limit, resetsAt } = data[key];
+            const remaining = limit === null ? null : Math.max(0, limit - used);
+            const share = limit === null ? 0 : limit === 0 ? 1 : used / limit;
+            const card = node('article');
+            const line = node('div', undefined, 'mail-line');
+            line.append(node('strong', title + '已发送 ' + number(sent) + ' 封'),
+                node('span', remaining === null ? '不限额' : '剩余 ' + number(remaining) + ' 封'));
+            card.append(line);
+            if (limit !== null) {
+                const bar = node('progress');
+                bar.max = 1; bar.value = Math.min(1, share);
+                bar.setAttribute('aria-label', title + '邮件额度使用率');
+                card.append(bar);
+            }
+            const quota = limit === null ? number(used) : number(used) + ' / ' + number(limit);
+            card.append(node('div', '已用额度 ' + quota + ' · ' + time(resetsAt) + ' 重置', 'muted'));
+            cards.push(card);
+            if (share >= 0.8) {
+                card.className = share >= 0.95 ? 'urgent' : 'warning';
+                critical ||= share >= 0.95;
+                warnings.push(title + '邮件额度' + (remaining ? '仅剩 ' + number(remaining) + ' 封' : '已用完'));
+            }
+        }
+        $('mail-cards').replaceChildren(...cards);
+        $('mail-note').textContent = '验证码与邀请邮件共用 Resend 额度，收信也计入用量。时间为日本时间。';
+        $('mail-time').textContent = time(data.checkedAt) + ' 更新';
+        const message = warnings.length ? warnings.join('，') + '。额度用完后验证码和邀请邮件将暂停发送。' : '';
+        mailAlert.classList.toggle('urgent', critical);
+        if (mailAlert.textContent !== message) mailAlert.textContent = message;
+        mailAlert.hidden = !message;
+    }
+    async function refreshMail() {
+        if (!snapshot) return;
+        const request = ++mailRequest;
+        $('mail-refresh').disabled = true;
+        try {
+            const result = await api('mail-usage');
+            if (request === mailRequest && snapshot) displayUsage(result);
+        } catch (error) {
+            if (request !== mailRequest || !snapshot || error.stale) return;
+            if ([401, 403].includes(error.status)) return accessFailure(error);
+            $('mail-cards').replaceChildren();
+            $('mail-time').textContent = '';
+            $('mail-note').textContent = '邮件用量暂不可用，请稍后刷新。';
+            if (!mailAlert.hidden) mailAlert.textContent = '上次查询时邮件剩余额度不超过 20%，当前用量暂时无法确认。';
+        } finally {
+            if (request === mailRequest) $('mail-refresh').disabled = false;
+        }
+    }
+    $('mail-refresh').addEventListener('click', refreshMail);
+    const refreshVisibleMail = () => { if (!document.hidden && !$('mail-refresh').disabled) refreshMail(); };
+    document.addEventListener('visibilitychange', refreshVisibleMail);
+    setInterval(refreshVisibleMail, 300000);
     function showGate(title, message, action = '') {
         snapshot = null; dirty = false;
+        mailRequest++; mailAlert.hidden = true; mailAlert.textContent = '';
+        $('mail-cards').replaceChildren(); $('mail-time').textContent = '';
+        $('mail-note').textContent = '正在查询邮件用量…';
         images.reset();
         ai.reset(); lite.reset(); ops.reset();
         $('admin-content').hidden = true; $('access-gate').hidden = false;
@@ -83,6 +145,8 @@
         document.querySelectorAll('[data-panel]').forEach(el => { el.hidden = el.dataset.panel !== current; });
         document.querySelectorAll('[data-view]').forEach(el => { if (el.dataset.view === current) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); });
         $('breadcrumb').textContent = names[current]; document.title = `${names[current]} · Xwork 管理后台`;
+        mailPanel.hidden = !['overview', 'users'].includes(current);
+        if (!mailPanel.hidden) document.querySelector('[data-panel="' + current + '"] .page-heading').after(mailPanel);
         scrollNavigation();
         if (current === 'images') images.open();
         if (current === 'lite' && snapshot) lite.open();
@@ -176,7 +240,7 @@
         try {
             const result = await api('overview');
             if (version !== generation) return;
-            snapshot = result; render(); ops.refresh();
+            snapshot = result; render(); ops.refresh(); refreshMail();
         } catch (error) { if (!error.stale && version === generation) accessFailure(error); }
         finally { if (version === generation) { loading = false; $('refresh').disabled = !identity || saving; } }
     }
