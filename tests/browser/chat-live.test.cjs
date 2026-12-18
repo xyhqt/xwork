@@ -165,6 +165,7 @@ async function fixture(t, signed = true, options = {}) {
     }
     if (p === '/v2/chat/admin') {
       if (req.method() === 'POST') {
+        if (req.postDataJSON().testProvider === 'openai') return reply({configured:true,status:200})
         state.saved = req.postDataJSON()
         settings = { ...settings, ...state.saved, version: 2 }
       }
@@ -268,7 +269,13 @@ test('guests prompted for login without sending a message', async (t) => {
 })
 test('management reads settings and saves scopes only after confirmation', async (t) => {
   const { page, state } = await fixture(t)
-  await page.goto(origin + '/admin/#lite')
+  await page.goto(origin + '/admin/#ai')
+  await page.waitForURL('**/admin/#lite')
+  assert.equal(await page.locator('[data-view="ai"]').count(),0)
+  await page.getByText('服务商密钥 · 留空保留原值').click()
+  await page.getByLabel('openai 测试连接').click()
+  await page.getByText('连接成功',{exact:true}).waitFor()
+  await page.getByLabel('gpt-6.2-sol 模型说明').fill('用于复杂问题')
   await page.getByLabel('全站每日上限').fill('9')
   await page.getByLabel('全站 图片每日上限').fill('4')
   await page.getByLabel('fixture@example.org 生图').uncheck()
@@ -280,6 +287,7 @@ test('management reads settings and saves scopes only after confirmation', async
   assert.equal(state.saved, undefined)
   await page.click('#confirm-dialog [value=confirm]')
   await page.getByText('新版聊天设置已保存。').waitFor()
+  assert.equal(state.saved.catalog.find(m=>m.id==='gpt-6.2-sol').description,'用于复杂问题')
   assert.equal(state.saved.users.length, 2)
   assert.equal(state.saved.users[0].enabled, false)
   assert.equal(state.saved.limit, 9)

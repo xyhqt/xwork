@@ -740,6 +740,48 @@ window.XworkAccounts = ({
       rank,
       budgetForm(),
     )
+    for (const [title, headers, items] of [
+      [
+        '近 30 天有调用的日期',
+        ['日期', '调用', '已计价部分（估算）', '未计价次数'],
+        chat.daily?.map((r) =>
+          row([
+            r.day,
+            r.calls,
+            r.micros == null ? '—' : price(r.micros),
+            r.missing,
+          ]),
+        ),
+      ],
+      [
+        '最近 20 次调用',
+        ['日期', '用户', '模型或操作', '预估费用', '计价依据'],
+        chat.recent?.map((r) =>
+          row([
+            r.day,
+            byUid.get(r.uid)?.email || '未关联',
+            r.model,
+            r.micros == null ? '—' : price(r.micros),
+            r.micros == null
+              ? '未计价'
+              : {
+                  usage: '用量回执',
+                  estimate: '估算',
+                  pending: '预留',
+                  interrupted: '中断预留',
+                }[r.source] || '—',
+          ]),
+        ),
+      ],
+    ]) {
+      if (!items) continue
+      const detail = node('details', null, 'section')
+      detail.append(
+        node('summary', title),
+        items.length ? table(headers, items) : node('p', '暂无调用记录。'),
+      )
+      root.append(detail)
+    }
     drawRank()
   }
   return { load, reset, draw }

@@ -296,6 +296,7 @@ let sessionEpoch = 0,
 if (live) {
   $('#site-links').hidden = false
   $('#model').onchange = () => {
+    $('#model').title = $('#model').selectedOptions[0]?.title || ''
     modelPicked = true
   }
   const refreshIfStale = () => {
@@ -352,14 +353,18 @@ async function loadModels(epoch) {
     $('#reauth').hidden = true
     extra?.configure(data)
     select.replaceChildren(
-      ...data.models.map(
-        (m) => new Option(data.catalog?.find((x) => x.id === m)?.label || m, m),
-      ),
+      ...data.models.map((m) => {
+        const entry = data.catalog?.find((x) => x.id === m)
+        const option = new Option(entry?.label || m, m)
+        option.title = entry?.description || ''
+        return option
+      }),
     )
     select.value =
       (modelPicked || (configured && busy)) && data.models.includes(old)
         ? old
         : data.defaultModel
+    select.title = select.selectedOptions[0]?.title || ''
     configured = true
   } catch (error) {
     if (epoch === sessionEpoch) {
@@ -1283,6 +1288,7 @@ function account() {
   checking = undefined
   configured = false
   modelPicked = false
+  $('#model').title = ''
   if (live) {
     $('#model').replaceChildren(
       new Option('默认模型', ''),
@@ -1312,6 +1318,7 @@ function account() {
       [...$('#model').options].some((o) => o.value === restore.model)
     ) {
       $('#model').value = restore.model
+      $('#model').title = $('#model').selectedOptions[0]?.title || ''
       modelPicked = true
     }
     $('#input').value = restore.text
@@ -1762,7 +1769,8 @@ async function send(replaces, retryId) {
   } catch (e) {
     if (turn !== run) return
     stoppedByUser = ctrl.signal.aborted && code !== 'timeout'
-    if (live && dispatched && !receivedHeaders && !stoppedByUser) checkConnection()
+    if (live && dispatched && !receivedHeaders && !stoppedByUser)
+      checkConnection()
     if (loginError(code || e?.code)) requireLogin()
     label =
       code === 'timeout'
