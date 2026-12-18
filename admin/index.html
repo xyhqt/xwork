@@ -8,7 +8,7 @@
     <title>管理后台 · Xwork</title>
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="../image-auth.css?v=3">
-    <link rel="stylesheet" href="admin.css?v=11">
+    <link rel="stylesheet" href="admin.css?v=12">
 </head>
 <body>
     <a class="skip-link" href="#main">跳到内容</a>
@@ -54,11 +54,21 @@
                 </section>
                 <section data-panel="users" hidden>
                     <div class="page-heading heading-actions"><div><h1>用户与权限</h1><p>管理受邀账号、有效期、下载与聊天权限。</p></div><button class="primary" type="button" data-invite>邀请用户</button><button type="button" data-add-user>添加用户权限</button></div>
-                    <div class="toolbar"><label class="search-label" for="user-search">搜索邮箱<input id="user-search" type="search" placeholder="输入邮箱查找" autocomplete="off"></label><label for="access-filter">下载权限<select id="access-filter"><option value="all">全部</option><option value="enabled">已开通</option><option value="disabled">已停用</option></select></label><label>分组<select id="group-filter"><option>全部</option><option>普通用户</option><option>VIP</option><option>管理员</option><option>仅权限记录</option></select></label><span id="user-count" class="muted"></span></div>
-                    <div class="toolbar"><label><input type="checkbox" id="pick-all"> 全选筛选结果</label><select aria-label="批量操作" id="member-action"><option value="download">开通下载</option><option value="no-download">停用下载</option><option value="chat">开通聊天</option><option value="no-chat">停用聊天</option><option>普通用户</option><option>VIP</option></select><button id="apply-members">批量应用</button></div>
+                    <dl id="member-overview" class="ai-summary"></dl>
+                    <div class="member-filters">
+                        <label>搜索邮箱<input id="user-search" type="search" placeholder="输入邮箱查找" autocomplete="off"></label>
+                        <label>账号状态<select id="member-state"><option>全部</option><option>已登录过</option><option>未登录过</option><option>即将到期</option><option>已停用</option><option>未注册</option></select></label>
+                        <label>分组<select id="group-filter"><option>全部</option><option>普通用户</option><option>VIP</option><option>管理员</option><option>仅权限记录</option></select></label>
+                        <label>聊天权限<select id="chat-filter"><option value="all">全部</option><option value="enabled">已开通</option><option value="disabled">未开通</option></select></label>
+                        <label>下载权限<select id="access-filter"><option value="all">全部</option><option value="enabled">已开通</option><option value="disabled">未开通</option></select></label>
+                        <label>排序<select id="member-order"><option value="recent">最近登录</option><option value="registered">最新注册</option><option value="expires">到期在前</option><option value="calls">今日调用最多</option><option value="cost">本月费用最高</option><option value="email">邮箱 A–Z</option></select></label>
+                    </div>
+                    <div class="ai-heading member-count"><span id="user-count" class="muted" role="status"></span><button id="clear-members" type="button" class="table-action">重置筛选</button></div>
+                    <div class="member-bulk"><label><input type="checkbox" id="pick-all"> 全选本页</label><select aria-label="批量操作" id="member-action"><option value="download">开通下载</option><option value="no-download">停用下载</option><option value="chat">开通聊天</option><option value="no-chat">停用聊天</option><option>普通用户</option><option>VIP</option></select><button id="apply-members">批量应用</button></div>
                     <p id="directory-state" class="notice" role="status"></p>
-                    <div class="table-wrap"><table><thead><tr><th>账号与分组</th><th>登录状态</th><th>注册时间 / 最近登录</th><th>聊天</th><th>下载 / 今日次数</th><th>操作</th></tr></thead><tbody id="user-rows"></tbody></table></div>
-                    <p class="footnote">点击邮箱查看详情。管理员由服务端指定，批量操作会跳过管理员和未注册邮箱。日期与时间均为日本时间。</p>
+                    <div class="table-wrap"><table><thead><tr><th>账号与分组</th><th>状态与有效期</th><th>最近登录</th><th>聊天 / 今日调用</th><th>本月预估</th><th>下载 / 今日次数</th><th>操作</th></tr></thead><tbody id="user-rows"></tbody></table></div>
+                    <div class="member-pages"><button id="users-prev" type="button">上一页</button><span id="users-page"></span><button id="users-next" type="button">下一页</button></div>
+                    <p class="footnote">点击邮箱查看详情。即将到期指未来 7 天内。批量选择仅限本页。管理员由服务端指定，批量操作会跳过管理员和未注册邮箱。日期与时间均为日本时间。</p>
                 </section>
                 <section data-panel="costs" hidden>
                     <div class="page-heading ai-heading"><h1>AI 成本与预算</h1><a class="table-action" href="#lite">AI 管理 →</a></div>
@@ -98,7 +108,7 @@
                     </div>
                 </section>
                 <section data-panel="settings" hidden>
-                    <div class="page-heading"><h1>下载额度</h1><p>保存后对新的下载请求生效，保留今日已经使用的次数。聊天额度请在对应版本的管理页设置。</p></div>
+                    <div class="page-heading"><h1>下载额度</h1><p>保存后对新的下载请求生效，保留今日已经使用的次数。聊天额度请在 AI 管理中设置。</p></div>
                     <form id="settings-form" class="settings-form">
                         <fieldset><legend>每个账号每日额度</legend><label class="check-label"><input id="user-unlimited" type="checkbox">不限制次数</label><label for="user-limit">每日最多请求数<input id="user-limit" type="number" min="0" max="1000000" step="1" required></label></fieldset>
                         <fieldset><legend>全站每日额度</legend><label class="check-label"><input id="global-unlimited" type="checkbox">不限制次数</label><label for="global-limit">每日最多请求数<input id="global-limit" type="number" min="0" max="1000000" step="1" required></label></fieldset>
@@ -124,6 +134,6 @@
         <div class="auth-heading"><h2 id="auth-title">登录账号</h2><button type="button" id="auth-close" class="header-icon" aria-label="关闭登录">×</button></div><p id="auth-hint">仅限受邀邮箱登录。</p><p id="auth-account" hidden></p>
         <form id="auth-form"><div id="auth-email-field"><label for="auth-email">邮箱</label><input id="auth-email" class="input-field" type="email" autocomplete="email" maxlength="254" required></div><div id="auth-code-field" hidden><label for="auth-code">邮件验证码</label><input id="auth-code" class="input-field" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" placeholder="输入邮件中的验证码"></div><div class="auth-actions"><button id="auth-submit" class="btn-primary primary" type="submit">发送验证码</button><button id="auth-resend" class="copy-btn" type="button" hidden>重新发送</button><button id="auth-signout" class="copy-btn" type="button" hidden>退出登录</button></div></form><p id="auth-message" role="status" aria-live="polite"></p>
     </dialog>
-    <script src="../image-config.js"></script><script src="../chat-config.js?v=20261204-1"></script><script src="../image-auth.js?v=20261212-recovery"></script><script src="images.js?v=3"></script><script src="lite.js?v=6"></script><script src="ops.js?v=3"></script><script src="accounts.js?v=4"></script><script src="dashboard.js?v=1"></script><script src="admin.js?v=13"></script>
+    <script src="../image-config.js"></script><script src="../chat-config.js?v=20261204-1"></script><script src="../image-auth.js?v=20261212-recovery"></script><script src="images.js?v=3"></script><script src="lite.js?v=6"></script><script src="ops.js?v=3"></script><script src="trends.js?v=1"></script><script src="accounts.js?v=5"></script><script src="dashboard.js?v=1"></script><script src="admin.js?v=14"></script>
 </body>
 </html>

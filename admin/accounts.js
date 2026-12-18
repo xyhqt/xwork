@@ -18,6 +18,31 @@ window.XworkAccounts = ({
     body = $('account-body'),
     root = $('cost-root')
   const picked = new Set()
+  const perPage = 20
+  let pageIndex = 0,
+    filterKey = '',
+    directoryOk = false
+  const chatByEmail = new Map(),
+    monthly = new Map()
+  const expiring = (u) =>
+    u.registered &&
+    !disabled(u) &&
+    u.expires &&
+    u.expires <= Date.now() + 7 * 86400000
+  const memberFilters = [
+    'member-state',
+    'group-filter',
+    'access-filter',
+    'chat-filter',
+    'member-order',
+  ]
+  function resetFilters() {
+    for (const id of memberFilters) $(id).selectedIndex = 0
+    $('user-search').value = ''
+    filterKey = ''
+    pageIndex = 0
+    picked.clear()
+  }
   let records = [],
     chat,
     version = 0,
@@ -32,7 +57,9 @@ window.XworkAccounts = ({
     u.disabled || u.banned || (u.expires && u.expires <= Date.now())
   const status = (u) =>
     !u.registered
-      ? '未注册'
+      ? directoryOk
+        ? '未注册'
+        : '目录不可用'
       : disabled(u)
         ? '已停用'
         : u.lastLogin
@@ -45,7 +72,7 @@ window.XworkAccounts = ({
       maximumFractionDigits: 6,
     })
   const cap = (n) => (n == null ? '不限' : '$' + n)
-  const chatUser = (email) => chat?.users.find((u) => u.email === email)
+  const chatUser = (email) => chatByEmail.get(email)
   function table(headings, rows) {
     const wrap = node('div', undefined, 'table-wrap'),
       t = node('table')
@@ -102,7 +129,11 @@ window.XworkAccounts = ({
     chat = null
     busy = false
     visible = []
-    $('group-filter').selectedIndex = 0
+    resetFilters()
+    chatByEmail.clear()
+    monthly.clear()
+    directoryOk = false
+    $('member-overview').replaceChildren()
     $('pick-all').checked = false
     $('directory-state').textContent = ''
     root.replaceChildren()
@@ -115,6 +146,10 @@ window.XworkAccounts = ({
     if (page === 'users') {
       $('directory-state').textContent = '正在同步账号与聊天权限…'
       records = []
+      directoryOk = false
+      chat = null
+      chatByEmail.clear()
+      monthly.clear()
       picked.clear()
       draw()
     } else root.textContent = '正在读取本月用量…'
@@ -128,6 +163,14 @@ window.XworkAccounts = ({
     }
     chat = gateway.value || null
     if (page === 'costs') return costs()
+    directoryOk = !!directory.value
+    for (const u of chat?.users || []) chatByEmail.set(u.email, u)
+    for (const r of chat?.costs || []) {
+      const total = monthly.get(r.uid) || { calls: 0, missing: 0, micros: 0 }
+      for (const key of ['calls', 'missing', 'micros'])
+        total[key] += r[key] || 0
+      monthly.set(r.uid, total)
+    }
     const all = new Map(context().users.map((u) => [u.email, { ...u }]))
     for (const u of directory.value?.users || [])
       all.set(u.email, { downloadAccess: false, ...all.get(u.email), ...u })
@@ -147,6 +190,7 @@ window.XworkAccounts = ({
   const eligible = (u) => u.registered && !admin(u)
   function selection() {
     const items = visible.filter(eligible)
+    $('pick-all').disabled = !items.length || busy
     $('pick-all').checked =
       !!items.length && items.every((u) => picked.has(u.email))
     $('pick-all').indeterminate =
@@ -156,18 +200,76 @@ window.XworkAccounts = ({
   }
   function draw(saving = false) {
     if (!context()) return
-    const search = $('user-search').value.trim().toLowerCase(),
-      filter = $('access-filter').value,
-      g = $('group-filter').value
-    visible = records.filter(
+    const search = $('user-search').value.trim().toLowerCase()
+    const key = JSON.stringify([
+      search,
+      ...memberFilters.map((id) => $(id).value),
+    ])
+    if (key !== filterKey) {
+      filterKey = key
+      pageIndex = 0
+      picked.clear()
+    }
+    const [state, g, download, ai, order] = memberFilters.map(
+      (id) => $(id).value,
+    )
+    const matches = (filter, flag) =>
+      filter === 'all' || !!flag === (filter === 'enabled')
+    const filtered = records.filter(
       (u) =>
         u.email.includes(search) &&
         (g === '全部' || g === group(u)) &&
-        (filter === 'all' || u.downloadAccess === (filter === 'enabled')),
+        (state === '全部' ||
+          (state === '即将到期' ? expiring(u) : state === status(u))) &&
+        matches(download, u.downloadAccess) &&
+        (ai === 'all' || (chat && matches(ai, chatUser(u.email)?.enabled))),
     )
+    const usage = (u) => monthly.get(chatUser(u.email)?.id || u.id)
+    const value = (u) => {
+      if (order === 'recent') return Date.parse(u.lastLogin) || 0
+      if (order === 'registered') return Date.parse(u.registered) || 0
+      if (order === 'expires') return -(u.expires || Number.MAX_SAFE_INTEGER)
+      if (order === 'calls') return chatUser(u.email)?.used || 0
+      if (order === 'cost') return usage(u)?.micros || 0
+      return 0
+    }
+    filtered.sort(
+      (a, b) => value(b) - value(a) || a.email.localeCompare(b.email),
+    )
+    const pages = Math.max(1, Math.ceil(filtered.length / perPage))
+    pageIndex = Math.min(pageIndex, pages - 1)
+    visible = filtered.slice(pageIndex * perPage, (pageIndex + 1) * perPage)
     for (const email of picked)
       if (!visible.some((u) => u.email === email)) picked.delete(email)
-    $('user-count').textContent = visible.length + ' 条记录'
+    $('users-page').textContent = pageIndex + 1 + ' / ' + pages
+    $('users-prev').disabled = pageIndex === 0
+    $('users-next').disabled = pageIndex + 1 >= pages
+    $('users-page').parentElement.hidden = pages === 1
+    $('user-count').textContent =
+      filtered.length + ' / ' + records.length + ' 条记录'
+    const stats = $('member-overview')
+    stats.replaceChildren()
+    for (const [title, count] of [
+      [
+        '注册用户',
+        directoryOk ? records.filter((u) => u.registered).length : null,
+      ],
+      [
+        '今日使用 AI',
+        chat ? records.filter((u) => chatUser(u.email)?.used > 0).length : null,
+      ],
+      ['7 天内到期', directoryOk ? records.filter(expiring).length : null],
+      [
+        '已停用',
+        directoryOk
+          ? records.filter((u) => u.registered && disabled(u)).length
+          : null,
+      ],
+    ]) {
+      const item = node('div')
+      item.append(node('dt', title), node('dd', number(count)))
+      stats.append(item)
+    }
     const rows = visible.map((u) => {
       const cell = node('div'),
         box = node('input'),
@@ -186,8 +288,29 @@ window.XworkAccounts = ({
         button(u.email, () => details(u)),
         node('small', group(u)),
       )
-      const dates = node('div', u.registered ? time(u.registered) : '—')
-      dates.append(node('small', u.lastLogin ? time(u.lastLogin) : '—'))
+      const badge = node('div')
+      badge.append(
+        node(
+          'span',
+          status(u),
+          'state ' + (disabled(u) ? 'off' : u.lastLogin ? 'good' : ''),
+        ),
+      )
+      if (u.registered)
+        badge.append(
+          node(
+            'small',
+            u.expires ? time(u.expires).split(' ')[0] + ' 到期' : '长期',
+            expiring(u) ? 'cost-warn' : '',
+          ),
+        )
+      const total = usage(u)
+      const aiCost =
+        !chat || !chat.costs
+          ? '—'
+          : total?.calls && total.calls === total.missing
+            ? '未计价'
+            : price(total?.micros || 0)
       const action = button(u.downloadAccess ? '停用下载' : '开通下载', () =>
         toggle(u),
       )
@@ -199,17 +322,44 @@ window.XworkAccounts = ({
       )
       return row([
         cell,
-        status(u),
-        dates,
-        !chat ? '—' : info?.enabled ? '已开通' : '未开通',
+        badge,
+        u.lastLogin ? time(u.lastLogin) : '—',
+        !chat
+          ? '—'
+          : (info?.enabled ? '已开通' : '未开通') +
+            ' / ' +
+            number(info?.used || 0),
+        aiCost,
         (u.downloadAccess ? '已开通' : '未开通') + ' / ' + number(u.used),
         controls,
       ])
     })
+    if (!rows.length) {
+      const tr = node('tr'),
+        td = node('td', '暂无匹配账号', 'empty-cell')
+      td.colSpan = 7
+      tr.append(td)
+      rows.push(tr)
+    }
     $('user-rows').replaceChildren(...rows)
     selection()
   }
-  $('group-filter').onchange = () => draw()
+  for (const id of memberFilters)
+    if (id !== 'access-filter') $(id).onchange = () => draw()
+  $('clear-members').onclick = () => {
+    resetFilters()
+    draw()
+  }
+  for (const [id, step] of [
+    ['users-prev', -1],
+    ['users-next', 1],
+  ])
+    $(id).onclick = () => {
+      pageIndex = Math.max(0, pageIndex + step)
+      picked.clear()
+      draw()
+      $('user-count').scrollIntoView({ block: 'start' })
+    }
   $('pick-all').onchange = () => {
     for (const u of visible.filter(eligible)) {
       if ($('pick-all').checked) picked.add(u.email)
@@ -467,9 +617,8 @@ window.XworkAccounts = ({
           ),
         )
         if (chat.billing) {
-          const total = sum(
-            chat.costs.filter((r) => r.uid === (info.id || u.id)),
-          )
+          const personal = chat.costs.filter((r) => r.uid === (info.id || u.id))
+          const total = sum(personal)
           body.append(
             node(
               'p',
@@ -478,12 +627,39 @@ window.XworkAccounts = ({
                 ' 次 · ' +
                 number(total.input + total.output) +
                 ' Token · 预估 ' +
-                price(total.micros) +
+                (total.calls && total.calls === total.missing
+                  ? '未计价'
+                  : price(total.micros)) +
                 ' · 未计价 ' +
                 total.missing +
                 ' 次',
             ),
           )
+          const models = new Map()
+          for (const r of personal) {
+            if (!models.has(r.model)) models.set(r.model, [])
+            models.get(r.model).push(r)
+          }
+          if (models.size) {
+            const usage = node('details', null, 'member-models')
+            usage.append(node('summary', '本月分模型用量'))
+            for (const [id, list] of models) {
+              const t = sum(list)
+              usage.append(
+                node(
+                  'p',
+                  id +
+                    ' · ' +
+                    number(t.calls) +
+                    ' 次 · ' +
+                    number(t.input + t.output) +
+                    ' Token · ' +
+                    (t.calls === t.missing ? '未计价' : price(t.micros)),
+                ),
+              )
+            }
+            body.append(usage)
+          }
           body.append(budgetForm(u.email))
         }
       }
@@ -707,6 +883,15 @@ window.XworkAccounts = ({
     const breakdown = node('div')
     heading.append(title, periods)
     rank.append(heading, breakdown)
+    const trend = window.XworkTrends({
+      api,
+      node,
+      number,
+      price,
+      button,
+      accessFailure,
+      current: () => root.contains(trend.panel) && !!context(),
+    })
     const budget = budgetForm()
     const history = node('div')
     function display() {
@@ -714,7 +899,9 @@ window.XworkAccounts = ({
         tab.setAttribute('aria-pressed', String(tab.value === costView))
       budget.hidden = costView !== 'budget'
       history.hidden = costView !== 'history'
-      rank.hidden = !budget.hidden || !history.hidden
+      trend.panel.hidden = costView !== 'trend'
+      if (!trend.panel.hidden) trend.open()
+      rank.hidden = !budget.hidden || !history.hidden || !trend.panel.hidden
       if (rank.hidden) return
       for (const el of periods.children)
         el.setAttribute('aria-pressed', String(el.value === period))
@@ -799,6 +986,7 @@ window.XworkAccounts = ({
         [
           ['uid', '用户排行'],
           ['model', '模型排行'],
+          ['trend', '使用趋势'],
           ['history', '调用明细'],
           ['budget', '预算与定价'],
         ],
@@ -830,7 +1018,7 @@ window.XworkAccounts = ({
       '金额为美元估算，以服务商账单为准。每日和每月 1 日按日本时间零点重置。',
       'muted cost-note',
     )
-    root.replaceChildren(metrics, note, nav, rank, history, budget)
+    root.replaceChildren(metrics, note, nav, rank, trend.panel, history, budget)
     history.className = 'ai-box'
     const historyHead = node('div', null, 'ai-heading')
     const historyTabs = node('div', null, 'cost-period')

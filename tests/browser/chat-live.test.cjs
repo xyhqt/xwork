@@ -83,7 +83,7 @@ async function fixture(t, signed = true, options = {}) {
       state.history++
       return
     }
-    if (p === '/api/admin/directory') return reply({users:[{...user, registered:'2026-12-01T00:00:00Z',group:'VIP',confirmed:true}]})
+    if (p === '/api/admin/directory') return reply({users:state.directory || [{...user, registered:'2026-12-01T00:00:00Z',group:'VIP',confirmed:true}]})
     if (p === '/api/admin/account') {
       state.account=req.postDataJSON()
       return reply({ok:true})
@@ -171,6 +171,11 @@ async function fixture(t, signed = true, options = {}) {
     }
     if (p === '/v2/chat/admin') {
       if (req.method() === 'POST') {
+        if (req.postDataJSON().trendDays) {
+          const days=req.postDataJSON().trendDays
+          ;(state.trends??=[]).push(days)
+          return reply({days,today:settings.day,active:1,daily:[{...settings.daily[0],tokens:150,active:1}],models:[{model:models[0],calls:2,micros:700}]})
+        }
         if (req.postDataJSON().testProvider === 'openai') return reply({configured:true,status:200})
         state.saved = req.postDataJSON()
         settings = { ...settings, ...state.saved, version: 2 }
@@ -2259,4 +2264,46 @@ for(const width of [360,1366]) test('dashboard metrics, trend and confirmed test
   await page.locator('#confirm-dialog [value=confirm]').click()
   await page.getByText('测试邮件已提交至发信服务。').waitFor()
   assert.deepEqual(state.testMail,{})
+})
+
+for(const width of [360,768,1366]) test('on-demand trends and member filters '+width,async t=>{
+  const {page,state}=await fixture(t,true,{viewport:{width,height:800}})
+  state.directory=Array.from({length:24},(_,i)=>({id:'id'+i,email:'account'+i+'@example.org',registered:'2026-10-01',disabled:i===3,expires:i===2?Date.now()+86400000:null}))
+  state.directory.push({...user,registered:'2026-10-02',lastLogin:'2026-12-01'})
+  await page.goto(origin+'/admin/#users')
+  await page.getByText('25 / 25 条记录').waitFor()
+  const fits=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&[...document.querySelectorAll('.table-wrap')].every(t=>t.scrollWidth<=t.clientWidth)))
+  await fits()
+  assert.equal(await page.locator('#user-rows tr').count(),20)
+  await page.locator('#pick-all').check()
+  await page.locator('#users-next').click()
+  assert.ok(await page.locator('#apply-members').isDisabled())
+  assert.equal(await page.locator('#user-rows tr').count(),5)
+  await page.locator('#member-state').selectOption({label:'即将到期'})
+  await page.getByRole('button',{name:'account2@example.org'}).waitFor()
+  await page.locator('#clear-members').click()
+  await page.locator('#member-order').selectOption('calls')
+  await page.locator('#chat-filter').selectOption('enabled')
+  assert.equal(await page.locator('#user-rows tr').count(),1)
+  await page.getByRole('button',{name:user.email,exact:true}).click()
+  await page.getByText('本月分模型用量').click()
+  await page.getByText(/gpt-6.2-sol · 2 次/).waitFor()
+  await page.locator('#account-close').click()
+  await page.locator('[data-view=costs]').click()
+  const click=name=>page.getByRole('button',{name,exact:true}).click()
+  await page.getByText('用户消费排行').waitFor()
+  assert.equal(state.trends,undefined)
+  await click('使用趋势')
+  await page.getByText('模型调用占比').waitFor()
+  await fits()
+  await click('近 30 天')
+  const slider=page.getByLabel('选择趋势日期')
+  await page.locator('input[type=range][max="29"]').waitFor()
+  await slider.press('Home')
+  await page.getByText(/2026-11-17 · 0 次/).waitFor()
+  await page.locator('.trend-cards button').filter({hasText:'活跃用户'}).click()
+  await click('近 7 天')
+  await page.locator('input[type=range][max="6"]').waitFor()
+  assert.deepEqual(state.trends,[7,30])
+  assert.equal(state.saved,undefined)
 })
