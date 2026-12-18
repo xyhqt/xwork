@@ -14,14 +14,14 @@ test('local server serves all entry routes and denies private files and writes',
         assert.equal(response.headers.get('cache-control'), 'no-store');
         assert.match(await response.text(), /<script src="\/__xwork_dev\/client.js"><\/script>/);
     }
-    const script = await fetch(site.url + '/admin/ai.js?v=old');
+    const script = await fetch(site.url + '/admin/lite.js?v=old');
     assert.equal(script.status, 200);
     assert.match(script.headers.get('content-type'), /javascript/);
     assert.equal((await fetch(site.url + '/admin', { redirect: 'manual' })).headers.get('location'), '/admin/');
     const head = await fetch(site.url + '/', { method: 'HEAD' });
     assert.equal(head.status, 200);
     assert.equal(await head.text(), '');
-    for (const route of ['/chat-authorize', '/chat-authorize?authorization_id=expired123', '/chat-authorize.html', '/chat-authorize.js', '/.git', '/.git/config', '/.env', '/package.json', '/scripts/dev.js', '/deploy/librechat-r4s/.env.example', '/%2e%2e/package.json']) {
+    for (const route of ['/admin/ai.js', '/chat-authorize', '/chat-authorize?authorization_id=expired123', '/chat-authorize.html', '/chat-authorize.js', '/.git', '/.git/config', '/.env', '/package.json', '/scripts/dev.js', '/deploy/librechat-r4s/.env.example', '/%2e%2e/package.json']) {
         assert.equal((await fetch(site.url + route)).status, 404, route);
     }
     assert.equal((await fetch(site.url + '/%ZZ')).status, 400);
@@ -72,8 +72,8 @@ test('production build preserves every local entry asset and excludes developmen
             assert.equal(manifest[relative], digest);
         }
     }
-    for (const file of ['admin/ai.js','admin/ops.js','admin/lite.js','chat-lite/documents.js','vendor/chat/pdf.worker.min.mjs','vendor/chat/cmaps/UniGB-UTF16-H.bcmap','vendor/fontawesome-4.7.0.woff2']) await fs.access(path.join(directory,file));
-    for (const file of ['chat-authorize.html', 'chat-authorize.js', '.git', '.env', 'deploy', 'scripts', 'tests', 'node_modules', 'package.json', 'AGENTS.md']) {
+    for (const file of ['admin/ops.js','admin/lite.js','chat-lite/documents.js','vendor/chat/pdf.worker.min.mjs','vendor/chat/cmaps/UniGB-UTF16-H.bcmap','vendor/fontawesome-4.7.0.woff2']) await fs.access(path.join(directory,file));
+    for (const file of ['admin/ai.js', 'chat-authorize.html', 'chat-authorize.js', '.git', '.env', 'deploy', 'scripts', 'tests', 'node_modules', 'package.json', 'AGENTS.md']) {
         await assert.rejects(fs.access(path.join(directory, file)));
     }
     const { startServer } = await import('../scripts/dev.js');

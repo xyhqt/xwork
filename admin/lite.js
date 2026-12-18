@@ -150,6 +150,12 @@ window.XworkAdminLite = ({
         name.maxLength = 80
         name.required = true
         name.oninput = () => (c.label = name.value.trim())
+        const note = node('input')
+        note.value = c.description || ''
+        note.placeholder = '模型说明（可选）'
+        note.setAttribute('aria-label', c.id + ' 模型说明')
+        note.maxLength = 300
+        note.oninput = () => (c.description = note.value.trim())
         const move = (k) => {
           if (i + k < 0 || i + k >= choices.length) return
           choices.splice(i, 1)
@@ -160,6 +166,7 @@ window.XworkAdminLite = ({
         group.append(
           e.label,
           name,
+          note,
           btn('↑', () => move(-1)),
           btn('↓', () => move(1)),
           btn('移除', () => {
@@ -233,6 +240,13 @@ window.XworkAdminLite = ({
     config.append('标题模型', naming, system)
     const creds = node('details')
     creds.append(node('summary', '服务商密钥 · 留空保留原值'))
+    creds.append(
+      node(
+        'p',
+        '测试已保存的密钥，仅查询模型列表或用量。连接成功不代表具备所有模型权限。',
+        'muted',
+      ),
+    )
     for (const key of ['openai', 'image', 'anthropic', 'google', 'tavily']) {
       const n = node('input')
       n.type = 'password'
@@ -242,11 +256,56 @@ window.XworkAdminLite = ({
         ' · ' +
         (data.keys?.[key]
           ? '已配置'
-          : key === 'openai' || key === 'image'
-            ? '沿用服务端配置'
-            : '未配置')
+          : key === 'image'
+            ? '跟随 OpenAI'
+            : key === 'openai'
+              ? '沿用设备配置'
+              : '未配置')
       n.setAttribute('aria-label', key + ' 密钥')
-      creds.append(n)
+      const line = node('div', null, 'toolbar')
+      const reset = check(
+        key === 'image'
+          ? '跟随 OpenAI'
+          : key === 'openai'
+            ? '恢复设备配置'
+            : '清除密钥',
+        false,
+      )
+      const result = node('span', '', 'muted')
+      result.setAttribute('role', 'status')
+      reset.box.onchange = () => {
+        n.disabled = reset.box.checked
+        n.value = ''
+        result.textContent = ''
+      }
+      n.oninput = () => (result.textContent = '')
+      const test = btn('测试连接', async () => {
+        if (n.value || reset.box.checked)
+          return notify('请先保存密钥设置。', true)
+        test.disabled = true
+        result.textContent = '测试中…'
+        try {
+          const r = await api('lite', { testProvider: key })
+          result.textContent = !r.configured
+            ? '未配置密钥'
+            : r.status >= 200 && r.status < 300
+              ? '连接成功'
+              : r.status
+                ? '服务商返回 HTTP ' + r.status
+                : '无法连接，请稍后重试'
+        } catch (e) {
+          if (e.stale || !line.isConnected) return
+          if ([401, 403].includes(e.status)) return accessFailure(e)
+          result.textContent = '测试失败，请稍后重试'
+        } finally {
+          test.disabled = false
+        }
+      })
+      test.setAttribute('aria-label', key + ' 测试连接')
+      line.append(n, test)
+      if (data.keys?.[key]) line.append(reset.label)
+      line.append(result)
+      creds.append(line)
       secrets[key] = n
     }
     heading.append(
@@ -352,7 +411,8 @@ window.XworkAdminLite = ({
         enabled: enabled.box.checked,
         limit: limit(global),
         models: allowed(),
-        catalog: choices.map(({ id, label, provider }) => ({
+        catalog: choices.map(({ id, label, provider, description }) => ({
+          description,
           id,
           label,
           provider,
@@ -364,8 +424,8 @@ window.XworkAdminLite = ({
         ),
         secrets: Object.fromEntries(
           Object.entries(secrets)
-            .filter(([, i]) => i.value.trim())
-            .map(([k, i]) => [k, i.value.trim()]),
+            .filter(([, i]) => i.disabled || i.value.trim())
+            .map(([k, i]) => [k, i.disabled ? null : i.value.trim()]),
         ),
         defaultModel: select.value,
         users: fields.map((f) => ({
@@ -377,7 +437,11 @@ window.XworkAdminLite = ({
       }
       if (
         (await confirmChange(
-          '保存新版聊天权限、模型和额度？设置对后续请求生效，今日用量保留。',
+          Object.entries(payload.secrets)
+            .filter(([, v]) => v === null)
+            .map(([k]) => '将移除 ' + k + ' 的自定义密钥。')
+            .join('') +
+            '保存新版聊天权限、模型和额度？设置对后续请求生效，今日用量保留。',
         )) &&
         form.isConnected
       )
@@ -415,7 +479,9 @@ window.XworkAdminLite = ({
                 '选中的 ' +
                 ids.size +
                 ' 个文件？' +
-                (action === 'delete' ? '同盘副本会删除，已生成的云盘快照会保留。' : ''),
+                (action === 'delete'
+                  ? '同盘副本会删除，已生成的云盘快照会保留。'
+                  : ''),
             )))
         )
           return
@@ -525,7 +591,7 @@ window.XworkAdminLite = ({
         e.status === 409
           ? '其他管理员已更新设置，请刷新后重试。'
           : e.status === 400
-            ? '请检查名单、额度和模型设置。'
+            ? '请检查名单、额度、模型及已启用服务的密钥。'
             : '请求未确认，请刷新核对。',
         true,
       )

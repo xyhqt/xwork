@@ -17,7 +17,7 @@ export const publicFiles = [
     'image-downloader.js', 'image-downloader.css',
     'chat-config.js', 'chat-shared.js', 'chat.js', 'chat.css',
     '404.html', 'admin-entry.js',
-    'admin/index.html', 'admin/admin.js', 'admin/admin.css', 'admin/images.js', 'admin/ai.js',
+    'admin/index.html', 'admin/admin.js', 'admin/admin.css', 'admin/images.js',
     'vendor/supabase-2.120.0.js', 'vendor/supabase-LICENSE', 'vendor/README.md',
     'vendor/tailwind-3.4.17.min.css', 'vendor/tailwind-LICENSE',
 ];

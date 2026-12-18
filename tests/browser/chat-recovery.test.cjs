@@ -17,7 +17,7 @@ test('a failed Key replacement requires re-entry or explicit cancellation', asyn
     t.after(() => page.close());
     await page.route(origin + '/', route => route.fulfill({ contentType: 'text/html', body: '<div id="ai-root"></div>' }));
     await page.goto(origin);
-    await page.addScriptTag({ content: read('admin/ai.js') });
+    await page.addScriptTag({ content: read('deploy/librechat-r4s/legacy-admin.js') });
     await page.evaluate(async () => {
         const models = ['gpt-6-luna', 'gpt-6.2-sol', 'gpt-5.4', 'gpt-5.4-mini'];
         const state = { users: [], version: 1, appliedVersion: 1, settings: { features: {},
