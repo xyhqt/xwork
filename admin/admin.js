@@ -1,7 +1,7 @@
 (() => {
     'use strict';
     const $ = id => document.getElementById(id);
-    const names = { overview: '总览', users: '用户与权限', downloads: '下载统计', images: '图片管理', ai: '旧版 AI 管理', lite: '新版聊天', settings: '下载额度', audit: '操作记录' };
+    const names = { overview: '总览', users: '用户与权限', costs: 'AI 成本与预算', downloads: '下载统计', images: '图片管理', ai: '旧版 AI 管理', lite: '新版聊天', settings: '下载额度', audit: '操作记录' };
     const apiOrigin = String(window.XWORK_IMAGE_API || '').replace(/\/$/, '');
     let snapshot = null, identity = '', generation = 0, loading = false, saving = false, dirty = false, toastTimer;
     const images = window.XworkAdminImages({ api, notify, confirmChange, accessFailure,
@@ -13,6 +13,9 @@
     const time = value => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'medium', hour12: false }).format(new Date(value));
     const lite = window.XworkAdminLite({ api, notify, confirmChange, accessFailure, node, row, time, context: () => ({ generation, ready: !!snapshot }) });
     const ops = window.XworkOperations({ api, notify, confirmChange, accessFailure, node, context: () => ({ ready: !!snapshot }) });
+    const accounts = window.XworkAccounts({ api, notify, confirmChange, node, row, time, button, number,
+        context: () => snapshot, reload: loadData, toggle: changePermission, accessFailure,
+        invalidate: () => { if (!lite.busy()) lite.reset(); } });
     function node(tag, text, className) {
         const el = document.createElement(tag);
         if (text !== undefined) el.textContent = text;
@@ -100,7 +103,7 @@
         $('mail-cards').replaceChildren(); $('mail-time').textContent = '';
         $('mail-note').textContent = '正在查询邮件用量…';
         images.reset();
-        ai.reset(); lite.reset(); ops.reset();
+        ai.reset(); lite.reset(); ops.reset(); accounts.reset();
         $('admin-content').hidden = true; $('access-gate').hidden = false;
         $('gate-title').textContent = title; $('gate-message').textContent = message;
         $('gate-action').hidden = !action; $('gate-action').dataset.action = action;
@@ -148,6 +151,7 @@
         mailPanel.hidden = !['overview', 'users'].includes(current);
         if (!mailPanel.hidden) document.querySelector('[data-panel="' + current + '"] .page-heading').after(mailPanel);
         scrollNavigation();
+        if (snapshot && ['users','costs'].includes(current)) accounts.load(current);
         if (current === 'images') images.open();
         if (current === 'lite' && snapshot) lite.open();
         if (current === 'ai' && snapshot) ai.open();
@@ -184,21 +188,7 @@
             body.append(row([name, purpose, addressEl, state, control]));
         }
     }
-    function users() {
-        if (!snapshot) return;
-        const search = $('user-search').value.trim().toLowerCase(), filter = $('access-filter').value;
-        const found = snapshot.users.filter(user => user.email.toLowerCase().includes(search) && (filter === 'all' || user.downloadAccess === (filter === 'enabled')));
-        $('user-count').textContent = `${found.length} 个账号`;
-        const body = $('user-rows'); body.replaceChildren();
-        for (const user of found) {
-            const email = node('span', user.email);
-            if (snapshot.administrators.includes(user.email)) email.append(node('span', ' · 管理员', 'muted'));
-            const state = node('span', user.downloadAccess ? '已开通' : '已停用', `state${user.downloadAccess ? ' good' : ''}`);
-            const toggle = button(user.downloadAccess ? '停用下载' : '开通下载', () => changePermission(user)); toggle.disabled = saving;
-            body.append(row([email, user.id ? '已关联' : '待关联', state, number(user.used), toggle]));
-        }
-        if (!found.length) empty(body, 5, search || filter !== 'all' ? '没有符合条件的账号。' : '还没有权限记录，可以添加用户邮箱。');
-    }
+    function users() { if (snapshot) accounts.draw(saving); }
     function history() {
         $('stats-today').textContent = number(snapshot.today.used);
         $('stats-active').textContent = number(snapshot.users.filter(user => user.used > 0).length);
@@ -209,7 +199,7 @@
     }
     function audit() {
         const body = $('audit-rows'); body.replaceChildren();
-        const actions = { 'invite.sent': '邀请邮件已提交', 'access.grant': '开通下载权限', 'access.revoke': '停用下载权限', 'settings.update': '修改每日额度', 'user.create': '创建受邀账号', 'image.delete': '删除聊天图片' };
+        const actions = { 'member.profile': '修改分组或有效期', 'member.enable': '恢复账号', 'member.disable': '停用账号', 'member.resend': '重发邀请', 'invite.sent': '邀请邮件已提交', 'access.grant': '开通下载权限', 'access.revoke': '停用下载权限', 'settings.update': '修改每日额度', 'user.create': '创建受邀账号', 'image.delete': '删除聊天图片' };
         for (const item of snapshot.audit) {
             const detail = item.action === 'settings.update' ? `个人：${limit(item.detail.before.userLimit)} → ${limit(item.detail.after.userLimit)}；全站：${limit(item.detail.before.globalLimit)} → ${limit(item.detail.after.globalLimit)}` : item.action.startsWith('image.') ? `${item.detail.filename} · ${item.detail.owner}` : item.detail.email;
             body.append(row([time(item.at), item.actor, actions[item.action] || item.action, detail]));
