@@ -89,7 +89,8 @@ window.XworkOperations = ({
     const link = node('a', '查看监控', 'table-action')
     link.href = '#lite'
     summary.replaceChildren(
-      node('strong', 'AI 管理'),
+      node('strong', '聊天服务'),
+      node('span',s.total ? 'R4S 磁盘剩余 ' + (s.free / 1e9).toFixed(1) + ' GB' : '磁盘数据暂不可用', 'muted'),
       badge(),
       node(
         'span',
