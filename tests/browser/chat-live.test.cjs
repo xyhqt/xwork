@@ -79,6 +79,15 @@ async function fixture(t, signed = true, options = {}) {
       state.history++
       return
     }
+    if (p === '/api/admin/mail-usage') {
+      if (state.mailError) return route.fulfill({ status: 503, headers, json: {} })
+      const resetsAt = '2026-12-19T00:00:00Z'
+      return reply({
+        daily: { sent: 78, used: state.daily ?? 79, limit: 100, resetsAt },
+        monthly: { sent: 90, used: state.monthly ?? 95, limit: 3000, resetsAt },
+        checkedAt: Date.now(),
+      })
+    }
     if (p === '/api/admin/invite') {
       state.invite = req.postDataJSON()
       return reply({ ok: true })
@@ -2084,3 +2093,43 @@ test('admin invites a new user with a personal chat limit', async (t) => {
   await page.locator('[data-add-user]:visible').click()
   assert.equal(await page.locator('#invite-fields').isVisible(), false)
 })
+
+for (const width of [390, 1366]) {
+  test('mail quota thresholds and recovery ' + width, async t => {
+    const { page, state } = await fixture(t, true, { viewport: { width, height: 844 } })
+    await page.goto(origin + '/admin/#overview')
+    const alert = page.locator('#mail-alert')
+    const refresh = async () => {
+      await page.click('#mail-refresh')
+      await page.waitForSelector('#mail-refresh:enabled')
+    }
+    await page.getByText('今日已发送 78 封').waitFor()
+    await page.getByText('剩余 21 封', { exact: true }).waitFor()
+    assert.equal(await alert.isVisible(), false)
+    state.daily = 80
+    await refresh()
+    await alert.waitFor()
+    assert.match(await alert.innerText(), /仅剩 20 封/)
+    await page.locator('[data-view=users]').click()
+    await page.locator('[data-panel=users] #mail-panel').waitFor()
+    state.monthly = 2850
+    await refresh()
+    assert.match(await alert.innerText(), /本月邮件额度仅剩 150 封/)
+    assert.equal(await alert.getAttribute('class'), 'urgent')
+    state.daily = 101
+    await refresh()
+    assert.match(await alert.innerText(), /今日邮件额度已用完/)
+    assert.equal(await page.locator('#mail-panel').evaluate(el => el.scrollWidth <= el.clientWidth), true)
+    await page.locator('[data-view=audit]').click()
+    assert.equal(await alert.isVisible(), true)
+    await page.locator('[data-view=overview]').click()
+    state.mailError = true
+    await refresh()
+    await page.getByText(/邮件用量暂不可用/).waitFor()
+    state.mailError = false
+    state.daily = state.monthly = 0
+    await refresh()
+    await page.getByText('剩余 100 封', { exact: true }).waitFor()
+    assert.equal(await alert.isVisible(), false)
+  })
+}
