@@ -44,28 +44,22 @@ dialog{width:min(480px,calc(100% - 32px));max-height:calc(100dvh - 40px);overflo
 @media(max-width:850px){#mail-cards{grid-template-columns:1fr;gap:14px}#mail-panel,#mail-alert{padding:14px}#mail-time{order:3;width:100%}}
 #account-dialog{width:min(670px,calc(100vw - 26px));max-height:90dvh;overflow:auto}
 #account-title{font-size:19px;overflow-wrap:anywhere}
-#account-body h3,#cost-root h2{font-size:17px;margin:22px 0 12px}
-#account-body .table-action,#cost-root .table-action{white-space:normal}
-#account-body .toolbar,#cost-root .toolbar{margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:end}
-#account-body .toolbar label,#cost-root .toolbar label{display:grid;gap:6px;margin:0;font-size:14px}
-#account-body input:not([type=checkbox]),#cost-root input{width:140px;max-width:100%}
+#account-body h3{font-size:17px;margin:22px 0 12px}
+#account-body .table-action{white-space:normal}
+#account-body .toolbar{margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:end}
+#account-body .toolbar label{display:grid;gap:6px;margin:0;font-size:14px}
+#account-body input:not([type=checkbox]){width:140px;max-width:100%}
 #account-body input[type=date]{width:168px}
 #user-rows small,#cost-root small{display:block;color:#53637a;margin-top:6px}
 #user-rows .table-action{padding:4px}
 #account-body .check-label{display:flex;gap:7px;align-items:center;margin:9px 0}
-#cost-root details{border-top:1px solid var(--line);padding:16px 0;margin-top:22px}
-#cost-root summary{cursor:pointer;font-weight:600}
-#cost-root .metrics dd{font-size:clamp(17px,2vw,26px)}
-#cost-root .metrics{margin:16px 0 0;gap:12px}
-#cost-root .notice,#account-body p{line-height:1.7;overflow-wrap:anywhere}
+#account-body p{line-height:1.7;overflow-wrap:anywhere}
 #account-body .danger{color:#b42318}
 #user-rows td:first-child{min-width:180px}
 #directory-state:empty{display:none}
-@media(max-width:650px){#cost-root .metrics{grid-template-columns:1fr}#cost-root .metrics div{padding:0;border:0}#account-body .toolbar label{max-width:100%}#account-dialog{padding:16px}}
-#cost-root [aria-pressed=true]{background:#e7efff;color:#194ca9}
-#cost-root form>.primary,#account-body form>.primary{margin-top:14px}
-#cost-root input{width:105px}
-#cost-root .toolbar input{width:158px}
+@media(max-width:650px){#account-body .toolbar label{max-width:100%}#account-dialog{padding:16px}}
+
+#account-body form>.primary{margin-top:14px}
 
 /* AI 管理 */
 .ai-heading,.ai-save,.ai-options,.ai-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -78,9 +72,9 @@ dialog{width:min(480px,calc(100% - 32px));max-height:calc(100dvh - 40px);overflo
 .ai-summary div:first-child{border:0}
 .ai-summary dt{color:#536177;font-size:14px}
 .ai-summary dd{margin:4px 0 0;font-size:26px;font-weight:650;line-height:1.25;font-variant-numeric:tabular-nums}
-#ai-nav{display:flex;gap:24px;border-bottom:1px solid var(--line);margin-bottom:22px}
-#ai-nav button{border:0;border-radius:0;border-bottom:3px solid transparent;padding:10px 4px;color:#566379;font-size:15px}
-#ai-nav [aria-pressed=true]{color:var(--blue);border-color:currentColor;font-weight:650}
+:is(#ai-nav,.cost-nav){display:flex;gap:24px;border-bottom:1px solid var(--line);margin-bottom:22px}
+:is(#ai-nav,.cost-nav) button{border:0;border-radius:0;border-bottom:3px solid transparent;padding:10px 4px;color:#566379;font-size:15px}
+:is(#ai-nav,.cost-nav) [aria-pressed=true]{color:var(--blue);border-color:currentColor;font-weight:650}
 .ai-box{border:1px solid var(--line);padding:22px 24px;border-radius:10px;margin-bottom:18px;overflow-wrap:anywhere}
 .ai-box h2,.ai-box summary{font-size:17px;font-weight:650}
 .ai-box summary{cursor:pointer}
@@ -126,8 +120,8 @@ dialog{width:min(480px,calc(100% - 32px));max-height:calc(100dvh - 40px);overflo
 .ai-summary div:nth-child(odd){border:none}
 .ai-summary dd{font-size:22px}
 .ai-summary dt{font-size:13px}
-#ai-nav{gap:0;margin-bottom:16px;justify-content:space-between}
-#ai-nav button{padding:10px 1px;font-size:13px}
+:is(#ai-nav,.cost-nav){gap:0;margin-bottom:16px;justify-content:space-between}
+:is(#ai-nav,.cost-nav) button{padding:10px 1px;font-size:13px}
 .ai-box{padding:16px}
 .ai-fields,.ai-limits,.ai-model{gap:12px}
 .ai-options{gap:12px 16px}
@@ -137,4 +131,70 @@ dialog{width:min(480px,calc(100% - 32px));max-height:calc(100dvh - 40px);overflo
 .ai-key strong,.ai-key .muted,.ai-key .check-label{grid-column:1/-1}
 .ai-box .toolbar select{max-width:none}
 .ai-save{padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+}
+
+/* AI 成本与预算 */
+#cost-root{container-type:inline-size;font-variant-numeric:tabular-nums}
+.cost-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:0}
+.cost-summary>div{border:1px solid var(--line);border-radius:10px;padding:18px 20px;overflow-wrap:anywhere;background:linear-gradient(160deg,#f4f8ff,#fff)}
+.cost-summary>div:last-child{background:var(--soft)}
+.cost-summary dt{display:flex;justify-content:space-between;flex-wrap:wrap;align-items:center;gap:4px;font-size:14px;color:#46556b}
+.cost-summary dt span{font-size:12px}
+.cost-summary dd{font-size:clamp(20px,2.6cqw,30px);font-weight:650;line-height:1.3;margin:8px 0 10px;letter-spacing:-.4px}
+#cost-root progress{display:block;width:100%;height:9px;accent-color:var(--blue)}
+#cost-root .cost-warn{color:#985402;accent-color:#c56b09}
+#cost-root .cost-alert{color:#b91c1c;accent-color:#b91c1c}
+.cost-note{font-size:13px;margin:12px 0 16px}
+#cost-root h2,#cost-root h3{font-size:17px;margin:0}
+.cost-period{display:flex;border-radius:7px;padding:3px;background:var(--soft)}
+.cost-period button{background:transparent;padding:5px 14px;color:#53637a;border:1px solid transparent}
+.cost-period [aria-pressed=true]{background:#fff;color:#194ca9;border-color:#dae3f3;box-shadow:0 1px 3px #1018280d}
+#cost-root table{white-space:normal;overflow-wrap:anywhere}
+#cost-root td,#cost-root th{padding:13px 10px;font-size:13px;text-align:right}
+#cost-root th{white-space:nowrap}
+#cost-root :is(td,th):first-child{text-align:left;padding-left:14px}
+#cost-root td:last-child,#cost-root th:last-child{padding-right:14px}
+#cost-root td:first-child{max-width:225px}
+#cost-root td:has(+td .cost-share){font-weight:650}
+.cost-share{min-width:62px}
+#cost-root .cost-share progress{height:7px;margin-top:3px}
+#cost-root .toolbar,.cost-rate{display:grid;gap:14px;align-items:end;grid-template-columns:repeat(2,minmax(0,1fr));margin:12px 0}
+#cost-root .cost-rate{grid-template-columns:minmax(140px,1.6fr) repeat(4,minmax(0,1fr));border-top:1px solid var(--line);padding:14px 0;margin:0;font-size:14px}
+.cost-rate strong{align-self:center}
+#cost-root input{width:100%;scroll-margin-bottom:100px}
+.cost-rates{margin:24px 0 8px}
+.cost-rates p{padding-bottom:14px}
+.cost-rates>label{border-top:1px solid var(--line);padding:14px 0}
+.cost-rates>label input{max-width:320px}
+#cost-root .ai-save{padding-bottom:0}
+#cost-root .ai-save:has(button:enabled){padding-bottom:12px}
+@container (max-width:840px){
+.cost-summary{gap:10px}
+.cost-summary>div{padding:14px}
+#cost-root .table-wrap{border:none;margin:0}
+#cost-root table,#cost-root tbody{display:block}
+#cost-root thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#cost-root tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:16px 0;border-top:1px solid var(--line);margin-top:12px}
+#cost-root tr:last-child{padding-bottom:0}
+#cost-root tr td,#cost-root tr td:first-child,#cost-root tr td:last-child{display:block;max-width:none;text-align:left;border:0;padding:0;font-size:14px}
+#cost-root td:before{display:block;content:attr(data-label);color:var(--muted);font-weight:400;font-size:12px;margin-bottom:2px}
+#cost-root td:first-child{grid-column:1/-1;font-weight:650}
+#cost-root td[data-label=用户],#cost-root td[data-label="模型或操作"]{grid-column:1/-1}
+.cost-share{max-width:120px}
+#cost-root .cost-rate{grid-template-columns:repeat(4,minmax(0,1fr))}
+.cost-rate strong{grid-column:1/-1}
+}
+@container (max-width:640px){
+.cost-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cost-summary>div:last-child{grid-column:1/-1;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.cost-summary>div:last-child dd{margin:0;font-size:17px}
+#cost-root .cost-summary>div:last-child small{margin:0}
+.cost-summary>div{padding:12px}
+.cost-summary dt span{width:100%}
+.cost-summary dd{font-size:18px}
+#cost-root tr,#cost-root .toolbar,#cost-root .cost-rate{grid-template-columns:repeat(2,minmax(0,1fr))}
+
+#cost-root input{font-size:16px;padding:9px}
+#cost-root .ai-save button{padding:10px 12px}
+.cost-period button{padding:4px 10px}
 }
