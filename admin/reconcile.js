@@ -51,13 +51,32 @@ window.XworkReconcile = ({
   field.onchange = () => load()
   const label = {
     usage: '用量回执',
-    estimate: '内容估算',
+    estimate: '无回执估算',
     pending: '等待回执',
     interrupted: '中断预留',
     missing: '未计价',
     boundary: '跨日归属不明',
   }
   const signed = (n) => (n < 0 ? '−' : n > 0 ? '+' : '') + price(Math.abs(n))
+  let lastBill
+  async function organization(period) {
+    const month = period.slice(0, 7)
+    const now = Date.now()
+    if (
+      lastBill?.month === month &&
+      now - lastBill.checkedAt < 300000 &&
+      Math.floor(now / 86400000) === Math.floor(lastBill.checkedAt / 86400000)
+    ) {
+      return {
+        ...lastBill,
+        micros:
+          period === month ? lastBill.total : (lastBill.days[period] ?? null),
+      }
+    }
+    const bill = await api('openai-costs', { period })
+    if (bill.days) lastBill = { ...bill, month }
+    return bill
+  }
   async function load(write) {
     const id = ++seq
     const period = field.value,
@@ -73,9 +92,9 @@ window.XworkReconcile = ({
       const [data, bill] = await Promise.all([
         api('lite', { reconcile: query }),
         utc
-          ? api('openai-costs', { period }).catch((e) => {
+          ? organization(period).catch((e) => {
               if ([401, 403].includes(e.status)) throw e
-              return { failed: true }
+              return { failed: true, limited: e.status === 429 }
             })
           : null,
       ])
@@ -137,7 +156,9 @@ window.XworkReconcile = ({
       if (utc)
         note(
           bill.failed
-            ? '自动查询失败，可稍后重试或录入同范围账单。'
+            ? bill.limited
+              ? 'OpenAI 暂时限制账单查询，请稍后再试。'
+              : '自动查询失败，可稍后重试或录入同范围账单。'
             : !bill.configured
               ? '尚未配置 OpenAI 管理员密钥，可先手动录入。'
               : auto == null
@@ -146,6 +167,15 @@ window.XworkReconcile = ({
                   new Date(bill.checkedAt).toLocaleString('zh-CN') +
                   '（设备时间）',
           auto == null ? 'cost-warn' : 'muted',
+        )
+      if (bill?.through)
+        note(
+          '组织账单数据截至 ' + bill.through + '（UTC），查询结果缓存 5 分钟。',
+        )
+      if (bill?.partial != null && auto == null && period.length === 7)
+        note(
+          '已返回部分账单 ' + price(bill.partial) + '，暂不用于整月差额计算。',
+          'cost-warn',
         )
       if (data.open) note('当前账期尚未结束，服务商入账可能延迟。')
       if (!complete)
