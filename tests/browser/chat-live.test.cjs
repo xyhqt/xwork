@@ -79,6 +79,10 @@ async function fixture(t, signed = true, options = {}) {
       state.history++
       return
     }
+    if (p === '/api/admin/invite') {
+      state.invite = req.postDataJSON()
+      return reply({ ok: true })
+    }
     if (p === '/api/admin/overview')
       return reply({
         user,
@@ -89,7 +93,7 @@ async function fixture(t, signed = true, options = {}) {
         history: [],
         administrators: [],
         checkedAt: Date.now(),
-        capabilities: {},
+        capabilities: { invite: true },
       })
     if (p === '/api/admin/me') return reply({ user, capabilities: {} })
     if (p === '/api/access') return reply({ allowed: true })
@@ -2065,4 +2069,18 @@ test('photo backdrop closes the preview without removing the attachment', async 
   await page.locator('.photo-scroll').click({ position: { x: 5, y: 5 } })
   await page.locator('dialog.sheet').waitFor({ state: 'hidden' })
   assert.ok(await preview.isVisible())
+})
+
+test('admin invites a new user with a personal chat limit', async (t) => {
+  const { page, state } = await fixture(t, true, { viewport: { width: 390, height: 844 } })
+  await page.goto(origin + '/admin/#users')
+  await page.locator('[data-invite]:visible').click()
+  await page.fill('#new-email', 'NEW@example.org')
+  await page.uncheck('#new-access')
+  await page.fill('#invite-limit', '12')
+  await page.getByText('发送邀请', { exact: true }).click()
+  await page.getByText(/邀请邮件已提交至/).waitFor()
+  assert.deepEqual(state.invite, { email: 'new@example.org', chat: true, enabled: false, limit: 12 })
+  await page.locator('[data-add-user]:visible').click()
+  assert.equal(await page.locator('#invite-fields').isVisible(), false)
 })

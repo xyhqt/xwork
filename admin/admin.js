@@ -66,7 +66,7 @@
             redirect: 'error',
             method: input === undefined ? 'GET' : 'POST', credentials: 'omit',
             headers: { Authorization: `Bearer ${token}`, ...(input === undefined ? {} : { 'Content-Type': 'application/json' }) },
-            ...(input === undefined ? {} : { body: JSON.stringify(input) }), signal: AbortSignal.timeout(30000)
+            ...(input === undefined ? {} : { body: JSON.stringify(input) }), signal: AbortSignal.timeout(path === 'invite' ? 65000 : 30000)
         });
         if (expected !== identity || version !== generation) throw Object.assign(new Error('账号已切换'), { stale: true });
         const result = await response.json().catch(() => ({}));
@@ -145,7 +145,7 @@
     }
     function audit() {
         const body = $('audit-rows'); body.replaceChildren();
-        const actions = { 'access.grant': '开通下载权限', 'access.revoke': '停用下载权限', 'settings.update': '修改每日额度', 'user.create': '创建受邀账号', 'image.delete': '删除聊天图片' };
+        const actions = { 'invite.sent': '邀请邮件已提交', 'access.grant': '开通下载权限', 'access.revoke': '停用下载权限', 'settings.update': '修改每日额度', 'user.create': '创建受邀账号', 'image.delete': '删除聊天图片' };
         for (const item of snapshot.audit) {
             const detail = item.action === 'settings.update' ? `个人：${limit(item.detail.before.userLimit)} → ${limit(item.detail.after.userLimit)}；全站：${limit(item.detail.before.globalLimit)} → ${limit(item.detail.after.globalLimit)}` : item.action.startsWith('image.') ? `${item.detail.filename} · ${item.detail.owner}` : item.detail.email;
             body.append(row([time(item.at), item.actor, actions[item.action] || item.action, detail]));
@@ -190,7 +190,7 @@
         saving = value; $('settings-save').disabled = value; $('user-submit').disabled = value;
         $('refresh').disabled = value || loading || !identity;
         for (const el of document.querySelectorAll('#settings-form input, #user-form input')) el.disabled = value;
-        syncLimits(); users();
+        syncInvitation(); syncLimits(); users();
     }
     async function mutate(path, input, success) {
         if (saving || !snapshot) return false;
@@ -217,15 +217,39 @@
         const accepted = await confirmChange(`${user.downloadAccess ? '停用' : '开通'} ${user.email} 的图片下载权限？\n这不会改变账号登录或聊天权限。`);
         if (accepted && version === generation && snapshot) await mutate('permissions', { email: user.email, enabled: !user.downloadAccess }, '下载权限已更新。');
     }
-    function addUser() {
+    function syncInvitation() {
+        const inviting = !$('invite-fields').hidden;
+        $('invite-limit').disabled = saving || !inviting || !$('invite-chat').checked;
+        $('user-submit').disabled = saving || (inviting && !snapshot?.capabilities.invite);
+        $('user-submit').textContent = inviting ? (saving ? '正在邀请…' : '发送邀请') : '保存权限';
+    }
+    $('invite-chat').addEventListener('change', syncInvitation);
+    function addUser(event) {
         if (!snapshot || saving) return;
         $('user-form').reset(); $('new-access').checked = true; $('user-error').hidden = true;
+        const inviting = event.currentTarget.hasAttribute('data-invite');
+        $('user-dialog-title').textContent = inviting ? '邀请用户' : '添加用户权限';
+        $('user-summary').textContent = inviting ? '新用户将收到主站链接，使用受邀邮箱获取验证码登录。' : '为指定邮箱开通或停用图片下载。';
+        $('invite-fields').hidden = !inviting;
+        $('create-user-label').hidden = inviting || !snapshot.capabilities.createUsers;
+        $('new-user-hint').hidden = inviting;
+        if (inviting && !snapshot.capabilities.invite) {
+            $('user-error').textContent = '账号创建或域名邮件服务尚未配置，暂时无法发送邀请。';
+            $('user-error').hidden = false;
+        }
+        syncInvitation();
         $('user-dialog').showModal(); $('new-email').focus();
     }
     $('user-form').addEventListener('submit', async event => {
         event.preventDefault(); if (!snapshot || saving) return;
         const email = $('new-email').value.trim().toLowerCase(), enabled = $('new-access').checked;
         $('user-error').hidden = true;
+        if (!$('invite-fields').hidden) {
+            if (!snapshot.capabilities.invite) return;
+            const chat = $('invite-chat').checked;
+            const limit = chat && $('invite-limit').value !== '' ? $('invite-limit').valueAsNumber : null;
+            return mutate('invite', { email, enabled, chat, limit }, '账号及权限已保存，邀请邮件已提交至 ' + email);
+        }
         await mutate($('create-user').checked && snapshot.capabilities.createUsers ? 'users' : 'permissions', { email, enabled }, '用户权限已保存。');
     });
     $('settings-form').addEventListener('submit', async event => {
@@ -244,7 +268,7 @@
     $('settings-form').addEventListener('input', () => { dirty = true; syncLimits(); });
     $('refresh').addEventListener('click', async () => { if (saving || loading) return; if (location.hash === '#lite' && snapshot) { ops.refresh(); await lite.refresh(); return; } if (location.hash === '#ai' && snapshot) { await ai.refresh(); return; } if (dirty && !await confirmChange('刷新将放弃尚未保存的额度设置，是否继续？')) return; await loadData(); });
     $('gate-action').addEventListener('click', () => { if ($('gate-action').dataset.action === 'retry') loadData(); else window.XworkAuth.open(); });
-    document.querySelectorAll('[data-add-user]').forEach(el => el.addEventListener('click', addUser));
+    document.querySelectorAll('[data-add-user], [data-invite]').forEach(el => el.addEventListener('click', addUser));
     document.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', () => { if (!saving) $(el.dataset.close).close(); }));
     $('user-dialog').addEventListener('cancel', event => { if (saving) event.preventDefault(); });
     $('user-search').addEventListener('input', users); $('access-filter').addEventListener('change', users);
