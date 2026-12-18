@@ -8,7 +8,7 @@
     <title>管理后台 · Xwork</title>
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="../image-auth.css?v=3">
-    <link rel="stylesheet" href="admin.css?v=6">
+    <link rel="stylesheet" href="admin.css?v=7">
 </head>
 <body>
     <a class="skip-link" href="#main">跳到内容</a>
@@ -31,9 +31,15 @@
         <div class="content">
             <section id="access-gate" class="access-gate" aria-live="polite"><span class="gate-mark" aria-hidden="true">X</span><h1 id="gate-title">正在确认管理权限</h1><p id="gate-message">请稍候…</p><button id="gate-action" class="primary" type="button" hidden>登录管理员账号</button></section>
             <div id="admin-content" hidden>
+                <div id="mail-alert" role="alert" hidden></div>
                 <div id="ops-banner" role="alert" hidden></div>
                 <section data-panel="overview">
                     <div class="page-heading"><h1>资源总览</h1><p>集中查看 Xwork 的服务与访问入口。</p></div>
+                    <section id="mail-panel" aria-labelledby="mail-title">
+                        <div class="ops-row"><h2 id="mail-title">邮件用量</h2><span id="mail-time" class="muted"></span><button id="mail-refresh" type="button">刷新用量</button></div>
+                        <div id="mail-cards"></div>
+                        <div id="mail-note" class="muted">正在查询邮件用量…</div>
+                    </section>
                     <div id="ops-summary" class="ops-row" hidden></div>
                     <dl class="metrics"><div><dt>下载权限账号</dt><dd id="metric-users">—</dd></div><div><dt>今日下载请求</dt><dd id="metric-downloads">—</dd></div><div><dt>全站每日额度</dt><dd id="metric-limit">—</dd></div></dl>
                     <section class="section"><div class="section-heading"><div><h2>服务与资源</h2><p>HTTP 检查仅代表接口可达；外部服务请在对应控制台查看详情。</p></div></div><div class="table-wrap"><table class="resources"><thead><tr><th scope="col">服务</th><th scope="col">用途</th><th scope="col">地址</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead><tbody id="resource-rows"></tbody></table></div></section>
@@ -96,6 +102,6 @@
         <div class="auth-heading"><h2 id="auth-title">登录账号</h2><button type="button" id="auth-close" class="header-icon" aria-label="关闭登录">×</button></div><p id="auth-hint">仅限受邀邮箱登录。</p><p id="auth-account" hidden></p>
         <form id="auth-form"><div id="auth-email-field"><label for="auth-email">邮箱</label><input id="auth-email" class="input-field" type="email" autocomplete="email" maxlength="254" required></div><div id="auth-code-field" hidden><label for="auth-code">邮件验证码</label><input id="auth-code" class="input-field" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" placeholder="输入邮件中的验证码"></div><div class="auth-actions"><button id="auth-submit" class="btn-primary primary" type="submit">发送验证码</button><button id="auth-resend" class="copy-btn" type="button" hidden>重新发送</button><button id="auth-signout" class="copy-btn" type="button" hidden>退出登录</button></div></form><p id="auth-message" role="status" aria-live="polite"></p>
     </dialog>
-    <script src="../image-config.js"></script><script src="../chat-config.js?v=20261204-1"></script><script src="../image-auth.js?v=20261212-recovery"></script><script src="images.js?v=3"></script><script src="ai.js?v=20261212-recovery"></script><script src="lite.js?v=4"></script><script src="ops.js?v=1"></script><script src="admin.js?v=8"></script>
+    <script src="../image-config.js"></script><script src="../chat-config.js?v=20261204-1"></script><script src="../image-auth.js?v=20261212-recovery"></script><script src="images.js?v=3"></script><script src="ai.js?v=20261212-recovery"></script><script src="lite.js?v=4"></script><script src="ops.js?v=1"></script><script src="admin.js?v=9"></script>
 </body>
 </html>
