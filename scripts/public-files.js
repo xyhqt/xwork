@@ -5,7 +5,7 @@ const parserFiles = ['cmaps', 'standard_fonts'].flatMap(dir =>
         .filter(f => f.isFile() && /^(?:[a-z0-9_-]+\.(?:bcmap|ttf|pfb)|LICENSE[\w.-]*)$/i.test(f.name))
         .map(f => 'vendor/chat/' + dir + '/' + f.name).sort());
 export const publicFiles = [
-    'admin/dashboard.js', 'admin/accounts.js', 'admin/lite.js', 'admin/ops.js',
+    'admin/trends.js', 'admin/dashboard.js', 'admin/accounts.js', 'admin/lite.js', 'admin/ops.js',
     ...['index.html', 'chat.css', 'chat.js', 'history.js', 'sw.js', 'plus.js', 'documents.js'].map(file => 'chat-lite/' + file),
     ...['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'maskable-512.png', 'apple-touch-icon.png'].map(file => 'chat-lite/' + file),
     'vendor/font-awesome-4.7.0.min.css', 'vendor/fontawesome-4.7.0.woff2', 'vendor/font-awesome-LICENSE',
